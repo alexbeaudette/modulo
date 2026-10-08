@@ -1,0 +1,37 @@
+# rslidar_sdk configuration for the RoboSense Helios on the Hunter.
+# The lidar sends to this computer's wired interface. Set that interface to a
+# static IP on the lidar's network (the old Jetson setup used host
+# 192.168.1.102 for the Helios at 192.168.1.200); the ports below must match the
+# lidar's destination ports (RoboSense defaults 6699 / 7788).
+common:
+  msg_source: 1                  # 1: packets from an online lidar
+  send_packet_ros: false
+  send_point_cloud_ros: true
+lidar:
+  - driver:
+      lidar_type: RSHELIOS       # 32-beam Helios. RSHELIOS_16P for the 16-beam variant.
+      msop_port: 6699
+      difop_port: 7788
+      imu_port: 0
+      user_layer_bytes: 0
+      tail_layer_bytes: 0
+      min_distance: 0.2
+      max_distance: 150
+      # false: stamp clouds with this computer's clock. The lidar's own clock
+      # isn't synchronized to the laptop, and localization looks up the pose
+      # at the scan stamp.
+      use_lidar_clock: false
+      dense_points: true         # drop NaN points
+      ts_first_point: false      # stamp = last point of the sweep
+      start_angle: 0
+      end_angle: 360
+      pcap_repeat: true
+      pcap_rate: 1.0
+      pcap_path: ""
+    ros:
+      ros_frame_id: lidar
+      ros_recv_packet_topic: /rslidar_packets
+      ros_send_packet_topic: /rslidar_packets
+      ros_send_imu_data_topic: /rslidar_imu_data
+      ros_send_point_cloud_topic: /rslidar_points
+      ros_queue_length: 10

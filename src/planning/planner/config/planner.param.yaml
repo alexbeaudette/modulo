@@ -1,0 +1,32 @@
+/**:
+  ros__parameters:
+    # Reference pair consumed by autoware_four_state_mpc_controller. These must
+    # stay in sync with reference_trajectory_topic / reference_trailer_path_topic
+    # in autoware_four_state_mpc_controller/config/four_state_mpc.param.yaml.
+    trajectory_topic: "/planning/planner/trajectory"
+    trailer_path_topic: "/planning/planner/trailer_path"
+
+    odometry_topic: "/localization/kinematic_state"
+    trailer_state_topic: "/vehicle/trailer_state"
+    goal_topic: "/planning/mission_planning/goal"
+
+    # Plans are published in the map frame. The controller compares frame_id
+    # between the two reference messages, and odometry arrives in map, so
+    # anything else means the plan is silently in the wrong place.
+    frame_id: "map"
+
+    # Rate at which plan() is re-evaluated. A plan is only PUBLISHED when it
+    # differs from the last one (both reference topics are latched and the
+    # controller never expires a committed reference), so this bounds how
+    # quickly a replan reaches control rather than a message rate. It does not
+    # need to match control_period_s (0.05 s) in the controller config.
+    plan_rate_hz: 10.0
+
+    # Truck-trailer geometry, mirroring
+    # autoware_four_state_mpc_controller/Four_State_MPC/configs/vehicle.yaml.
+    # A mismatch here makes the planner's trailer reference geometrically
+    # unreachable for the controller's model, which shows up as a standing
+    # cross-track offset rather than an error.
+    l1: 0.70    # truck wheelbase [m]
+    l1c: 0.20   # truck rear axle -> hitch, positive rearward [m]
+    l2: 2.75    # hitch -> trailer rear axle [m]

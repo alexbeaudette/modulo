@@ -1,0 +1,253 @@
+"""V5 planner adapter: lanelet2 map reading, robot geometry, scaling, references.
+
+ROS-independent; run with ``python3 -m pytest src/planner/test -q`` after
+sourcing the workspace (planner and planner_core installed).
+"""
+
+import math
+import xml.etree.ElementTree as ElementTree
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from planner.lanelet2_map import FREE, OCCUPIED, parse_lanelet2_osm, rasterize
+from planner.v5_adapter import (
+    PARAMETER_DEFAULTS,
+    GoalPose,
+    RobotGeometry,
+    RobotV5Planner,
+    SignedHitchGeometry,
+    ReferenceSample,
+    SegmentProgress,
+    StartState,
+    V5RobotSettings,
+    build_segments,
+    goal_error,
+    robot_from_parameters,
+    robot_v5_config,
+    segment_progress,
+    stopped_action,
+)
+from planner_core.common import PlannerState, propagate_steering, trailer_rear_axle_position
+
+from yard_fixture import lab_yard_osm
+
+AISLE = 4.5
+BAY_DEPTH = 4.2
+
+
+def _map(**kwargs):
+    return parse_lanelet2_osm(ElementTree.fromstring(lab_yard_osm(**kwargs)))
+
+
+def _cell(raster, x, y):
+    return raster.data[int((y - raster.origin_y) / raster.resolution), int((x - raster.origin_x) / raster.resolution)]
+
+
+def test_lanelet2_parking_spaces_and_tags():
+    yard = _map(occupied=("1003",), parallel_bay=True)
+    assert len(yard.drivable) == 1
+    bays = {space.space_id: space for space in yard.parking_spaces}
+    assert len(bays) == 10
+    xs, ys = zip(*bays["1001"].polygon)
+    assert max(xs) - min(xs) == pytest.approx(1.1)          # width tag
+    assert max(ys) - min(ys) == pytest.approx(BAY_DEPTH)    # centreline length
+    assert bays["1003"].occupied and not bays["1001"].occupied
+    assert bays["2001"].parking_type == "parallel"
+    assert yard.space_containing(10.55, AISLE + 1.0).space_id == "1001"
+
+
+def test_lanelet2_requires_local_coordinates():
+    osm = ElementTree.fromstring('<osm><node id="1" lat="0" lon="0"/></osm>')
+    with pytest.raises(ValueError, match="local_x"):
+        parse_lanelet2_osm(osm)
+
+
+def test_raster_free_space_bays_and_occupancy():
+    raster = rasterize(_map(occupied=("1003",)), 0.05, occupied_space_ids=("1005",))
+    assert _cell(raster, 5.0, 2.0) == FREE                       # aisle
+    assert _cell(raster, 5.0, AISLE + 1.0) == OCCUPIED           # beside the bays: outside the lot
+    assert _cell(raster, 10.55, AISLE + 2.0) == FREE             # empty bay 1001
+    assert _cell(raster, 10.0 + 2.5 * 1.1, AISLE + 2.0) == OCCUPIED   # bay 1003 tagged occupied
+    assert _cell(raster, 10.0 + 4.5 * 1.1, AISLE + 2.0) == OCCUPIED   # bay 1005 occupied by parameter
+    with pytest.raises(ValueError, match="not in the map"):
+        rasterize(_map(), 0.05, occupied_space_ids=("999",))
+
+
+def test_signed_hitch_geometry_accepts_rear_hitch_only_nonzero():
+    geometry = RobotGeometry().planner_geometry()
+    assert isinstance(geometry, SignedHitchGeometry)
+    assert geometry.hitch_offset == pytest.approx(-0.20)
+    with pytest.raises(ValueError):
+        replace(geometry, hitch_offset=0.0)
+    with pytest.raises(ValueError):
+        replace(geometry, truck_width=-1.0)
+
+
+def test_rear_hitch_kinematics_match_rigid_body_model():
+    """planner_core propagation with hitch_offset=-L1c is the hitch-behind robot.
+
+    Independent rigid-body truth (the MPC's convention): hitch L1c behind the
+    truck rear axle, psi2_dot = (v sin(g) - w L1c cos(g)) / L2.
+    """
+
+    robot = RobotGeometry()
+    geometry = robot.planner_geometry()
+    steering, distance = math.radians(20.0), 1.5
+    state = PlannerState(0.0, 0.0, 0.0, math.radians(-10.0), False)
+    planned = state
+    for _ in range(150):
+        planned = propagate_steering(planned, steering, distance / 150, geometry)
+    x1, y1, p1, p2 = 0.0, 0.0, 0.0, math.radians(-10.0)
+    steps = 200_000
+    ds = distance / steps
+    for _ in range(steps):
+        w = math.tan(steering) / robot.truck_wheelbase
+        g = p1 - p2
+        p2 += (math.sin(g) - w * robot.hitch_behind_rear_axle * math.cos(g)) / robot.trailer_wheelbase * ds
+        x1 += math.cos(p1) * ds
+        y1 += math.sin(p1) * ds
+        p1 += w * ds
+    assert planned.x1 == pytest.approx(x1, abs=1e-4)
+    assert planned.y1 == pytest.approx(y1, abs=1e-4)
+    assert planned.psi2 == pytest.approx(p2, abs=1e-4)
+    x2, y2 = trailer_rear_axle_position(planned, geometry)
+    hitch = (planned.x1 - 0.20 * math.cos(planned.psi1), planned.y1 - 0.20 * math.sin(planned.psi1))
+    assert math.hypot(x2 - hitch[0], y2 - hitch[1]) == pytest.approx(robot.trailer_wheelbase)
+
+
+def test_v5_config_uses_robot_limits_in_scaled_units():
+    settings = V5RobotSettings()
+    scale = 2.75 / 8.0
+    config = robot_v5_config(settings, scale)
+    assert config.replay.maximum_steering == pytest.approx(math.radians(25.0))
+    assert max(abs(v) for v in config.lane.steering_targets) == pytest.approx(math.radians(25.0))
+    assert max(abs(v) for v in config.fallback.search.steering_targets) <= math.radians(25.0) + 1e-12
+    assert max(config.approach.out_turn_steering_deg) == pytest.approx(25.0)
+    assert config.timing.maximum_forward_speed_mps * scale == pytest.approx(0.3)
+    assert config.replay.maximum_articulation == pytest.approx(math.radians(68.75))
+
+
+def test_parameter_file_matches_defaults():
+    import yaml
+
+    path = Path(__file__).resolve().parents[1] / "config" / "v5_planner.param.yaml"
+    values = yaml.safe_load(path.read_text())["/**"]["ros__parameters"]
+    assert set(PARAMETER_DEFAULTS) <= set(values)
+    assert robot_from_parameters(values) == robot_from_parameters({})
+
+
+def _straight(x0, distance, direction, geometry, step=0.1):
+    states = []
+    for index in range(int(round(distance / step)) + 1):
+        states.append(PlannerState(x0 + direction * index * step, 0.0, 0.0, 0.0, direction < 0))
+    return states
+
+
+def test_segments_split_at_gear_changes_and_merge_steer_in_place():
+    geometry = RobotGeometry().planner_geometry()
+    forward = _straight(0.0, 2.0, 1, geometry)
+    reverse = _straight(2.0, 1.0, -1, geometry)[1:]
+    states = forward + [forward[-1]] + reverse          # duplicate = steer in place at the cusp
+    directions = [1] + [1] * (len(forward) - 1) + [-1] + [-1] * len(reverse)
+    velocity = [0.0] + [0.2] * (len(forward) - 2) + [0.0, 0.0] + [-0.2] * (len(reverse) - 1) + [0.0]
+    segments = build_segments(states, directions, velocity, geometry, minimum_speed_mps=0.1, maximum_speed_mps=0.3)
+    assert len(segments) == 2
+    first, second = segments
+    assert all(s.velocity_mps > 0 for s in first[:-1]) and first[-1].velocity_mps == 0.0
+    assert all(s.velocity_mps < 0 for s in second[:-1]) and second[-1].velocity_mps == 0.0
+    assert min(abs(s.velocity_mps) for s in first[:-1]) >= 0.1
+    assert (first[-1].trailer_x, first[-1].trailer_y) == (second[0].trailer_x, second[0].trailer_y)
+    for segment in segments:
+        steps = np.hypot(np.diff([s.trailer_x for s in segment]), np.diff([s.trailer_y for s in segment]))
+        assert np.all(steps > 1e-6)
+
+
+def test_end_to_end_reverse_parking_plan():
+    yard = _map()
+    planner = RobotV5Planner(yard)
+    bay = yard.space("1005")
+    centre_x = sum(x for x, _ in bay.polygon) / len(bay.polygon)
+    goal = GoalPose(centre_x, AISLE + BAY_DEPTH - 0.1 - 0.51 - 0.05, -math.pi / 2)
+    plan = planner.plan(StartState(4.0, AISLE / 2, 0.0), goal)
+    assert plan.success, plan.failure_reason
+    assert plan.target_space_id == "1005"
+    assert plan.segments[-1][0].velocity_mps < 0          # backs into the bay
+    end = plan.segments[-1][-1]
+    assert math.hypot(end.trailer_x - goal.x, end.trailer_y - goal.y) < 0.3
+    assert abs(math.remainder(end.trailer_yaw - goal.yaw, 2 * math.pi)) <= math.radians(3.0) + 1e-9
+    assert planner.verify_real_world(plan.states) == ""
+    # Scaled plan maps back exactly: the stored V5 states times the scale.
+    scaled = plan.result.trajectory.states[-1]
+    assert plan.states[-1].x1 == pytest.approx(scaled.x1 * planner.scale)
+
+
+def test_end_to_end_parallel_bay_plan():
+    yard = _map(parallel_bay=True, parallel_bay_span=(12.0, 21.0))
+    planner = RobotV5Planner(yard)
+    plan = planner.plan(StartState(4.0, AISLE / 2, 0.0), GoalPose(15.0, -0.8, 0.0))
+    assert plan.success, plan.failure_reason
+    assert plan.target_space_id == "2001"
+    end = plan.segments[-1][-1]
+    assert yard.space("2001").contains(end.trailer_x, end.trailer_y)
+    assert planner.verify_real_world(plan.states) == ""
+
+
+def _line_segment(length, direction=1, step=0.05):
+    """Trailer points along +x; sample order = travel order (reverse runs -x)."""
+    count = int(round(length / step)) + 1
+    return tuple(
+        ReferenceSample(0.0, 0.0, 0.0, direction * k * step, 0.0, 0.0, 0.0 if k == count - 1 else 0.2 * direction)
+        for k in range(count)
+    )
+
+
+def test_segment_progress_is_measured_along_the_end_tangent():
+    forward = _line_segment(2.0)
+    beside = segment_progress(forward, 1.98, 0.30)       # level with the end, 0.30 m to the side
+    assert beside.along_to_end_m == pytest.approx(0.02)
+    assert beside.to_end_m == pytest.approx(math.hypot(0.02, 0.30))
+    assert segment_progress(forward, 2.10, 0.0).along_to_end_m == pytest.approx(-0.10)   # overshoot
+    reverse = _line_segment(2.0, direction=-1)
+    assert segment_progress(reverse, -1.5, 0.0).along_to_end_m == pytest.approx(0.5)
+
+
+def test_stopped_action_advances_finishes_or_replans():
+    def action(progress, last=False, stalled=False, goal_ok=True):
+        return stopped_action(progress, last_segment=last, arrival_tolerance_m=0.3, stalled=stalled,
+                              goal_within_tolerance=goal_ok)
+
+    near_end = SegmentProgress(to_end_m=0.05, to_start_m=2.0, along_to_end_m=0.02)
+    level_but_beside = SegmentProgress(to_end_m=0.40, to_start_m=2.0, along_to_end_m=0.01)
+    short_of_end = SegmentProgress(to_end_m=1.0, to_start_m=1.0 + 1e-3, along_to_end_m=1.0)
+    at_start_of_short_segment = SegmentProgress(to_end_m=0.2, to_start_m=0.0, along_to_end_m=0.2)
+    assert action(near_end) == "advance"
+    assert action(level_but_beside) == "segment_missed"
+    assert action(near_end, last=True) == "goal_reached"
+    assert action(near_end, last=True, goal_ok=False) == "goal_missed"
+    assert action(level_but_beside, last=True, goal_ok=False) == "goal_missed"
+    assert action(short_of_end) == "wait"
+    assert action(short_of_end, stalled=True) == "stalled"
+    assert action(at_start_of_short_segment) == "wait"
+
+
+def test_goal_error_uses_wrapped_trailer_heading():
+    position, yaw = goal_error(GoalPose(1.0, 2.0, math.radians(179.0)), 1.3, 2.4, math.radians(-178.0))
+    assert position == pytest.approx(0.5)
+    assert math.degrees(yaw) == pytest.approx(3.0)
+
+
+def test_replan_from_inside_the_goal_region_reports_goal_reached():
+    yard = _map()
+    planner = RobotV5Planner(yard)
+    bay = yard.space("1005")
+    centre_x = sum(x for x, _ in bay.polygon) / len(bay.polygon)
+    goal = GoalPose(centre_x, AISLE + BAY_DEPTH - 0.1 - 0.51 - 0.05, -math.pi / 2)
+    parked = planner.goal_state(goal, -1)
+    start = StartState(parked.x1 + 0.03, parked.y1, parked.psi1, 0.0, 0.0, arrived_in_reverse=True)
+    plan = planner.plan(start, goal)
+    assert plan.success and plan.already_at_goal, plan.summary()
+    assert plan.segments == ()
+    assert "already inside the goal region" in plan.summary()

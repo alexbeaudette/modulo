@@ -1,0 +1,112 @@
+# agilex_localization parameters.
+#
+# Defaults suit the full-3D map (tractor_trailer_rl_3d_map). For the walls-only
+# lab maps, override the three "LAB MAPS" settings below (the bringup launch can
+# do this from the map folder's map_metadata.yaml: localization_mode 2d / 3d).
+/**:
+  ros__parameters:
+    map_frame: map
+    base_frame: base_link
+    # Path to pointcloud_map.pcd. Set by the bringup launch from the map folder.
+    map_pcd_path: ""
+    # Rate of /localization/kinematic_state and TF map -> base_link [Hz].
+    publish_rate_hz: 50.0
+
+    # ---- inputs -------------------------------------------------------------
+    velocity_topic: /vehicle/status/velocity_status
+    imu_topic: /sensing/imu/imu_data
+    lidar_topic: /rslidar_points
+    trailer_state_topic: /vehicle/trailer_state
+
+    # ---- dead reckoning -----------------------------------------------------
+    # Yaw rate from the IMU gyro (z, rotated into base_link via TF) when fresh;
+    # otherwise VelocityReport.heading_rate (v * tan(steer) / wheelbase).
+    use_imu: true
+    imu_timeout_s: 0.3
+    # Speed older than this is treated as zero in the published twist.
+    velocity_timeout_s: 0.5
+    # Learn the gyro z bias while the robot stands still (speed 0 for > 1 s).
+    gyro_bias_estimation: true
+
+    # ---- scan matching ----------------------------------------------------
+    # false = dead reckoning only (publishes right after /initialpose).
+    scan_matching_enabled: true
+    # LAB MAPS: true. Estimate only x, y, yaw and hold z/roll/pitch. The lab maps
+    # are a walls-only slab (floor and ceiling removed), and vertical walls do
+    # not constrain z, roll or pitch. Leave false for the 3D map, which has ramps
+    # (2.5 m of elevation change).
+    planar_mode: false
+
+    # Map preprocessing (once, at startup): voxel size, and the normals fitted
+    # to the k nearest neighbours. A map point whose k-th neighbour is farther
+    # than normal_max_radius_m is on a sparse edge and is not matched against.
+    map_voxel_m: 0.2
+    normal_k: 12
+    normal_max_radius_m: 1.0
+
+    # Scan preprocessing, per scan. Ranges are measured from the lidar; z limits
+    # and boxes are in base_link (rear-axle centre, on the ground).
+    scan_voxel_m: 0.3
+    scan_max_points: 3000
+    scan_min_range_m: 1.0
+    scan_max_range_m: 40.0
+    # LAB MAPS: scan_min_z_m 0.0, scan_max_z_m 2.0. That matches the lab maps'
+    # wall band and removes the floor and ceiling returns that the map does not
+    # have; left in, they drag the match to a wrong pose. 3D map: no limits.
+    scan_min_z_m: -100.0
+    scan_max_z_m: 100.0
+    # Truck body, removed from every scan: [x_min, x_max, y_min, y_max] in base_link.
+    self_filter_box: [-0.5, 1.1, -0.5, 0.5]
+
+    # Remove points inside the trailer body, placed from the latest hitch angle
+    # (only when /vehicle/trailer_state is fresh). Geometry as in docs/interfaces.md.
+    trailer_filter_enabled: true
+    trailer_state_timeout_s: 1.0
+    hitch_offset_m: 0.20          # rear axle -> hitch, hitch behind
+    trailer_wheelbase_m: 2.75     # hitch -> trailer rear axle
+    trailer_front_overhang_m: 0.39  # trailer body ahead of the hitch
+    trailer_rear_overhang_m: 0.51   # trailer body behind its rear axle
+    trailer_width_m: 0.62
+    trailer_filter_margin_m: 0.15
+
+    # ICP: correspondence search radius per stage (coarse to fine), iterations
+    # per stage, and the Huber threshold that down-weights clutter not in the map.
+    icp_max_correspondence_schedule_m: [1.5, 0.8, 0.4]
+    icp_max_iterations_per_stage: 10
+    icp_huber_delta_m: 0.1
+
+    # A scan point is an inlier if it is within inlier_distance_m of a map point
+    # and within inlier_plane_m of that point's plane.
+    inlier_distance_m: 0.4
+    inlier_plane_m: 0.1
+    # Accept a tracking match when the inlier ratio is at least this and the
+    # inlier RMSE at most max_rmse_m. Good matches on the 3D-map bag score
+    # 0.85-0.99 and about 0.03 m.
+    min_inlier_ratio: 0.5
+    max_rmse_m: 0.12
+    # Initial alignment (after /initialpose) must clear a higher bar, and tries
+    # these heading offsets around the clicked pose.
+    init_min_inlier_ratio: 0.6
+    init_yaw_offsets_deg: [0.0, -10.0, 10.0, -20.0, 20.0, -30.0, 30.0]
+
+    # Fraction of each accepted tracking correction applied per scan (1.0 =
+    # jump straight to the match). 0.5 halves the step a single bad scan can
+    # cause, at the cost of ~2 scans of lag. Steady errors still converge.
+    correction_gain: 0.5
+
+    # Reject a tracking match that moves the pose more than this from the
+    # dead-reckoned prediction. While no match is accepted, the allowance grows
+    # by lost_correction_growth_mps per second (and 5 deg/s), so matching can
+    # recover after a stretch of bad scans.
+    max_correction_m: 0.5
+    max_correction_deg: 5.0
+    lost_correction_growth_mps: 0.3
+
+    # z of a clicked /initialpose = this percentile of map z within this radius
+    # (the floor, on the 3D map). In planar_mode z stays at the clicked value (0).
+    ground_lookup_radius_m: 1.0
+    ground_lookup_percentile: 5.0
+
+    # Optional start pose without RViz: [x, y, z, yaw_rad]. Leave unset to
+    # wait for /initialpose. z = .nan looks up the ground height.
+    # initial_pose: [0.0, 0.0, 0.0, 0.0]

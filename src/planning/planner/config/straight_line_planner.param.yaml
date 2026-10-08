@@ -1,0 +1,32 @@
+/**:
+  ros__parameters:
+    trajectory_topic: "/planning/planner/trajectory"
+    trailer_path_topic: "/planning/planner/trailer_path"
+    odometry_topic: "/localization/kinematic_state"
+    trailer_state_topic: "/vehicle/trailer_state"
+    goal_topic: "/planning/mission_planning/goal"
+    frame_id: "map"
+    # See planner.param.yaml: plan() re-evaluation rate, not a message rate.
+    plan_rate_hz: 10.0
+    l1: 0.70
+    l1c: 0.20
+    l2: 2.75
+
+    # --- straight_line_planner only ---
+    length_m: 5.0
+
+    # Signed. Negative drives in reverse. Keep |velocity_mps| at or below the
+    # controller's own V1 bound (+/-0.5 m/s in Four_State_MPC/configs) and
+    # canbridge's MAX_SPEED_MPS cap; a reference faster than either just makes
+    # the MPC solve for a speed the chassis clamps away.
+    velocity_mps: 0.3
+
+    # Arc-length resample step. Must stay above the controller's coincident-point
+    # rejection, and small enough that the 40-step horizon at Ts=0.05 s covers
+    # less than the whole line.
+    resolution_m: 0.1
+
+    # How far behind the trailer's latch-time pose the line starts, so the
+    # measured trailer pose projects onto the path interior rather than pinning
+    # at point 0.
+    start_margin_m: 1.0

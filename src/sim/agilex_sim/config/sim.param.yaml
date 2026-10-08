@@ -1,0 +1,41 @@
+/**:
+  ros__parameters:
+    # Trailer on/off. Off: no /vehicle/trailer_state is published, which is
+    # what the real robot does without the hitch-angle estimator running.
+    trailer_enabled: true
+
+    # Truck wheelbase [m] for the kinematics. 0.65 is the value the CAN
+    # steering calibration (STEER_SCALE 0.657) was derived with, so a commanded
+    # tire angle gives the same curvature here as on the robot. The four-state
+    # MPC models 0.70; that mismatch is real and deliberately kept.
+    wheel_base: 0.65
+
+    # Trailer geometry, matching the MPC (Four_State_MPC/configs/vehicle.yaml).
+    hitch_offset: 0.20        # rear axle -> hitch [m], hitch BEHIND the axle
+    trailer_wheelbase: 2.75   # hitch -> trailer rear axle [m]
+    max_hitch_angle: 1.3963   # [rad] 80 deg; reaching it is a jackknife (logged)
+
+    # Steering actuator, measured on the real Hunter 2026-08-03 (step responses,
+    # both directions): dead time, then first-order lag, then rate limit.
+    steer_delay_s: 0.09           # CAN + control-loop transport delay
+    steer_time_constant_s: 0.11   # first-order lag (small, unclipped steps)
+    steer_rate_limit: 1.18        # [rad/s] large steps clip here
+    max_steer: 0.42               # [rad] physical lock (640 CAN units)
+
+    # Speed: first-order lag, and the chassis cap the vehicle node enforces.
+    speed_time_constant_s: 0.1
+    max_speed: 0.5                # [m/s]
+
+    # Same watchdog as the vehicle node: without a fresh control_cmd for this
+    # long, the target speed drops to zero (steering holds).
+    command_timeout_s: 0.3
+
+    integration_rate_hz: 100.0    # fixed integration step = 1/rate
+    publish_rate_hz: 50.0         # odometry, TF and status topics
+
+    # Start pose [x, y, yaw] in the map frame. RViz "2D Pose Estimate"
+    # (/initialpose) teleports the robot later and straightens the trailer.
+    initial_pose: [0.0, 0.0, 0.0]
+
+    map_frame: map
+    base_frame: base_link

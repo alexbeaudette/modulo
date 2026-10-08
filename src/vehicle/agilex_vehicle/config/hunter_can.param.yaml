@@ -1,0 +1,44 @@
+# hunter_can parameters. Loaded by agilex_bringup for the real robot.
+# Keyed /** (not by node name) so that launch-file overrides such as
+# can_interface:=... take effect: ROS gives node-name keys priority over them.
+/**:
+  ros__parameters:
+    # PCAN-USB on a laptop usually enumerates as can0. Bring it up first:
+    #   scripts/can_up.sh can0
+    can_interface: can0
+    send_rate_hz: 50.0
+    # A controller command older than this becomes a stop (the old canbridge
+    # repeated the last command forever if the controller died).
+    cmd_timeout_s: 0.3
+    # How often to repeat the enter-CAN-mode request while the chassis is not
+    # in CAN control.
+    mode_request_period_s: 1.0
+    # false: after an e-stop or an RC takeover, the chassis is put back in CAN
+    # control only on an explicit engage (/vehicle/engage service or the
+    # joystick engage button). true: re-engage automatically once released.
+    auto_reengage: false
+
+    # Calibration measured on this robot 2026-07-01 (see hunter_protocol.py).
+    # steer_scale was derived with wheel_base 0.65: change them together.
+    speed_scale: 1.804
+    steer_scale: 0.657
+    wheel_base: 0.65
+    # Hard speed cap [m/s], both directions. Equal to the four-state MPC's V1
+    # bound: a lower chassis cap would leave the MPC steering for a speed the
+    # robot never drives.
+    max_speed_mps: 0.5
+    # Physical steering lock in raw CAN units (~0.42 rad tire angle).
+    max_steer_raw: 640
+
+    # Joystick (needs joy_node: launch with joy:=true).
+    joy_enabled: true
+    joy_timeout_s: 0.5
+    joy_deadman_button: 4      # hold to drive manually (overrides the controller)
+    joy_engage_button: 7       # press to request CAN control
+    joy_speed_axis: 1
+    joy_steer_axis: 3
+    joy_max_speed_mps: 0.3
+    # true: controller commands only pass while joy_auto_enable_button is held
+    # (a dead-man switch for autonomous runs).
+    require_deadman_for_auto: false
+    joy_auto_enable_button: 5

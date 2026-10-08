@@ -1,0 +1,88 @@
+"""Node-level test with a fake CAN bus: no hardware, no vcan."""
+
+import struct
+import time
+
+import pytest
+
+rclpy = pytest.importorskip("rclpy")
+
+from agilex_vehicle import hunter_protocol as hp  # noqa: E402
+from agilex_vehicle.hunter_can_node import HunterCanNode  # noqa: E402
+
+
+class FakeBus:
+    def __init__(self, interface):
+        self.interface = interface
+        self.sent = []
+
+    def send(self, can_id, data):
+        self.sent.append((can_id, bytes(data)))
+
+    def recv(self):
+        time.sleep(0.01)
+        return None
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def node():
+    rclpy.init()
+    buses = []
+
+    def factory(interface):
+        bus = FakeBus(interface)
+        buses.append(bus)
+        return bus
+
+    n = HunterCanNode(bus_factory=factory)
+    n.bus = buses[0]
+    yield n
+    n.shutdown()
+    n.destroy_node()
+    rclpy.shutdown()
+
+
+def spin_for(node, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        rclpy.spin_once(node, timeout_sec=0.01)
+
+
+def motion_frames(bus):
+    return [struct.unpack(">hhhh", data) for can_id, data in bus.sent if can_id == hp.ID_MOTION_COMMAND]
+
+
+def test_startup_requests_can_mode_and_sends_stops(node):
+    spin_for(node, 0.2)
+    ids = [can_id for can_id, _ in node.bus.sent]
+    assert ids[:3] == [hp.ID_CLEAR_ERRORS, hp.ID_CONTROL_MODE, hp.ID_BRAKE]
+    assert motion_frames(node.bus) and all(f[0] == 0 for f in motion_frames(node.bus))
+
+
+def test_command_then_timeout(node):
+    from autoware_control_msgs.msg import Control
+
+    msg = Control()
+    msg.longitudinal.velocity = 0.3
+    msg.lateral.steering_tire_angle = 0.1
+    node._on_control(msg)
+    spin_for(node, 0.1)
+    assert motion_frames(node.bus)[-1][0] == int(0.3 * 1000 / 1.804)
+    spin_for(node, 0.4)
+    last = motion_frames(node.bus)[-1]
+    assert last[0] == 0 and last[3] == int(0.1 * 1000 / 0.657)
+
+
+def test_feedback_publishes_reports(node):
+    received = {}
+    from autoware_vehicle_msgs.msg import SteeringReport, VelocityReport
+
+    node.create_subscription(VelocityReport, "/vehicle/status/velocity_status", lambda m: received.setdefault("v", m), 10)
+    node.create_subscription(SteeringReport, "/vehicle/status/steering_status", lambda m: received.setdefault("s", m), 10)
+    node.handle_frame(hp.ID_MOTION_STATE, hp.encode_motion_command(-0.2, 0.3, node.cal))
+    spin_for(node, 0.2)
+    assert abs(received["v"].longitudinal_velocity + 0.2) < 0.005
+    assert abs(received["s"].steering_tire_angle - 0.3) < 0.002

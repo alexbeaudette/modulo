@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>agilex_vehicle</name>
+  <version>0.1.0</version>
+  <description>
+    AgileX Hunter 2.0 vehicle interface over SocketCAN (calibrated speed and
+    steering, command timeout, CAN-mode supervision, joystick deadman) and a
+    WT905 IMU serial driver. Pure Python: no CAN bridge, no can_msgs, no Qt.
+  </description>
+  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>autoware_control_msgs</exec_depend>
+  <exec_depend>autoware_vehicle_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>python3-serial</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

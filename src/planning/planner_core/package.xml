@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>planner_core</name>
+  <version>0.1.0</version>
+  <description>
+    ROS-independent truck-trailer planning core, vendored unchanged from
+    Truck_Trailer_Planner_Controller (src/planner_core) for the V5 yard
+    planner. Only the modules V5 imports are included; see VENDORED.md.
+  </description>
+  <maintainer email="ben.schnapp@cplaneai.com">Electrans</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_python</buildtool_depend>
+
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

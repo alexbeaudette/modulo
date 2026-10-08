@@ -1,0 +1,104 @@
+/**:
+  ros__parameters:
+    # --- PlannerNode plumbing (see planner.param.yaml) -----------------------
+    trajectory_topic: "/planning/planner/trajectory"
+    trailer_path_topic: "/planning/planner/trailer_path"
+    odometry_topic: "/localization/kinematic_state"
+    trailer_state_topic: "/vehicle/trailer_state"
+    goal_topic: "/planning/mission_planning/goal"
+    steering_topic: "/vehicle/status/steering_status"
+    frame_id: "map"
+    plan_rate_hz: 10.0
+
+    # --- Map ------------------------------------------------------------------
+    # The Autoware lanelet2 map. The launch files fill this in from map_path +
+    # lanelet2_map_file, so the planner reads the same map Autoware loads.
+    # Free space = lanelets + parking_lot polygons + parking_space bays;
+    # everything else is an obstacle (see src/planner/README.md, "V5 planner").
+    lanelet2_map_path: ""
+    grid_resolution_m: 0.05
+    # Bays (parking_space way ids) holding a parked trailer: hard obstacles.
+    # Same effect as tagging the way occupied=yes in the map. [""] = none.
+    occupied_parking_spaces: [""]
+
+    # --- Vehicle (must match Four_State_MPC/configs/vehicle.yaml) -------------
+    l1: 0.70     # truck wheelbase [m]
+    l1c: 0.20    # truck rear axle -> hitch, positive REARWARD [m]
+    l2: 2.75     # hitch -> trailer rear axle [m]
+    # Body outline used for collision checking [m]. Same values as the lidar
+    # hitch estimator / trailer self-filter configs.
+    truck_width: 0.74
+    truck_front_overhang: 0.30   # front axle -> front of truck
+    truck_rear_overhang: 0.15    # rear axle -> rear of truck
+    trailer_width: 0.62
+    trailer_front_overhang: 0.39 # hitch -> front of trailer
+    trailer_rear_overhang: 0.51  # trailer rear axle -> rear of trailer
+    collision_margin: 0.10       # added around both bodies
+    body_sample_resolution_m: 0.05
+
+    # --- Physical limits --------------------------------------------------------
+    # Steering: the MPC's umax (0.436332 rad). Planning beyond it gives paths
+    # the controller cannot steer.
+    maximum_steering_deg: 25.0
+    # V5's default hard articulation limit (trailer physical limit is 80 deg).
+    maximum_articulation_deg: 68.75
+    # Reference speed. Keep within the MPC V1 bound / canbridge cap (0.5 m/s).
+    maximum_forward_speed_mps: 0.3
+    maximum_reverse_speed_mps: 0.3
+    maximum_acceleration_mps2: 0.25
+    maximum_deceleration_mps2: 0.25
+    maximum_lateral_acceleration_mps2: 0.35   # <= 0 disables
+    # Published speed floor (except each segment's final stop): the MPC does
+    # not pull away from a reference that is 0 at the vehicle.
+    minimum_reference_speed_mps: 0.1
+
+    # --- Goal -----------------------------------------------------------------
+    # The goal pose (RViz/Foxglove "2D Goal Pose" on goal_topic) is the PARKED
+    # TRAILER REAR-AXLE pose, heading = trailer heading. The bay containing it
+    # is the target bay. Arrival gear unless the bay's arrival_direction tag
+    # says otherwise: "reverse" (back into bays) or "forward".
+    default_arrival_direction: "reverse"
+    goal_front_margin_m: 0.15
+    goal_rear_margin_m: 0.15
+    goal_left_margin_m: 0.10
+    goal_right_margin_m: 0.10
+    goal_maximum_trailer_yaw_error_deg: 3.0
+    goal_maximum_articulation_deg: 8.0
+
+    # --- V5 -------------------------------------------------------------------
+    total_seconds: 90.0          # V5 planning budget
+    random_seed: 0
+    # "stop" (V5 default: steer in place between connector sections) or "ramp".
+    direct_section_steering: "stop"
+    # V5's metre-valued tuning is for an 8 m trailer wheelbase; it plans in a
+    # copy of the world scaled by l2 / this value (see v5_adapter.py).
+    reference_trailer_wheelbase_m: 8.0
+
+    # --- Segment hand-over --------------------------------------------------------
+    # The next single-gear segment is published once the vehicle has been
+    # stopped (|v| < stopped_speed_mps for stopped_hold_s) with its trailer
+    # rear axle within segment_arrival_tolerance_m of the current segment end.
+    stopped_speed_mps: 0.02
+    stopped_hold_s: 1.0
+    segment_arrival_tolerance_m: 0.3
+
+    # --- Goal check and replanning ----------------------------------------------
+    # The controller stops at the end of each segment by itself
+    # (stop_at_path_end in four_state_mpc.param.yaml). Once stopped at the end
+    # of the LAST segment, the trailer rear axle is compared with the goal pose.
+    # 0.20 m is just above V5's own goal box (goal_*_margin_m: +-0.15 m along,
+    # +-0.10 m across, up to 0.18 m off-centre): a tighter value asks more than
+    # the planner plans for, and replans then chase it.
+    goal_position_tolerance_m: 0.20
+    goal_yaw_tolerance_deg: 5.0
+    # Toggle. true: plan the same goal again from where the vehicle stands when
+    #   - the goal check fails,
+    #   - the vehicle stops level with a segment end but more than
+    #     segment_arrival_tolerance_m beside it, or
+    #   - it has been stopped short of a segment end for stall_replan_s
+    #     (<= 0 disables this case),
+    # at most max_replans times per goal. false: it stays stopped and
+    # ~/status says why (send a new goal to try again).
+    replan_on_goal_miss: true
+    max_replans: 3
+    stall_replan_s: 10.0

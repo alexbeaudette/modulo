@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<!--
+  Launches the planner that feeds autoware_four_state_mpc_controller.
+
+  planner_impl selects which node runs:
+    planner               — the real planner (planner_node.PlannerNode).
+                            Its plan() returns None until implemented, so the
+                            controller safe-stops; nothing drives.
+    straight_line_planner — fixed straight-line chain smoke test. No obstacle
+                            checking, no replanning. See the package README.
+-->
+<launch>
+  <arg name="planner_impl" default="planner"
+       description="planner | straight_line_planner | v5_planner"/>
+  <arg name="param_file"
+       default="$(find-pkg-share planner)/config/$(var planner_impl).param.yaml"/>
+
+  <!-- lanelet2_map.osm that v5_planner plans on (the other planners ignore it).
+       autoware.launch.xml passes $(var map_path)/$(var lanelet2_map_file). -->
+  <arg name="lanelet2_map_path" default=""/>
+
+  <node pkg="planner" exec="$(var planner_impl)" name="planner" output="screen">
+    <param from="$(var param_file)"/>
+    <param name="lanelet2_map_path" value="$(var lanelet2_map_path)"/>
+    <!-- One BLAS thread: multithreaded OpenBLAS makes planning much slower on
+         the Jetson (it must be set before numpy loads, hence process env). -->
+    <env name="OPENBLAS_NUM_THREADS" value="1"/>
+    <env name="OMP_NUM_THREADS" value="1"/>
+  </node>
+</launch>

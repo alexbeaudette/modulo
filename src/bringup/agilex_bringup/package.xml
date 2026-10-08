@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>agilex_bringup</name>
+  <version>0.1.0</version>
+  <description>One launch file for the whole stack (robot or simulator, with or without the trailer), the sensor mounting transforms, the lidar config and the RViz setup.</description>
+  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>joy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>autoware_planning_msgs</exec_depend>
+  <exec_depend>autoware_vehicle_msgs</exec_depend>
+  <exec_depend>agilex_vehicle</exec_depend>
+  <exec_depend>agilex_localization</exec_depend>
+  <exec_depend>agilex_sim</exec_depend>
+  <exec_depend>planner</exec_depend>
+  <exec_depend>four_state_mpc_controller</exec_depend>
+  <exec_depend>truck_controller</exec_depend>
+  <exec_depend>lidar_hitch_angle</exec_depend>
+  <exec_depend>rslidar_sdk</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

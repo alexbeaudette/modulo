@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>planner</name>
+  <version>0.1.0</version>
+  <description>
+    Planner slot for this stack. Publishes the truck/trailer reference pair
+    (autoware_planning_msgs/Trajectory + nav_msgs/Path, stamp- and
+    count-matched) consumed by autoware_four_state_mpc_controller.
+
+    planner_node.PlannerNode has the ROS plumbing done and plan() left to
+    implement; straight_line_planner is a fixed-line chain smoke test;
+    v5_planner runs the V5 yard planner on the Autoware lanelet2 map.
+  </description>
+  <maintainer email="ben.schnapp@cplaneai.com">Electrans</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>autoware_planning_msgs</exec_depend>
+  <exec_depend>autoware_vehicle_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <!-- v5_planner: the vendored V5 planner core -->
+  <exec_depend>planner_core</exec_depend>
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

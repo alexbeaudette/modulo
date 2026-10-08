@@ -1,0 +1,18 @@
+/**:
+  ros__parameters:
+    reference_trajectory_topic: /planning/planner/trajectory
+    current_odometry_topic: /localization/kinematic_state
+    current_steering_topic: /vehicle/status/steering_status
+    output_control_cmd_topic: /control/command/control_cmd
+    # 20 Hz, the same rate as the four-state MPC.
+    control_period_s: 0.05
+    # Inputs older than this count as missing -> safe stop.
+    input_timeout_s: 0.5
+    # Published whenever compute() returns None or an input is missing.
+    safe_command_velocity_mps: 0.0
+    safe_command_acceleration_mps2: -1.5
+    # Truck wheelbase your model should use. 0.65 matches the CAN steering
+    # calibration (see the README on the 0.65 vs 0.70 question).
+    wheel_base: 0.65
+    max_steer_rad: 0.42
+    max_speed_mps: 0.5
