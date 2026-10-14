@@ -52,17 +52,20 @@ also use `TRANSIENT_LOCAL`, or it silently never connects.
 - **Hitch angle** is `yaw_truck - yaw_trailer`, positive when the trailer
   swings to the left of the truck heading.
 - **Limits.** The vehicle node clamps speed to ±0.5 m/s and the steering
-  command to the physical lock (±640 CAN units, about ±0.42 rad). The
+  command to the physical lock (±640 CAN units, about ±0.45 rad in the shared model). The
   four-state MPC's own V1 bound is also ±0.5 m/s.
 
 ## Geometry
 
 | Quantity | Value | Used by |
 |---|---|---|
-| Truck wheelbase, CAN calibration | 0.65 m | vehicle node (`STEER_SCALE` was calibrated with it), sim |
-| Truck wheelbase, MPC and planner model | 0.70 m | `Four_State_MPC/configs/vehicle.yaml`, planner `l1` |
+| Truck wheelbase | 0.70 m | CAN interface, simulator, truck controller, MPC `L1`, planner `l1` |
+| Truck body | length 1.15 m, width 0.74 m; front/rear overhang 0.30/0.15 m | planner collision checking, RViz |
 | Rear axle → hitch (hitch is behind) | 0.20 m | MPC `L1c`, planner `l1c`, sim |
 | Hitch → trailer rear axle | 2.75 m | MPC `L2`, planner `l2`, sim |
 | Trailer body | front overhang 0.39 m, rear overhang 0.51 m, width 0.62 m | hitch-angle filter, localization, viz |
 
-See the README for why the two wheelbases differ.
+The original CAN steering calibration uses a 0.65 m reference bicycle solely
+to preserve the measured curvature: model steering = atan((0.70 / 0.65) ×
+tan(raw × 0.657 / 1000)). Feedback and commands use inverse conversions;
+`heading_rate` and all vehicle kinematics use the shared 0.70 m wheelbase.

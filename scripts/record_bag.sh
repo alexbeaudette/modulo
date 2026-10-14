@@ -5,7 +5,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 if [[ ${1:-} == --help ]]; then echo "Usage: $0 [new-bag-directory] (sensors must already run)"; exit 0; fi
 [[ $# -le 1 ]] || { echo "Expected at most one output path." >&2; exit 2; }
 source_stack
-bag=${1:-${BAG_ROOT:-$STACK_ROOT/rosbags}/mapping_$(date +%Y%m%d_%H%M%S)}
+bag=${1:-${AGILEX_BAG_PATH:-${BAG_ROOT:-$STACK_ROOT/rosbags}/mapping_$(date +%Y%m%d_%H%M%S)}}
 [[ ! -e $bag ]] || { echo "Refusing to overwrite $bag" >&2; exit 1; }
 mkdir -p -- "$(dirname -- "$bag")"
 topics=(/rslidar_points /sensing/imu/imu_data /vehicle/status/velocity_status

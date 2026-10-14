@@ -44,54 +44,55 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `maps/` | | `tractor_trailer_rl_lab_parking_map` (default, made for V5), `tractor_trailer_rl_lab_map`, `tractor_trailer_rl_3d_map`. |
 | `docs/interfaces.md` | | Every topic, frame and convention. Read this before swapping in your own nodes. |
 
-## Start here: sensors and offline mapping
+## Start here: fused mapping in one workflow
 
-Start with the hardware subset; no planner, MPC, or simulator build is needed.
-The shell launcher opens **separate Terminator windows** for each component.
-It follows the sensor checks and clean bag shutdown in the newer
-`agilex_old/allSensorLaunch/launch_updated.sh`.
+One-time setup (dependencies, the small workspace build and offline mapper):
 
 ```bash
-source /opt/ros/lyrical/setup.bash
 cd agilex_stack
-./scripts/install_deps.sh sensors
-./scripts/build.sh sensors
-./scripts/can_up.sh can0
-./scripts/test_hardware.sh all   # or lidar, imu, can individually
-./launch.sh mapping             # LiDAR + IMU + receive-only CAN + TF + recorder
+./setup.sh mapping
 ```
 
-Drive with the robot's RC transmitter to record. Press **Ctrl+C in the calling
-terminal** to flush the bag and stop the session. Bags go under `rosbags/`;
-logs go under `log/`. Sensor/recording profiles never transmit CAN commands.
-The default IMU port is the stable USB ID used by the working old launcher;
-use `imu_port:=/dev/ttyUSB0` or `IMU_PORT=...` if your adapter differs.
-
-Existing recordings can go straight into the offline mapper:
+Normal recording and map creation need **one command**:
 
 ```bash
-./scripts/install_mapping_deps.sh   # once; isolated .venv-mapping, no system pip changes
-./scripts/map.sh inspect ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656
-./scripts/map.sh create ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656 my_lab_map
-./scripts/build.sh localization
-./scripts/map.sh preview generated/my_lab_map
+./scripts/map.sh record my_lab_run
 ```
 
-`create` writes `pointcloud_map.pcd`, `preview.png`, `trajectory.csv` and
-`map_metadata.yaml` under `maps/generated/<name>/`. It refuses to overwrite
-an existing map. Add `--trailer` for conservative trailer exclusion if one
-was attached; verify `scripts/mapping.yaml` against the recorded mounting.
-KISS-ICP supplies LiDAR odometry; these are **draft point-cloud maps**, without
-loop closure or IMU/wheel fusion. V5 additionally needs reviewed drivable-area
-geometry (`lanelet2_map.osm`); the mapper does not infer it from empty space.
+This opens separate Terminator windows for LiDAR, IMU, receive-only CAN, TF,
+and recording. Drive with the RC transmitter. Press **Ctrl+C in the calling
+terminal** when finished; it flushes the recording, stops the sensors, then
+creates the map offline using **LiDAR + IMU yaw rate + encoder wheel speed**.
+The launcher brings up a down CAN interface at 500 kbit/s (sudo may prompt).
+The default IMU path is the stable USB ID from the working old launcher;
+use `IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run` if needed.
+Add `--trailer` if one was attached; this applies a conservative rear filter.
 
-A draft created from the first October 9 recording is available locally at
-`maps/generated/lab_20261009_110656/preview.png`. It used conservative trailer
-exclusion because trailer presence was unconfirmed. Generated maps and bags
-are ignored by Git; source recordings are left untouched.
+To record only, use `./launch.sh mapping`. To map an existing bag:
+
+```bash
+./scripts/map.sh create ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656 my_lab_map
+```
+
+The top-down `preview.png` shows **green candidate drivable floor**, recorded
+wall outlines, the fused path, the start, metre axes, and a distance scale.
+`lanelet2_map.osm` contains the V5 parking-region boundary and excluded holes.
+`pointcloud_map.pcd` supplies localization geometry. Outputs go under
+`maps/generated/<name>/`; bags go under `rosbags/`. Names are never overwritten.
+Unobserved floor is excluded rather than treated as free. Review inferred
+boundaries before robot use; this initial fusion is planar and has no loop closure.
+
+The replacement map from the first October 9 recording is at
+`maps/generated/lab_20261009_110656_fused/preview.png`. The earlier LiDAR-only
+map is superseded. Source bags remain untouched. Verify sensor mounting and
+fusion uncertainties in `scripts/mapping.yaml` against your hardware.
+
+Hardware checks are optional diagnostics, not steps to repeat on every run:
+`./scripts/test_hardware.sh all` (or `lidar`, `imu`, `can`). The recording
+workflow already waits for incoming samples from all three sensors.
 
 See [mapping instructions](docs/mapping.md), [build profiles](docs/building.md),
-and [independent tests](docs/testing.md) for the complete workflow.
+and [independent tests](docs/testing.md) for details and individual commands.
 
 ## Build other parts
 
@@ -270,14 +271,13 @@ raw-CAN-to-status replay adapter is supplied.
 
 ## Things to know
 
-- **Two wheelbases.** The CAN steering calibration
-  (`STEER_SCALE` 0.657) was measured assuming a 0.65 m wheelbase, so
-  `hunter_can` and the simulator use 0.65 m. Together they reproduce the
-  curvature the robot actually drives for a commanded tire angle. The MPC and
-  planner models use 0.70 m (`Four_State_MPC/configs/vehicle.yaml`, planner
-  `l1`), as chosen in `~/Alex`. If 0.70 m is the true wheelbase, `STEER_SCALE`
-  should be about 0.702. As it stands, the robot turns about 8% tighter than
-  the MPC predicts. Measure the wheelbase, then make all of them agree.
+- **Shared vehicle geometry.** The CAN interface, simulator, planners and
+  controllers now use a 0.70 m truck wheelbase, 0.20 m rearward hitch offset,
+  and 2.75 m trailer wheelbase. The RViz truck body matches the planner:
+  0.74 m wide, with 0.30 m front and 0.15 m rear overhang (1.15 m total).
+  Raw CAN steering retains its measured calibration basis and converts
+  through curvature into the shared model, preserving the calibrated turn
+  radius. This updates the software model; it does not physically alter the chassis.
 - **The MPC doesn't remove a starting offset with its current tuning.**
   `Four_State_MPC/configs/controller.yaml` sets `gamma_reference_mode:
   planned`. In the simulator, a start 0.25 m and 0.08 rad off a straight

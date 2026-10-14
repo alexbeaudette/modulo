@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read local ROS 2 bags directly; no replay, CAN access, or ROS node graph.
 
-KISS-ICP supplies LiDAR odometry. This wrapper filters the robot, retains a
-bounded-resolution global cloud, and writes a map compatible with localization.
-It deliberately never infers drivable space or generates a Lanelet map.
+KISS-ICP supplies LiDAR motion measurements. Wheel speed and IMU yaw rate
+are fused with those measurements before rebuilding the cloud. Observed free
+floor becomes a green V5 parking region with wall outlines and a metre scale.
 """
 from __future__ import annotations
 
@@ -13,11 +13,60 @@ import importlib.metadata
 import math
 from pathlib import Path
 import tempfile
+import sys
 
 import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def read_motion(bag, config):
+    from rclpy.serialization import deserialize_message
+    from sensor_msgs.msg import Imu
+    from mapping_fusion import decode_legacy_frame
+
+    reader = open_bag(bag)
+    types = {item.name: item.type for item in reader.get_all_topics_and_types()}
+    imu_topic = next((topic for topic in config["imu_topics"] if types.get(topic) == "sensor_msgs/msg/Imu"), None)
+    wheel_topic = next((topic for topic in config["wheel_topics"] if types.get(topic) in
+                        ("autoware_vehicle_msgs/msg/VelocityReport", "can_msgs/msg/Frame")), None)
+    if not imu_topic or not wheel_topic:
+        raise ValueError("Mapping requires LiDAR, IMU and wheel-speed coverage. Missing IMU or wheel topic; run inspect.")
+    raw_can = types[wheel_topic] == "can_msgs/msg/Frame"
+    if raw_can:
+        expected = ["std_msgs/Header header", "uint32 id", "uint8 dlc", "uint8[8] data", "uint8 err", "uint8 rtr", "uint8 eff"]
+        definitions = reader.get_all_message_definitions() if hasattr(reader, "get_all_message_definitions") else []
+        definition = next((item.encoded_message_definition for item in definitions if item.topic_type == "can_msgs/msg/Frame"), None)
+        lines = [line.split("#", 1)[0].strip() for line in (definition or "").splitlines()]
+        lines = [line for line in lines if line]
+        if lines[:7] != expected:
+            raise ValueError("Raw CAN bag schema is unknown; this adapter supports the old AgileX Frame layout only")
+        sys.path.insert(0, str(ROOT / "src/vehicle/agilex_vehicle"))
+        from agilex_vehicle.hunter_protocol import Calibration, decode_motion_state, ID_MOTION_STATE
+        calibration = Calibration()
+    else:
+        from autoware_vehicle_msgs.msg import VelocityReport
+    import rosbag2_py
+    reader.set_filter(rosbag2_py.StorageFilter(topics=[imu_topic, wheel_topic]))
+    imu_rotation = extrinsic(dict(lidar_xyz_m=[0, 0, 0], lidar_rpy_rad=config["imu_rpy_rad"]))[:3, :3]
+    wheel, gyro = [], []
+    while reader.has_next():
+        topic, raw, stamp = read_next(reader)
+        if topic == imu_topic:
+            message = deserialize_message(raw, Imu)
+            vector = [message.angular_velocity.x, message.angular_velocity.y, message.angular_velocity.z]
+            gyro.append((stamp, float((imu_rotation @ vector)[2])))
+        elif raw_can:
+            frame = decode_legacy_frame(raw)
+            if frame is not None and frame[0] == ID_MOTION_STATE and len(frame[1]) == 8:
+                speed, _ = decode_motion_state(frame[1], calibration)
+                wheel.append((stamp, speed))
+        else:
+            message = deserialize_message(raw, VelocityReport)
+            wheel.append((stamp, float(message.longitudinal_velocity)))
+    return wheel, gyro, dict(imu_topic=imu_topic, wheel_topic=wheel_topic, timestamp_source="bag receive timestamp",
+                             wheel_source="Hunter motion-state encoder speed" if raw_can else "VelocityReport encoder speed")
 
 
 def open_bag(path, topics=None):
@@ -134,24 +183,6 @@ def write_pcd(path, points):
         stream.write(points.tobytes())
 
 
-def make_preview(path, points, positions):
-    import matplotlib
-    matplotlib.use("Agg")
-    from matplotlib import pyplot as plt
-    sample = points[::max(1, len(points) // 80000)]
-    fig, ax = plt.subplots(figsize=(10, 8))
-    ax.scatter(sample[:, 0], sample[:, 1], s=0.5, c=sample[:, 2], cmap="viridis", vmin=-0.5, vmax=3)
-    positions = np.asarray(positions)
-    ax.plot(positions[:, 0], positions[:, 1], color="red", linewidth=1, label="estimated truck path")
-    ax.scatter([0], [0], c="black", marker="x", label="initial rear axle")
-    ax.set(xlabel="x (m)", ylabel="y (m)", title="Draft LiDAR map — inspect drift and duplicated walls")
-    ax.axis("equal")
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(path, dpi=160)
-    plt.close(fig)
-
-
 def create_map(args):
     from rclpy.serialization import deserialize_message
     from sensor_msgs.msg import PointCloud2
@@ -169,6 +200,7 @@ def create_map(args):
     output = ROOT / "maps" / "generated" / name
     if output.exists():
         raise ValueError(f"Refusing to overwrite {output}")
+    wheel, gyro, sensor_report = read_motion(args.bag, config)
     reader = open_bag(args.bag, [topic])
     topics = {t.name: t.type for t in reader.get_all_topics_and_types()}
     if topics.get(topic) != "sensor_msgs/msg/PointCloud2":
@@ -180,7 +212,6 @@ def create_map(args):
     kiss_config.mapping.voxel_size = config["registration_voxel_m"]
     kiss_config.registration.max_num_threads = 4
     odometry = KissICP(kiss_config)
-    cloud = VoxelCloud(config["map_voxel_m"])
     poses, frames = [], set()
     first_stamp = last_stamp = None
     distance = 0.0
@@ -211,39 +242,75 @@ def create_map(args):
             if step > config["max_pose_step_m"] or angle > config["max_pose_step_rad"]:
                 raise ValueError(f"Registration jump at scan {len(poses)}: {step:.2f} m / {angle:.2f} rad")
             distance += float(step)
-        cloud.add(transform_points(pose, corrected))
         poses.append((stamp, pose))
         first_stamp = stamp if first_stamp is None else first_stamp
         last_stamp = stamp
         if len(poses) % 50 == 0:
-            print(f"{len(poses)} scans, {len(cloud.cells)} map voxels, {distance:.1f} m estimated travel", flush=True)
+            print(f"LiDAR registration: {len(poses)} scans, {distance:.1f} m estimated travel", flush=True)
     if len(poses) < 2:
         raise ValueError("Need at least two usable scans")
+    from mapping_fusion import fuse_trajectory
+    from parking_map import make_floor_map, export_parking_map
+    fused, fusion_report = fuse_trajectory([stamp for stamp, _ in poses], [pose for _, pose in poses],
+                                           wheel, gyro, config["fusion"])
+    fusion_report.update(sensor_report)
+    lidar_poses = poses
+    poses = [(stamp, pose) for (stamp, _), pose in zip(poses, fused)]
+    print(f"Fused all three sensors: {fusion_report['fused_distance_m']:.2f} m, "
+          f"gyro bias {fusion_report['gyro_bias_radps']:.5f} rad/s", flush=True)
+
+    def scans():
+        reader = open_bag(args.bag, [topic])
+        index = 0
+        while reader.has_next() and index < len(poses):
+            _, raw, stamp = read_next(reader)
+            if stamp != poses[index][0]:
+                raise ValueError("Bag ordering changed between mapping passes")
+            message = deserialize_message(raw, PointCloud2)
+            records = point_cloud2.read_points(message, field_names=("x", "y", "z"), skip_nans=True).reshape(-1)
+            points = filter_cloud(np.column_stack([records[name] for name in ("x", "y", "z")]), config, args.trailer)
+            yield poses[index][1], transform_points(poses[index][1], points)
+            index += 1
+
+    cloud = VoxelCloud(config["map_voxel_m"])
+    for _, points in scans():
+        cloud.add(points)
+    floor = make_floor_map(cloud.points(), config["parking"])
+    print("Creating observed free-floor boundary and V5 map...", flush=True)
+    for pose, points in scans():
+        sensor = transform_points(pose, extrinsic(config)[None, :3, 3])[0]
+        floor.observe(sensor[:2], points)
     output.parent.mkdir(parents=True, exist_ok=True)
     # Commit only complete artifacts. Failed runs never become selectable maps.
     with tempfile.TemporaryDirectory(prefix=".mapping_", dir=output.parent) as temporary:
         staging = Path(temporary)
         points = cloud.points()
-        write_pcd(staging / "pointcloud_map.pcd", points)
+        write_pcd(staging / "pointcloud_full.pcd", points)
         with (staging / "trajectory.csv").open("w", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(["receive_stamp_ns", "x", "y", "z"] + [f"T{r}{c}" for r in range(4) for c in range(4)])
             for stamp, pose in poses:
                 writer.writerow([stamp, *pose[:3, 3], *pose.ravel()])
-        report = dict(localization_mode="3d", status="draft_unreviewed", backend="kiss-icp",
+        np.savez_compressed(staging / "fusion_diagnostics.npz", timestamps_ns=[stamp for stamp, _ in poses],
+                            lidar_poses=[pose for _, pose in lidar_poses], fused_poses=fused)
+        parking_report = export_parking_map(staging, floor, [pose[:3, 3] for _, pose in poses])
+        write_pcd(staging / "pointcloud_map.pcd", floor.walls)
+        write_pcd(staging / "walls.pcd", floor.walls)
+        report = dict(localization_mode="2d", status="draft_unreviewed", backend="kiss-icp",
                       backend_version=importlib.metadata.version("kiss-icp"), source_bag=str(Path(args.bag).resolve()),
-                      lidar_topic=topic, recorded_frame=next(iter(frames)), scans=len(poses), points=len(points),
-                      duration_s=(last_stamp-first_stamp)/1e9, estimated_distance_m=distance,
+                      lidar_topic=topic, recorded_frame=next(iter(frames)), scans=len(poses), points=len(floor.walls),
+                      full_cloud_points=len(points),
+                      duration_s=(last_stamp-first_stamp)/1e9, estimated_distance_m=fusion_report["fused_distance_m"],
                       origin="first truck rear axle, assuming configured sensor mounting",
-                      trailer_filter=args.trailer, deskew=False, loop_closure=False, mapping_config=config)
+                      trailer_filter=args.trailer, deskew=False, loop_closure=False, mapping_config=config,
+                      fusion=fusion_report, parking=parking_report)
         (staging / "map_metadata.yaml").write_text(yaml.safe_dump(report, sort_keys=False))
-        make_preview(staging / "preview.png", points, [pose[:3, 3] for _, pose in poses])
         (staging / "README.md").write_text(
-            "# Draft point-cloud map\n\nInspect preview.png and trajectory.csv before use. "
+            "# Fused draft parking map\n\nInspect preview.png and trajectory.csv before use. "
             "Verify the recorded sensor mounting against mapping_config in map_metadata.yaml.\n\n"
-            "LiDAR-only odometry: no loop closure, no IMU/wheel fusion, no per-point deskew. "
-            "This map provides localization geometry. V5 also needs separately reviewed lanelet2_map.osm "
-            "drivable boundaries; none are inferred here.\n")
+            "Planar LiDAR/IMU/wheel-speed fusion; no loop closure or per-point deskew. "
+            "Green floor is observed free space with wall clearance. Unobserved floor is excluded. "
+            "Review lanelet2_map.osm boundaries and obstacles before robot planning.\n")
         staging.rename(output)
     print(f"Created {output}\nPreview: {output / 'preview.png'}")
 

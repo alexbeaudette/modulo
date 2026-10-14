@@ -1,7 +1,15 @@
 # Build only what you need
 
-Start every new shell with `source /opt/ros/lyrical/setup.bash` (substitute
-your installed distribution). Run these commands from `agilex_stack/`.
+For one-time mapping setup, run `./setup.sh mapping`. It installs dependencies,
+builds the sensor/localization subset and installs the offline backend.
+`./setup.sh sensors`, `./setup.sh sim` and `./setup.sh all` cover other uses.
+Normal runs need no repeated setup: `./scripts/map.sh record <name>` records
+and creates a map, while `./launch.sh sim` starts simulation.
+
+The table below is for selective builds and troubleshooting. Scripts source
+ROS and their overlay automatically. For direct `ros2` commands, source
+`/opt/ros/lyrical/setup.bash` and `install/lyrical/local_setup.bash` (substitute
+your installed distribution). Run commands from `agilex_stack/`.
 
 | What to test | Install dependencies | Build |
 |---|---|---|
@@ -44,7 +52,8 @@ All profiles use `--symlink-install`. Build options can follow the profile:
 
 The dependency installer uses apt and needs sudo. It adds the current user
 to `dialout` for the IMU; log out/in after that membership changes. CAN
-configuration is separate (`./scripts/can_up.sh can0`). Offline mapping uses
+configuration is handled by the launcher when the interface is down;
+`./scripts/can_up.sh can0` remains available for manual checks. Offline mapping uses
 a workspace-local `.venv-mapping` with the ROS system packages visible.
 Its pinned KISS-ICP source build needs Git, a C++ compiler, CMake, Python
 development headers, and network access on the first installation. The helper

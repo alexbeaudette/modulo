@@ -11,8 +11,7 @@
     # Published whenever compute() returns None or an input is missing.
     safe_command_velocity_mps: 0.0
     safe_command_acceleration_mps2: -1.5
-    # Truck wheelbase your model should use. 0.65 matches the CAN steering
-    # calibration (see the README on the 0.65 vs 0.70 question).
-    wheel_base: 0.65
-    max_steer_rad: 0.42
+    # Shared planner/MPC/vehicle/simulator wheelbase.
+    wheel_base: 0.70
+    max_steer_rad: 0.4363323129985824
     max_speed_mps: 0.5

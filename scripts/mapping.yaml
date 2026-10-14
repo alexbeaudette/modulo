@@ -1,5 +1,9 @@
 # Initial offline mapper. Verify this mounting before using a map for localization.
 topic: /rslidar_points
+imu_topics: [/sensing/imu/imu_data, /imu]
+wheel_topics: [/vehicle/status/velocity_status, /CAN/can0/receive]
+# IMU angular velocity is rotated into base_link before taking yaw rate.
+imu_rpy_rad: [0.0, 0.0, 0.0]
 # LiDAR -> base_link (truck rear axle), from bringup STATIC_TRANSFORMS.
 # The old bags call this sensor lidar_link_top; that name does not prove the
 # mounting matches. Override these values if the recorded mounting differed.
@@ -10,7 +14,7 @@ max_range_m: 40.0
 registration_voxel_m: 0.25
 map_voxel_m: 0.10
 # Remove the truck in base_link coordinates, before registration/aggregation.
-truck_box_m: [-0.5, 1.1, -0.5, 0.5, -0.5, 1.5]
+truck_box_m: [-0.25, 1.1, -0.47, 0.47, -0.5, 1.5]
 # Optional conservative exclusion, used only with --trailer. Without measured
 # hitch angles this also removes nearby surroundings. Record truck-only where possible.
 trailer_exclusion_radius_m: 3.8
@@ -18,3 +22,25 @@ max_scan_gap_s: 0.5
 # Fail a discontinuous registration instead of silently emitting a broken map.
 max_pose_step_m: 1.0
 max_pose_step_rad: 0.6
+fusion:
+  flat_ground: true          # V5 floor maps: fix z/roll/pitch rather than accumulate LiDAR tilt drift
+  max_sensor_gap_s: 0.25
+  gyro_bias_radps: 0.0
+  estimate_stationary_gyro_bias: true
+  lidar_translation_std_m: 0.03
+  lidar_yaw_std_rad: 0.015
+  wheel_speed_std_mps: 0.05
+  wheel_slip_fraction: 0.15
+  wheel_lateral_std_m: 0.03
+  gyro_rate_std_radps: 0.03
+parking:
+  grid_resolution_m: 0.10
+  wall_clearance_m: 0.20
+  ground_z_m: null           # estimate dominant floor height, recorded in metadata
+  wall_min_height_m: 0.25
+  wall_max_height_m: 2.0
+  min_wall_points_per_cell: 1
+  min_wall_observations: 3
+  hit_to_free_ratio: 0.5      # repeated free observations can clear transient objects
+  ray_bins: 360
+  max_observed_range_m: 20.0

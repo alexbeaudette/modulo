@@ -5,12 +5,9 @@ wraps it with topics.
 
 Why each piece is here:
 
-* **Truck:** a kinematic bicycle about the rear axle (``base_link``). The
-  wheelbase is the CAN calibration's 0.65 m, not the MPC's 0.70 m. The vehicle
-  node's ``STEER_SCALE`` was calibrated so that ``tan(steer)/0.65`` is the
-  curvature the real robot drives. Using 0.65 here means a commanded tire angle
-  gives the same curvature in sim as on the robot, and the controller's 0.70 m
-  model mismatch shows up in sim exactly as it does on hardware.
+* **Truck:** a kinematic bicycle about the rear axle (``base_link``), using
+  the same 0.70 m wheelbase as the planner, MPC and CAN interface. The CAN
+  interface converts its original steering calibration through curvature.
 * **Trailer:** an off-axle hitch ``hitch_offset`` behind the rear axle, with
   ``trailer_wheelbase`` from the hitch to the trailer rear axle. The
   non-holonomic constraint on the trailer axle gives
@@ -35,7 +32,7 @@ from math import asin, atan, atan2, cos, exp, sin, tan
 
 @dataclass
 class ModelParams:
-    wheel_base: float = 0.65
+    wheel_base: float = 0.70
     trailer_enabled: bool = True
     hitch_offset: float = 0.20  # rear axle -> hitch, positive = hitch BEHIND the axle
     trailer_wheelbase: float = 2.75
@@ -43,7 +40,7 @@ class ModelParams:
     steer_delay_s: float = 0.09
     steer_time_constant_s: float = 0.11
     steer_rate_limit: float = 1.18  # rad/s
-    max_steer: float = 0.42  # rad, the physical lock
+    max_steer: float = 0.4363323129985824  # rad, 25 degrees (planner/MPC limit)
     speed_time_constant_s: float = 0.1
     max_speed: float = 0.5  # m/s, the chassis cap
     command_timeout_s: float = 0.3

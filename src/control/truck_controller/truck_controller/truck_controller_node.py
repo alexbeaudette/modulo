@@ -26,7 +26,7 @@ republishes on change, so a committed reference never goes stale; the
 odometry and steering inputs must be fresh (``input_timeout_s``).
 
 Limits: the vehicle node clamps speed to ±0.5 m/s and the tire angle to about
-±0.42 rad, so commanding beyond them only saturates.
+±25 degrees, so commanding beyond them only saturates.
 """
 
 from __future__ import annotations
@@ -55,8 +55,8 @@ class TruckControllerNode(Node):
             "input_timeout_s": 0.5,
             "safe_command_velocity_mps": 0.0,
             "safe_command_acceleration_mps2": -1.5,
-            "wheel_base": 0.65,
-            "max_steer_rad": 0.42,
+            "wheel_base": 0.70,
+            "max_steer_rad": 0.4363323129985824,
             "max_speed_mps": 0.5,
         }
         for name, value in defaults.items():
@@ -174,7 +174,7 @@ class TruckControllerNode(Node):
                 reason = "compute() returned None"
         if reason != self._last_reason:
             if reason is not None:
-                self.get_logger().warn(f"safe stop: {reason}")
+                self.get_logger().warning(f"safe stop: {reason}")
             else:
                 self.get_logger().info("tracking")
             self._last_reason = reason

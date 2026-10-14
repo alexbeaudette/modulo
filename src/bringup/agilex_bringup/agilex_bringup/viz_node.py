@@ -34,9 +34,9 @@ class VizNode(Node):
             "trailer": True,
             "trailer_state_timeout_s": 1.0,
             # Truck body around base_link (rear axle centre).
-            "truck_length": 1.03,
-            "truck_width": 0.745,
-            "truck_rear_overhang": 0.165,
+            "truck_length": 1.15,  # 0.70 wheelbase + 0.30 front + 0.15 rear
+            "truck_width": 0.74,
+            "truck_rear_overhang": 0.15,
             # Trailer: hitch behind the rear axle, then the body measured from the hitch.
             "hitch_offset": 0.20,
             "trailer_front_overhang": 0.39,

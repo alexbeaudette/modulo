@@ -39,11 +39,12 @@ class HunterCanNode(Node):
         self.declare_parameter("cmd_timeout_s", 0.3)
         self.declare_parameter("mode_request_period_s", 1.0)
         self.declare_parameter("auto_reengage", False)
-        # Calibration (hunter_protocol.Calibration). Change speed/steer scale
-        # only after re-measuring; steer_scale and wheel_base go together.
+        # Raw steering calibration is expressed at its measured reference
+        # wheelbase, then converted to the planner/controller bicycle model.
         self.declare_parameter("speed_scale", 1.804)
         self.declare_parameter("steer_scale", 0.657)
-        self.declare_parameter("wheel_base", 0.65)
+        self.declare_parameter("wheel_base", 0.70)
+        self.declare_parameter("steering_reference_wheelbase", 0.65)
         self.declare_parameter("max_speed_mps", 0.5)
         self.declare_parameter("max_steer_raw", 640)
         # Joystick (sensor_msgs/Joy from joy_node). Indices follow the Xbox
@@ -64,6 +65,7 @@ class HunterCanNode(Node):
             speed_scale=float(p("speed_scale")),
             steer_scale=float(p("steer_scale")),
             wheel_base=float(p("wheel_base")),
+            steering_reference_wheelbase=float(p("steering_reference_wheelbase")),
             max_speed_mps=float(p("max_speed_mps")),
             max_steer_raw=int(p("max_steer_raw")),
         )

@@ -74,7 +74,7 @@ def test_command_then_timeout(node):
     assert motion_frames(node.bus)[-1][0] == int(0.3 * 1000 / 1.804)
     spin_for(node, 0.4)
     last = motion_frames(node.bus)[-1]
-    assert last[0] == 0 and last[3] == int(0.1 * 1000 / 0.657)
+    assert last[0] == 0 and last[3] == node.cal.steering_to_raw(0.1)
 
 
 def test_feedback_publishes_reports(node):

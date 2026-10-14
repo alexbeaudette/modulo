@@ -4,11 +4,8 @@
     # what the real robot does without the hitch-angle estimator running.
     trailer_enabled: true
 
-    # Truck wheelbase [m] for the kinematics. 0.65 is the value the CAN
-    # steering calibration (STEER_SCALE 0.657) was derived with, so a commanded
-    # tire angle gives the same curvature here as on the robot. The four-state
-    # MPC models 0.70; that mismatch is real and deliberately kept.
-    wheel_base: 0.65
+    # Shared with the planner, MPC and CAN interface.
+    wheel_base: 0.70
 
     # Trailer geometry, matching the MPC (Four_State_MPC/configs/vehicle.yaml).
     hitch_offset: 0.20        # rear axle -> hitch [m], hitch BEHIND the axle
@@ -20,7 +17,7 @@
     steer_delay_s: 0.09           # CAN + control-loop transport delay
     steer_time_constant_s: 0.11   # first-order lag (small, unclipped steps)
     steer_rate_limit: 1.18        # [rad/s] large steps clip here
-    max_steer: 0.42               # [rad] physical lock (640 CAN units)
+    max_steer: 0.4363323129985824               # [rad] 25 degrees, matching the planner/MPC limit
 
     # Speed: first-order lag, and the chassis cap the vehicle node enforces.
     speed_time_constant_s: 0.1

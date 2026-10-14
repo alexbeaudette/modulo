@@ -43,7 +43,14 @@ args=("sim:=$sim" "receive_only:=$passive" "trailer:=$trailer" "joy:=$joy"
 if ! $dry_run; then
   command -v terminator >/dev/null || { echo "Install Terminator: sudo apt install terminator" >&2; exit 1; }
   source_stack
-  if ! $sim; then check_can "$can"; check_imu "$imu"; fi
+  if ! $sim; then
+    if ! check_can "$can"; then
+      echo "Bringing up $can at 500 kbit/s (sudo may prompt)..."
+      "$STACK_ROOT/scripts/can_up.sh" "$can"
+      check_can "$can"
+    fi
+    check_imu "$imu"
+  fi
   # Resolve every launch before opening windows, so partial builds/maps fail
   # in the calling terminal instead of starting only half of a profile.
   for component in "${components[@]}"; do

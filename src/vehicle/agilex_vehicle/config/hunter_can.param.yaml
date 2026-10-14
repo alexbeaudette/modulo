@@ -20,15 +20,16 @@
     auto_reengage: false
 
     # Calibration measured on this robot 2026-07-01 (see hunter_protocol.py).
-    # steer_scale was derived with wheel_base 0.65: change them together.
+    # Preserve the measured curvature while using the 0.70 m planner model.
     speed_scale: 1.804
     steer_scale: 0.657
-    wheel_base: 0.65
+    wheel_base: 0.70
+    steering_reference_wheelbase: 0.65  # original calibration basis only
     # Hard speed cap [m/s], both directions. Equal to the four-state MPC's V1
     # bound: a lower chassis cap would leave the MPC steering for a speed the
     # robot never drives.
     max_speed_mps: 0.5
-    # Physical steering lock in raw CAN units (~0.42 rad tire angle).
+    # Physical steering lock in raw CAN units (~0.45 rad in the shared model).
     max_steer_raw: 640
 
     # Joystick (needs joy_node: launch with joy:=true).

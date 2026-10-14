@@ -141,3 +141,61 @@ def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_one_command_record_waits_for_flush_then_creates_map(tmp_path):
+    import shutil
+    import signal
+    import time
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy(ROOT / "scripts/map.sh", scripts / "map.sh")
+    (scripts / "common.sh").write_text(f'STACK_ROOT={str(tmp_path)!r}\nsource_ros() {{ :; }}\n')
+    launcher = tmp_path / "launch.sh"
+    launcher.write_text('#!/usr/bin/env bash\n'
+        'trap \'mkdir -p "$AGILEX_BAG_PATH"; sleep 0.2; touch "$AGILEX_BAG_PATH/metadata.yaml"; '
+        'echo flushed >> "$STACK_TEST_AUDIT"; exit 130\' INT\n'
+        'echo started >> "$STACK_TEST_AUDIT"\nwhile true; do sleep 0.1; done\n')
+    launcher.chmod(0o755)
+    interpreter = tmp_path / ".venv-mapping/bin/python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.write_text('#!/usr/bin/env bash\necho created >> "$STACK_TEST_AUDIT"\n')
+    interpreter.chmod(0o755)
+    audit = tmp_path / "audit"
+    env = dict(os.environ, STACK_TEST_AUDIT=str(audit))
+    env.pop("BAG_ROOT", None)
+    proc = subprocess.Popen([str(scripts / "map.sh"), "record", "new_lab"], env=env,
+                            start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 5
+        while not audit.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert audit.exists()
+        os.killpg(proc.pid, signal.SIGINT)
+        assert proc.wait(timeout=5) == 0
+        assert audit.read_text().splitlines() == ["started", "flushed", "created"]
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
+def test_vehicle_geometry_matches_planner_and_mpc():
+    import ast
+    import yaml
+    def parameters(path):
+        return yaml.safe_load((ROOT / path).read_text())["/**"]["ros__parameters"]
+    planner = parameters("src/planning/planner/config/v5_planner.param.yaml")
+    mpc = yaml.safe_load((ROOT / "src/control/four_state_mpc_controller/Four_State_MPC/configs/vehicle.yaml").read_text())["geom"]
+    vehicle = parameters("src/vehicle/agilex_vehicle/config/hunter_can.param.yaml")
+    sim = parameters("src/sim/agilex_sim/config/sim.param.yaml")
+    truck = parameters("src/control/truck_controller/config/truck_controller.param.yaml")
+    assert vehicle["wheel_base"] == sim["wheel_base"] == truck["wheel_base"] == planner["l1"] == mpc["L1"]
+    assert sim["hitch_offset"] == planner["l1c"] == mpc["L1c"]
+    assert sim["trailer_wheelbase"] == planner["l2"] == mpc["L2"]
+    tree = ast.parse((ROOT / "src/bringup/agilex_bringup/agilex_bringup/viz_node.py").read_text())
+    defaults = next(ast.literal_eval(node.value) for node in ast.walk(tree)
+                    if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "defaults" for t in node.targets))
+    assert defaults["truck_length"] == planner["l1"] + planner["truck_front_overhang"] + planner["truck_rear_overhang"]
+    assert defaults["truck_width"] == planner["truck_width"]
+    assert defaults["truck_rear_overhang"] == planner["truck_rear_overhang"]

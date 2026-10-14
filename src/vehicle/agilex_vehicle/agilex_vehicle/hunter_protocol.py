@@ -46,17 +46,17 @@ class Calibration:
 
     speed_scale: the CAN speed field is NOT mm/s. Calibrated against NDT
         distance on tape-measured straight drives: true m/s = raw / 1000 * 1.804.
-    steer_scale: the CAN steering field is NOT milli-rad of tire angle. A
-        constant-steering full circle gave true tire rad = raw / 1000 * 0.657.
-        That calibration assumed ``wheel_base`` = 0.65 m, so the pair
-        (steer_scale, wheel_base) maps raw steering to the curvature the robot
-        actually drives; change them together.
-    max_steer_raw: the physical steering lock (about 637 raw units, 0.42 rad).
+    steer_scale: raw steering calibration on the original 0.65 m reference
+        bicycle. Steering is converted through curvature to the shared 0.70 m
+        planner/controller model, preserving the measured radius exactly.
+    steering_reference_wheelbase: calibration basis, not vehicle geometry.
+    max_steer_raw: the physical steering lock (about 637 raw units).
     """
 
     speed_scale: float = 1.804
     steer_scale: float = 0.657
-    wheel_base: float = 0.65
+    wheel_base: float = 0.70
+    steering_reference_wheelbase: float = 0.65
     max_speed_mps: float = 0.5
     max_steer_raw: int = 640
 
@@ -66,7 +66,16 @@ class Calibration:
 
     @property
     def max_steer_rad(self) -> float:
-        return self.max_steer_raw / 1000.0 * self.steer_scale
+        return self.steering_from_raw(self.max_steer_raw)
+
+    def steering_from_raw(self, raw: int) -> float:
+        reference_angle = raw / 1000.0 * self.steer_scale
+        return math.atan(self.wheel_base / self.steering_reference_wheelbase * math.tan(reference_angle))
+
+    def steering_to_raw(self, angle: float) -> int:
+        angle = max(-self.max_steer_rad, min(self.max_steer_rad, angle))
+        reference_angle = math.atan(self.steering_reference_wheelbase / self.wheel_base * math.tan(angle))
+        return int(reference_angle * 1000.0 / self.steer_scale)
 
 
 def _int16_be(data: bytes, offset: int) -> int:
@@ -85,7 +94,7 @@ def encode_motion_command(speed_mps: float, steer_rad: float, cal: Calibration) 
     speed_mps = max(-cal.max_speed_mps, min(cal.max_speed_mps, speed_mps))
     speed_raw = int(speed_mps * 1000.0 / cal.speed_scale)  # truncates toward zero
     speed_raw = max(-cal.max_speed_raw, min(cal.max_speed_raw, speed_raw))
-    steer_raw = int(steer_rad * 1000.0 / cal.steer_scale)
+    steer_raw = cal.steering_to_raw(steer_rad)
     steer_raw = max(-cal.max_steer_raw, min(cal.max_steer_raw, steer_raw))
     return struct.pack(">hhhh", speed_raw, 0, 0, steer_raw)
 
@@ -93,7 +102,7 @@ def encode_motion_command(speed_mps: float, steer_rad: float, cal: Calibration) 
 def decode_motion_state(data: bytes, cal: Calibration) -> tuple[float, float]:
     """(speed m/s, tire angle rad) from an ID_MOTION_STATE payload."""
     speed = _int16_be(data, 0) / 1000.0 * cal.speed_scale
-    steer = _int16_be(data, 6) / 1000.0 * cal.steer_scale
+    steer = cal.steering_from_raw(_int16_be(data, 6))
     return speed, steer
 
 

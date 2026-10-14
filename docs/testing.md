@@ -2,6 +2,11 @@
 
 ## Plug the laptop into the robot
 
+These are optional independent diagnostics. Once `./setup.sh mapping` has
+completed, `./scripts/map.sh record <name>` runs the normal recording/mapping
+workflow; it already checks for incoming samples from all three sensors.
+
+
 ```bash
 ./scripts/build.sh sensors
 ./scripts/can_up.sh can0

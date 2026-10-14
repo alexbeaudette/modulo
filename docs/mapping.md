@@ -1,143 +1,186 @@
-# Record, create, inspect
+# Mapping: one recording command
 
-## Record a new run
-
-```bash
-source /opt/ros/lyrical/setup.bash
-./scripts/install_deps.sh sensors
-./scripts/build.sh sensors
-./scripts/can_up.sh can0
-./scripts/test_hardware.sh all
-./launch.sh mapping
-```
-
-The launcher opens TF, CAN telemetry, LiDAR, IMU and bag recording in separate
-Terminator windows. The recorder waits for a sample from each required sensor
-before recording. If a sensor fails its check, fix it and start a new session.
-
-Drive manually with the RC transmitter. CAN is **receive-only**: the node
-publishes velocity/steering/mode reports, has no engage service or command
-subscriptions, and sends no frames even when shutting down. No planner,
-controller or joystick publisher starts in this profile. Stop other driving
-sessions first; receive-only mode does not disable an independently running
-CAN command node.
-
-Press **Ctrl+C in the original calling terminal** when finished. Shutdown
-flushes the recorder before stopping the sensors. Do not close the recorder
-with a forced kill while it writes metadata. A successful bag has
-`metadata.yaml` and one or more `.mcap` files.
+Run this once to install dependencies and build the mapping subset:
 
 ```bash
-IMU_PORT=/dev/ttyUSB0 BAG_ROOT=/path/to/bags ./launch.sh mapping
-./launch.sh mapping can_interface:=can1 imu_port:=/dev/ttyUSB1
+./setup.sh mapping
 ```
 
-For already-running sensors, use `./scripts/record_bag.sh` or
-`./scripts/record_bag.sh /path/to/new-bag`. It refuses existing output paths.
+For each new map:
 
-Recorded topics: `/rslidar_points`, `/sensing/imu/imu_data`,
-`/vehicle/status/{velocity_status,steering_status,control_mode}`, `/tf`,
-`/tf_static`, `/rosout`. The explicit list prevents unrelated driving commands
-from appearing in these bags. The current mapper uses only LiDAR; the other
-sensors are retained for later fusion and diagnostics.
+```bash
+./scripts/map.sh record my_lab_run
+```
 
-## Use the October 9 recordings
+This opens separate Terminator windows for LiDAR, IMU, receive-only CAN, TF
+and recording. Drive with the RC transmitter. Press **Ctrl+C in the original
+terminal** to finish: the bag is flushed, the sensors stop, and offline map
+creation starts automatically. The launcher brings up a down CAN interface
+at 500 kbit/s; sudo may prompt. An inaccessible IMU fails with instructions.
+The recorder waits for a sample from each of the three sensors.
 
-These were read directly from their MCAP files; the original bags remain untouched.
+```bash
+IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run
+./scripts/map.sh record trailer_run --trailer
+```
 
-| Bag under `../agilex_old/allSensorLaunch/rosbags/` | LiDAR scans | Actual LiDAR span | LiDAR rate |
+The default IMU port is the stable USB ID from the working old launcher.
+`CAN_INTERFACE`, `BAG_ROOT` and `ROS_DOMAIN_ID` can also be set in the
+calling shell. Map names use letters, digits, underscores and hyphens. Existing
+bags or maps are never overwritten. No rebuild is needed for another run.
+
+`./launch.sh mapping` still records only, if you prefer to create the map
+later. `./scripts/test_hardware.sh all` is an optional diagnostic, not a
+mandatory step on every recording. Sensor and recording profiles transmit no
+CAN commands, request no chassis control, and release no brakes. Stop any
+independent driving session before recording.
+
+## Map an existing recording
+
+```bash
+./scripts/map.sh create ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656 lab_test
+./scripts/map.sh preview generated/lab_test
+```
+
+`create` performs registration, sensor fusion, point-cloud rebuilding,
+free-floor extraction and V5 export in one command. `preview` opens the
+finished green map in the image viewer. Add `--rviz` to preview the
+localization cloud in RViz instead:
+
+```bash
+./scripts/map.sh preview generated/lab_test --rviz
+```
+
+Optional inspection and configuration commands:
+
+```bash
+./scripts/map.sh inspect <bag>
+./scripts/map.sh create <bag> quick_test --max-scans 50
+./scripts/map.sh create <bag> other_map --topic /rslidar_points_front --config /path/to/mapping.yaml
+```
+
+A ROS 2 bag directory or individual `.mcap` / `.db3` file is accepted.
+New stack bags need the built Autoware velocity message; `setup.sh mapping`
+builds it. The old recordings are handled without building the old CAN package.
+
+## What is fused
+
+LiDAR, IMU and wheel speed all contribute to the estimated map trajectory:
+
+1. KISS-ICP estimates relative LiDAR motion from successive filtered scans.
+2. Signed encoder speed and IMU gyro measurements are synchronized to each
+   LiDAR interval using bag receive timestamps. The gyro vector is rotated
+   into the truck frame, and wheel/gyro motion is integrated over the interval.
+3. A robust weighted least-squares solve combines LiDAR translation/yaw,
+   wheel displacement and integrated gyro yaw. Uncertainties and slip allowance
+   control the contribution of each sensor; the resulting increments form the
+   fused trajectory.
+4. The original scans are transformed again using that fused trajectory,
+   so the exported point cloud and free-space map use the fusion result.
+
+This is **loosely coupled planar motion fusion**. The IMU supplies yaw rate;
+this is not a full six-degree-of-freedom inertial SLAM implementation. For
+flat V5 floor maps, `fusion.flat_ground: true` fixes z, roll and pitch, avoiding
+accumulated LiDAR tilt/elevation drift. Use this profile for flat lab floors;
+ramps need a different model. Missing, stale or non-finite wheel/gyro data
+causes an error; the mapper never silently falls back to LiDAR-only.
+
+A constant gyro bias is estimated only when the first second is stationary
+according to wheel speed and gyro variation. Otherwise the configured bias
+is used. The solver reports sensor counts, selected topics, wheel and fused
+travel, gyro bias and LiDAR-versus-motion disagreement in the metadata.
+Fusion can reduce drift when sensors are calibrated; its accuracy has not
+been measured against ground truth. Loop closure and per-point deskew remain
+future work; the old XYZI scans lack point acquisition times.
+
+The backend uses [KISS-ICP v1.3.0](https://github.com/PRBonn/kiss-icp/tree/v1.3.0)
+for LiDAR measurements and [SciPy least_squares](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html)
+for the robust motion solve. It processes the bag directly, without replaying
+commands to ROS or opening CAN hardware.
+
+## Green floor, walls and distance scale
+
+The preview follows the supplied V5 example: recorded walls in black, a
+light green floor region with a green outline, the fused recorded path in
+blue, a red start marker, axes in metres, and a labelled distance scale.
+
+The mapper estimates the dominant floor height, or uses
+`parking.ground_z_m` when supplied. It extracts walls between 0.25 and 2.0 m
+above that floor, then traces observed LiDAR rays up to the first mapped wall.
+Only observed cells with at least 0.20 m wall clearance are eligible for green
+floor. Occupied/free votes are counted once per scan; repeated free
+observations can remove temporary object returns from the wall map. This is
+map cleanup, not real-time dynamic-obstacle avoidance. The region connected to the initial pose is retained; other cells and
+unobserved areas are excluded. Narrow rays and holes may remain: they express
+limited evidence, not vehicle-sized passages. V5 still checks the complete
+truck/trailer footprint and its collision margin.
+
+The outer green boundary is exported as a V5 `parking_lot` polygon;
+excluded holes become `obstacle` polygons. Green represents **candidate
+free floor**, not a guarantee of safe terrain or traversability. Review walls,
+openings, obstacles and clearance before using the result on the robot.
+
+The current vehicle geometry matches the planner/MPC: 0.70 m truck wheelbase,
+0.20 m hitch offset and 2.75 m trailer wheelbase. The truck body is 1.15 m
+long and 0.74 m wide, with 0.30/0.15 m front/rear overhang. Sensor mounting is
+separate: `scripts/mapping.yaml` defaults to the LiDAR at `(0.82, 0, 0.305)` m
+relative to the rear axle, with aligned axes. Verify it against the recorded
+mounting. IMU orientation, sensor uncertainties, floor band and clearance are
+also configurable there.
+
+`--trailer` applies a conservative exclusion within 3.8 m behind the truck
+because these old bags have no measured hitch angle. That also removes
+nearby environmental points. The October 9 recordings were truck-only;
+the replacement map uses **no trailer filter**.
+
+## Output files
+
+Outputs live under `maps/generated/<name>/`:
+
+- `preview.png` and `preview.svg`: green map, wall outlines and distance scale.
+- `lanelet2_map.osm`: V5 parking boundary and excluded obstacle regions.
+- `pointcloud_map.pcd`: wall cloud for planar localization; `pointcloud_full.pcd`
+  retains the full rebuilt cloud, and `walls.pcd` records the selected wall band.
+- `occupancy.pgm` / `occupancy.yaml`: free, occupied and unknown raster.
+- `map_projector_info.yaml`: local map coordinates.
+- `trajectory.csv`: fused transforms with receive timestamps.
+- `fusion_diagnostics.npz`: both LiDAR and fused trajectories for comparison.
+- `map_metadata.yaml`: sources, sensor coverage, fusion configuration, estimated
+  floor height, free area, review status and processing settings.
+
+A failed run does not become a selectable partial map. Large LiDAR gaps,
+changing frames, insufficient points, large registration jumps and missing
+motion coverage produce errors. An origin outside observed free floor also
+fails rather than expanding the map into unknown space.
+
+## October 9 recordings
+
+| Bag under `../agilex_old/allSensorLaunch/rosbags/` | LiDAR scans | LiDAR coverage | Rate |
 |---|---:|---:|---:|
 | `lab_20261009_110656` | 797 | 79.59 s | 10 Hz |
 | `lab_20261009_112049` | 706 | 70.50 s | 10 Hz |
 
-The second bag's overall duration is 316 s, but LiDAR covers only the first
-70.5 s. `inspect` reports actual per-topic coverage and gaps, rather than
-assuming all sensors cover the bag's full duration. Both use
-`/rslidar_points`, frame `lidar_link_top`, and XYZI point fields. The old IMU
-topic is `/imu`; CAN is raw `/CAN/can0/receive`. The mapper handles these bags
-without building the old `can_msgs` package because it deserializes only
-PointCloud2. Those raw CAN frames are not directly compatible with the new
-localization velocity topic when replaying a bag.
+The second bag lasts 316 s overall, but only has LiDAR for 70.5 s. `inspect`
+reports actual coverage of every topic. The clouds use frame `lidar_link_top`;
+IMU is `/imu`, and encoder speed is decoded from Hunter motion-state CAN
+frames on `/CAN/can0/receive`. The raw-frame adapter validates the bag's embedded
+message definition before decoding; it supports the old workspace's specific
+Frame layout. New recordings use `/sensing/imu/imu_data` and decoded
+`/vehicle/status/velocity_status` instead.
 
-```bash
-./scripts/install_mapping_deps.sh
-./scripts/map.sh inspect ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656
-./scripts/map.sh create ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656 lab_test
-```
+The current replacement is `generated/lab_20261009_110656_fused`. The earlier
+LiDAR-only draft is superseded. Source recordings are untouched. Generated
+maps and bags are ignored by Git.
 
-You can pass a single `.mcap` or `.db3` file, or a ROS 2 bag directory.
-If the cloud topic differs, add `--topic /rslidar_points_front`. For an early
-smoke test, add `--max-scans 50`. For a different calibration/configuration:
-
-```bash
-./scripts/map.sh create <bag> lab_calibrated --config /path/to/mapping.yaml
-```
-
-## What creation does
-
-The backend is [KISS-ICP](https://github.com/PRBonn/kiss-icp), pinned to
-v1.3.0. This wrapper reads scans offline without publishing to ROS or touching
-CAN. It filters invalid/out-of-range points and the truck body, transforms
-points into the configured rear-axle frame, registers the scans, and retains
-one representative per 10 cm map voxel. The initial truck rear axle is the
-map origin **if the configured sensor mounting is correct**. The effective
-configuration and original sensor frame are stored with the result.
-
-`scripts/mapping.yaml` defaults to the mounting from current bringup:
-LiDAR at `(0.82, 0, 0.305)` m relative to the rear axle, aligned axes. An old
-frame name cannot confirm those values. Verify height, translation and
-orientation against the mounting used when recording before relying on the
-map for localization.
-
-If the trailer was attached, add `--trailer`. This conservatively excludes
-points within 3.8 m behind the truck; it also removes nearby surroundings.
-It does not estimate the trailer angle. A truck-only recording is preferable
-for this first backend. The provided `lab_20261009_110656` draft used this
-conservative filter because trailer presence was unconfirmed.
-
-The mapper rejects large scan gaps, changing sensor frames, too-small scans,
-non-finite poses and large pose jumps. A failed run does not leave a selectable
-partial map. Existing names are never overwritten; use a new name to compare
-settings.
-
-## Review and use the result
-
-Each `maps/generated/<name>/` contains:
-
-- `pointcloud_map.pcd`: uncompressed binary XYZ, readable by current localization.
-- `preview.png`: top view, with the estimated truck path in red.
-- `trajectory.csv`: receive timestamps and complete estimated transform matrices.
-- `map_metadata.yaml`: source, calibration, scan count, draft status and settings.
-- `README.md`: limitations and review reminder.
-
-Open the PNG first. Check for duplicated/bent walls and implausible height or
-path changes. Then view the complete cloud in RViz:
-
-```bash
-./scripts/install_deps.sh localization
-./scripts/build.sh localization
-./scripts/map.sh preview generated/lab_test
-```
-
-Localization can independently use it with live sensors:
+For localization alone after map review:
 
 ```bash
 ./launch.sh sensors
-# Separate shell; the sensor terminals remain running:
+# Separate shell while sensors remain running:
 ./scripts/run_component.sh localization map:=generated/lab_test
-./scripts/map.sh preview generated/lab_test
+./scripts/map.sh preview generated/lab_test --rviz
 ```
 
-Use RViz's 2D Pose Estimate to seed alignment, and inspect matched scans.
-This does not start a planner or controller.
-
-This initial backend has no loop closure, IMU/wheel fusion, or per-point
-deskew (the old XYZI scans have no point acquisition times). Its output is
-an unreviewed localization map, not calibrated ground truth. Stationary
-points, moving objects and accumulated drift can remain.
-
-V5 needs `lanelet2_map.osm` as well as the cloud: reviewed drivable boundaries
-and obstacles in the same coordinate frame. That geometry is a later mapping
-step. Empty/unscanned space is not automatically marked drivable, and the
-launcher rejects V5 maps missing the OSM file. Add loop closure and a
-drivable-area editing workflow after reviewing this first result.
+Use RViz's 2D Pose Estimate to seed alignment and inspect matched scans. These
+commands do not start a planner or controller. In simulation, a reviewed map
+can be used with `./launch.sh sim map:=generated/lab_test`.
