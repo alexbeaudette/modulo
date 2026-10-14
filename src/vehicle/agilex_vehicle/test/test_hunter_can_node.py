@@ -28,8 +28,9 @@ class FakeBus:
 
 
 @pytest.fixture
-def node():
-    rclpy.init()
+def node(request):
+    passive = getattr(request, "param", False)
+    rclpy.init(args=["--ros-args", "-p", "receive_only:=true"] if passive else [])
     buses = []
 
     def factory(interface):
@@ -86,3 +87,23 @@ def test_feedback_publishes_reports(node):
     spin_for(node, 0.2)
     assert abs(received["v"].longitudinal_velocity + 0.2) < 0.005
     assert abs(received["s"].steering_tire_angle - 0.3) < 0.002
+
+
+@pytest.mark.parametrize("node", [True], indirect=True)
+def test_receive_only_never_transmits_even_at_shutdown(node):
+    from autoware_control_msgs.msg import Control
+    from autoware_vehicle_msgs.msg import VelocityReport
+
+    received = []
+    node.create_subscription(VelocityReport, "/vehicle/status/velocity_status", received.append, 10)
+    command = Control()
+    command.longitudinal.velocity = 0.3
+    node._on_control(command)
+    node.modes.request_engage()
+    node._send(*hp.ENTER_CAN_MODE)
+    node.handle_frame(hp.ID_MOTION_STATE, hp.encode_motion_command(0.2, 0.0, node.cal))
+    spin_for(node, 0.2)
+    assert received and received[0].longitudinal_velocity > 0
+    assert "/vehicle/engage" not in dict(node.get_service_names_and_types())
+    node.shutdown()
+    assert node.bus.sent == []

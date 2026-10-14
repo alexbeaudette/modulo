@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+profile=${1:-sensors}
+[[ $# -eq 0 ]] || shift
+case "$profile" in
+  sensors) packages=(agilex_vehicle rslidar_sdk agilex_bringup) ;;
+  vehicle) packages=(agilex_vehicle) ;;
+  lidar) packages=(rslidar_sdk agilex_bringup) ;;
+  localization) packages=(agilex_vehicle rslidar_sdk agilex_localization agilex_bringup) ;;
+  sim) packages=(agilex_sim agilex_localization planner four_state_mpc_controller truck_controller agilex_bringup) ;;
+  all) packages=() ;;
+  -h|--help) echo "Usage: $0 [sensors|vehicle|lidar|localization|sim|all] [colcon build options]"; exit 0 ;;
+  *) echo "Unknown build profile: $profile" >&2; exit 2 ;;
+esac
+source_ros
+cd "$STACK_ROOT"
+# Include local dependencies without requiring unselected launch components.
+selection=()
+if [[ $profile != all ]]; then
+  selection=(--packages-up-to "${packages[@]}")
+fi
+exec colcon --log-base "log/build_$ROS_DISTRO" build --base-paths src \
+  --build-base "build/$ROS_DISTRO" --install-base "install/$ROS_DISTRO" \
+  --symlink-install "${selection[@]}" "$@"

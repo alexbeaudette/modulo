@@ -17,6 +17,9 @@ Arguments (all optional):
     imu_port      /dev/ttyUSB0      (real robot only)
     planner_param_file              override the planner's parameter file
     use_sim_time  false | true      replaying a bag with `ros2 bag play --clock`
+    component     all | tf | can | imu | lidar | localization | planning | control |
+                  hitch | visualization | sim | joy    one subsystem at a time
+    receive_only  false | true      true: CAN telemetry only, including shutdown
 
 Every node gets single-threaded BLAS: multithreaded OpenBLAS made the MPC's
 small matrix products ~17x slower (see the four-state MPC launch notes), and
@@ -92,127 +95,99 @@ LOCALIZATION_PROFILES = {
 }
 
 
+COMPONENTS = ("all", "tf", "can", "imu", "lidar", "localization", "planning",
+              "control", "hitch", "visualization", "sim", "joy")
+
+
 def _setup(context) -> list:
-    arg = lambda name: LaunchConfiguration(name).perform(context)  # noqa: E731
-    flag = lambda name: arg(name).lower() in ("true", "1", "yes")  # noqa: E731
-    sim, trailer, rviz = flag("sim"), flag("trailer"), flag("rviz")
-    planner = arg("planner")
-    if planner not in PLANNERS:
-        raise RuntimeError(f"planner:={planner} is not one of {', '.join(PLANNERS)}")
-    if planner == "v5_planner" and not trailer:
-        raise RuntimeError(
-            "v5_planner plans for the truck and trailer together; with trailer:=false use "
-            "planner:=planner (your slot) or planner:=straight_line_planner"
-        )
-    localization = arg("localization")
-    if localization not in ("scan_matching", "dead_reckoning"):
-        raise RuntimeError(f"localization:={localization} must be scan_matching or dead_reckoning")
-
-    map_dir = _resolve_map(arg("map"))
-    pcd = str(map_dir / "pointcloud_map.pcd")
-    osm = str(map_dir / "lanelet2_map.osm")
-    map_mode = _map_localization_mode(map_dir)
-
-    planner_params = arg("planner_param_file")
-    if not planner_params:
-        # A map may ship its own V5 settings (e.g. the lab parking map's clearance).
+    arg = lambda name: LaunchConfiguration(name).perform(context)
+    flag = lambda name: arg(name).lower() in ("true", "1", "yes")
+    component = arg("component")
+    if component not in COMPONENTS:
+        raise RuntimeError(f"unknown component {component}; choose {', '.join(COMPONENTS)}")
+    sim, trailer = flag("sim"), flag("trailer")
+    selected = lambda name: component in ("all", name)
+    actions = []
+    map_dir = None
+    if component in ("all", "localization", "planning", "visualization"):
+        map_dir = _resolve_map(arg("map"))
+    if selected("tf"):
+        for child, (x, y, z, roll, pitch, yaw) in STATIC_TRANSFORMS.items():
+            actions.append(Node(
+                package="tf2_ros", executable="static_transform_publisher", name=f"tf_base_link_{child}",
+                arguments=["--x", str(x), "--y", str(y), "--z", str(z), "--roll", str(roll),
+                           "--pitch", str(pitch), "--yaw", str(yaw),
+                           "--frame-id", "base_link", "--child-frame-id", child],
+            ))
+    if selected("planning"):
+        planner = arg("planner")
+        if planner not in PLANNERS:
+            raise RuntimeError(f"unknown planner {planner}")
+        if planner == "v5_planner" and not trailer:
+            raise RuntimeError("v5_planner requires trailer:=true; use planner or straight_line_planner")
+        osm = map_dir / "lanelet2_map.osm"
+        if planner == "v5_planner" and not osm.is_file():
+            raise RuntimeError(f"V5 needs reviewed drivable geometry: missing {osm}")
         map_specific = map_dir / f"{planner}.param.yaml"
-        planner_params = str(map_specific) if map_specific.is_file() else _share(
-            "planner", "config", f"{planner}.param.yaml"
+        params = arg("planner_param_file") or (
+            str(map_specific) if map_specific.is_file() else _share("planner", "config", f"{planner}.param.yaml")
         )
-
-    actions: list = [
-        LogInfo(msg=(
-            f"agilex: {'SIM' if sim else 'ROBOT'} | trailer={trailer} | planner={planner} | "
-            f"map={map_dir} | planner params={planner_params}"
-            + ("" if sim else f" | localization={localization} ({map_mode} map)")
-        )),
-    ]
-
-    # --- always: static TF, map cloud, planner, controller, viz -----------------
-    for child, (x, y, z, roll, pitch, yaw) in STATIC_TRANSFORMS.items():
-        actions.append(Node(
-            package="tf2_ros", executable="static_transform_publisher", name=f"tf_base_link_{child}",
-            arguments=["--x", str(x), "--y", str(y), "--z", str(z), "--roll", str(roll),
-                       "--pitch", str(pitch), "--yaw", str(yaw),
-                       "--frame-id", "base_link", "--child-frame-id", child],
-        ))
-    actions.append(Node(
-        package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
-        parameters=[{"map_pcd_path": pcd}],
-    ))
-    actions.append(Node(
-        package="planner", executable=planner, name="planner", output="screen",
-        parameters=[planner_params, {"lanelet2_map_path": osm}],
-    ))
-    if trailer:
-        actions.append(Node(
-            package="four_state_mpc_controller", executable="four_state_mpc_controller",
-            name="four_state_mpc_controller", namespace="four_state_mpc", output="screen",
-            parameters=[_share("four_state_mpc_controller", "config", "four_state_mpc.param.yaml")],
-        ))
-    else:
-        actions.append(Node(
-            package="truck_controller", executable="truck_controller", name="truck_controller",
-            output="screen",
-            parameters=[_share("truck_controller", "config", "truck_controller.param.yaml")],
-        ))
-    actions.append(Node(
-        package="agilex_bringup", executable="viz", name="agilex_viz",
-        parameters=[{"trailer": trailer}],
-    ))
-    if rviz:
-        actions.append(Node(
-            package="rviz2", executable="rviz2", name="rviz2",
-            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")],
-        ))
-
-    # --- simulator ----------------------------------------------------------------
+        actions.append(Node(package="planner", executable=planner, name="planner", output="screen",
+                            parameters=[params, {"lanelet2_map_path": str(osm)}]))
+    if selected("control"):
+        if trailer:
+            actions.append(Node(
+                package="four_state_mpc_controller", executable="four_state_mpc_controller",
+                name="four_state_mpc_controller", namespace="four_state_mpc", output="screen",
+                parameters=[_share("four_state_mpc_controller", "config", "four_state_mpc.param.yaml")],
+            ))
+        else:
+            actions.append(Node(package="truck_controller", executable="truck_controller", name="truck_controller",
+                                output="screen", parameters=[_share("truck_controller", "config", "truck_controller.param.yaml")]))
+    if selected("visualization"):
+        actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
+                            parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
+        actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz", parameters=[{"trailer": trailer}]))
+        if flag("rviz"):
+            actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
+                                arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
-        actions.append(Node(
-            package="agilex_sim", executable="sim", name="agilex_sim", output="screen",
-            parameters=[_share("agilex_sim", "config", "sim.param.yaml"), {"trailer_enabled": trailer}],
-        ))
+        if selected("sim"):
+            actions.append(Node(package="agilex_sim", executable="sim", name="agilex_sim", output="screen",
+                                parameters=[_share("agilex_sim", "config", "sim.param.yaml"), {"trailer_enabled": trailer}]))
         return actions
-
-    # --- real robot -----------------------------------------------------------------
-    actions += [
-        Node(
-            package="agilex_vehicle", executable="hunter_can", name="hunter_can", output="screen",
-            parameters=[_share("agilex_vehicle", "config", "hunter_can.param.yaml"),
-                        {"can_interface": arg("can_interface")}],
-        ),
-        Node(
-            package="agilex_vehicle", executable="wt905_imu", name="wt905_imu", output="screen",
-            parameters=[_share("agilex_vehicle", "config", "wt905_imu.param.yaml"),
-                        {"port": arg("imu_port")}],
-        ),
-        Node(
-            package="rslidar_sdk", executable="rslidar_sdk_node", name="rslidar_sdk_node", output="screen",
-            parameters=[{"config_path": _share("agilex_bringup", "config", "rslidar_helios.yaml")}],
-        ),
-        Node(
-            package="agilex_localization", executable="localization", name="localization", output="screen",
-            parameters=[
-                _share("agilex_localization", "config", "localization.param.yaml"),
-                {"map_pcd_path": pcd, "scan_matching_enabled": localization == "scan_matching",
-                 **LOCALIZATION_PROFILES.get(map_mode, {})},
-            ],
-        ),
-    ]
-    if trailer:
-        actions.append(Node(
-            package="lidar_hitch_angle", executable="hitchangle", name="hitch_angle_estimator",
-            output="screen",
-            parameters=[_share("lidar_hitch_angle", "config", "lidar_hitch_angle.param.yaml")],
-        ))
-    if flag("joy"):
+    if selected("can"):
+        actions.append(Node(package="agilex_vehicle", executable="hunter_can", name="hunter_can", output="screen",
+                            parameters=[_share("agilex_vehicle", "config", "hunter_can.param.yaml"),
+                                        {"can_interface": arg("can_interface"), "receive_only": flag("receive_only")}]))
+    if selected("imu"):
+        actions.append(Node(package="agilex_vehicle", executable="wt905_imu", name="wt905_imu", output="screen",
+                            parameters=[_share("agilex_vehicle", "config", "wt905_imu.param.yaml"), {"port": arg("imu_port")}]))
+    if selected("lidar"):
+        actions.append(Node(package="rslidar_sdk", executable="rslidar_sdk_node", name="rslidar_sdk_node", output="screen",
+                            parameters=[{"config_path": _share("agilex_bringup", "config", "rslidar_helios.yaml")}]))
+    if selected("localization"):
+        localization = arg("localization")
+        if localization not in ("scan_matching", "dead_reckoning"):
+            raise RuntimeError("localization must be scan_matching or dead_reckoning")
+        map_mode = _map_localization_mode(map_dir)
+        actions.append(Node(package="agilex_localization", executable="localization", name="localization", output="screen",
+                            parameters=[_share("agilex_localization", "config", "localization.param.yaml"),
+                                        {"map_pcd_path": str(map_dir / "pointcloud_map.pcd"),
+                                         "scan_matching_enabled": localization == "scan_matching",
+                                         **LOCALIZATION_PROFILES.get(map_mode, {})}]))
+    if selected("hitch") and trailer:
+        actions.append(Node(package="lidar_hitch_angle", executable="hitchangle", name="hitch_angle_estimator", output="screen",
+                            parameters=[_share("lidar_hitch_angle", "config", "lidar_hitch_angle.param.yaml")]))
+    if selected("joy") and flag("joy"):
         actions.append(Node(package="joy", executable="joy_node", name="joy_node"))
-    return actions
+    return [LogInfo(msg=f"agilex component={component}, sim={sim}, trailer={trailer}")] + actions
 
 
 def generate_launch_description() -> LaunchDescription:
     args = {
+        "component": ("all", "all or one independently runnable subsystem"),
+        "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
         "trailer": ("true", "true: trailer attached (four-state MPC); false: truck only (truck_controller)"),
         "planner": ("v5_planner", "v5_planner | planner (your slot) | straight_line_planner"),

@@ -8,22 +8,27 @@ set -euo pipefail
 
 DISTRO="${ROS_DISTRO:?source /opt/ros/<distro>/setup.bash first}"
 
+profile=${1:-all}
+packages=(git build-essential cmake python3-dev python3-colcon-common-extensions python3-numpy python3-yaml python3-serial
+          libpcap-dev libyaml-cpp-dev can-utils terminator python3-venv python3-pip
+          "ros-${DISTRO}-sensor-msgs-py" "ros-${DISTRO}-tf2-ros" "ros-${DISTRO}-rviz2"
+          "ros-${DISTRO}-std-srvs" "ros-${DISTRO}-rosbag2-storage-mcap")
+case "$profile" in
+  sensors) ;;
+  localization) packages+=(python3-scipy) ;;
+  sim|all) packages+=(python3-scipy python3-matplotlib python3-pytest "ros-${DISTRO}-joy") ;;
+  --help|-h) echo "Usage: $0 [sensors|localization|sim|all]"; exit 0 ;;
+  *) echo "Unknown dependency profile: $profile" >&2; exit 2 ;;
+esac
 sudo apt-get update
-sudo apt-get install -y \
-  python3-colcon-common-extensions \
-  python3-numpy python3-scipy python3-yaml python3-serial python3-matplotlib python3-pytest \
-  libpcap-dev libyaml-cpp-dev can-utils \
-  "ros-${DISTRO}-sensor-msgs-py" "ros-${DISTRO}-tf2-ros" "ros-${DISTRO}-rviz2" \
-  "ros-${DISTRO}-joy" "ros-${DISTRO}-std-srvs"
-
-# OSQP (the four-state MPC's QP solver) is the only pip package. Ubuntu marks
-# the system Python as externally managed, hence --break-system-packages; it
-# installs into ~/.local only.
-if ! python3 -c "import osqp" 2>/dev/null; then
-  sudo apt-get install -y python3-osqp 2>/dev/null \
-    || python3 -m pip install --user --break-system-packages osqp
+sudo apt-get install -y "${packages[@]}"
+if [[ $profile == sim || $profile == all ]]; then
+  if ! python3 -c "import osqp" 2>/dev/null; then
+    sudo apt-get install -y python3-osqp 2>/dev/null \
+      || python3 -m pip install --user --break-system-packages osqp
+  fi
+  python3 -c "import numpy, scipy, osqp, yaml, serial; print('python dependencies OK')"
 fi
-python3 -c "import numpy, scipy, osqp, yaml, serial; print('python deps OK: numpy', numpy.__version__, '| scipy', scipy.__version__, '| osqp', osqp.__version__)"
 
 # Serial and CAN access without sudo for the IMU (dialout).
 if ! id -nG "$USER" | grep -qw dialout; then

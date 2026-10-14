@@ -54,7 +54,7 @@ class Wt905ImuNode(Node):
 
     def _watchdog(self) -> None:
         if time.monotonic() - self._last_packet_s > 2.0:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"no valid IMU packets on {self.port} @ {self.baud} baud. Check the port, the baud "
                 "rate, and that the WT905 is in continuous-output mode.",
                 throttle_duration_sec=10.0,

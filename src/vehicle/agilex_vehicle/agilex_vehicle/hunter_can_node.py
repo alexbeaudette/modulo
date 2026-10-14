@@ -34,6 +34,7 @@ class HunterCanNode(Node):
         super().__init__("hunter_can")
 
         self.declare_parameter("can_interface", "can0")
+        self.declare_parameter("receive_only", False)
         self.declare_parameter("send_rate_hz", 50.0)
         self.declare_parameter("cmd_timeout_s", 0.3)
         self.declare_parameter("mode_request_period_s", 1.0)
@@ -67,6 +68,7 @@ class HunterCanNode(Node):
             max_steer_raw=int(p("max_steer_raw")),
         )
         self.interface = str(p("can_interface"))
+        self.receive_only = bool(p("receive_only"))
         self.arbiter = CommandArbiter(
             cmd_timeout_s=float(p("cmd_timeout_s")),
             joy_timeout_s=float(p("joy_timeout_s")),
@@ -102,7 +104,8 @@ class HunterCanNode(Node):
         self._rx_thread.start()
         self.create_timer(1.0 / float(p("send_rate_hz")), self._on_send_timer)
         self.get_logger().info(
-            f"hunter_can up on {self.interface}: max speed {self.cal.max_speed_mps} m/s, "
+            f"hunter_can up on {self.interface} ({'receive-only' if self.receive_only else 'command mode'}): "
+            f"max speed {self.cal.max_speed_mps} m/s, "
             f"max steer {self.cal.max_steer_rad:.3f} rad, command timeout "
             f"{self.arbiter.cmd_timeout_s} s"
         )
@@ -119,15 +122,17 @@ class HunterCanNode(Node):
             "SteeringReport": SteeringReport,
             "VelocityReport": VelocityReport,
         }
-        self.create_subscription(Control, "/control/command/control_cmd", self._on_control, 10)
-        if bool(self.get_parameter("joy_enabled").value):
+        if not self.receive_only:
+            self.create_subscription(Control, "/control/command/control_cmd", self._on_control, 10)
+        if not self.receive_only and bool(self.get_parameter("joy_enabled").value):
             from sensor_msgs.msg import Joy
 
             self.create_subscription(Joy, "/joy", self._on_joy, 10)
         self._velocity_pub = self.create_publisher(VelocityReport, "/vehicle/status/velocity_status", 10)
         self._steering_pub = self.create_publisher(SteeringReport, "/vehicle/status/steering_status", 10)
         self._mode_pub = self.create_publisher(ControlModeReport, "/vehicle/status/control_mode", 10)
-        self.create_service(Trigger, "/vehicle/engage", self._on_engage)
+        if not self.receive_only:
+            self.create_service(Trigger, "/vehicle/engage", self._on_engage)
 
     def _now_s(self) -> float:
         # Monotonic: command freshness must not jump with wall-clock changes.
@@ -195,6 +200,10 @@ class HunterCanNode(Node):
             bus.close()
 
     def _send(self, can_id: int, data: bytes) -> None:
+        # Also covers shutdown and future send paths: recording must never
+        # request CAN control, release brakes, or send motion commands.
+        if self.receive_only:
+            return
         with self._bus_lock:
             bus = self._bus
         if bus is None:
@@ -210,6 +219,8 @@ class HunterCanNode(Node):
             if now - self._last_open_attempt_s > 2.0:
                 self._try_open_bus()
             return
+        if self.receive_only:
+            return
         if self.modes.should_request(now):
             self._send(*hp.CLEAR_ERRORS)
             self._send(*hp.ENTER_CAN_MODE)
@@ -218,7 +229,7 @@ class HunterCanNode(Node):
         if source != self._last_source:
             # rclpy pins a severity per call site, so warn and info are separate calls.
             if source == "command_timeout":
-                self.get_logger().warn("command source: command_timeout (stopping)")
+                self.get_logger().warning("command source: command_timeout (stopping)")
             else:
                 self.get_logger().info(f"command source: {source}")
             self._last_source = source
@@ -247,7 +258,7 @@ class HunterCanNode(Node):
             if message and mode == hp.MODE_CAN:
                 self.get_logger().info(message)
             elif message:
-                self.get_logger().warn(message)
+                self.get_logger().warning(message)
             report = self._msg["ControlModeReport"]()
             report.stamp = stamp
             if mode == hp.MODE_CAN:

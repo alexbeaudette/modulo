@@ -1,0 +1,143 @@
+"""Workflow regressions: no hardware or graphical display required."""
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+mapper = load(ROOT / "scripts/offline_map.py", "mapper")
+
+
+def test_mapping_launch_is_passive_and_has_no_planner():
+    output = subprocess.check_output([str(ROOT / "launch.sh"), "mapping", "--dry-run"], text=True)
+    assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "can", "lidar", "imu", "record"]
+    assert "receive_only:=true" in output
+
+
+def test_sim_avoids_hardware_and_preserves_space_in_map_argument():
+    output = subprocess.check_output([str(ROOT / "launch.sh"), "sim", "--dry-run", "map:=/tmp/a map"], text=True)
+    assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "sim", "planning", "control", "visualization"]
+    assert "map:=/tmp/a\\ map" in output
+
+
+def test_launcher_rejects_profile_override():
+    result = subprocess.run([str(ROOT / "launch.sh"), "mapping", "--dry-run", "receive_only:=false"], capture_output=True)
+    assert result.returncode == 2
+
+
+def test_voxels_keep_negative_coordinates_separate():
+    cloud = mapper.VoxelCloud(0.1)
+    cloud.add(np.array([[-0.01, 0, 0], [0.01, 0, 0], [0.03, 0, 0], [0.11, 0, 0]]))
+    assert len(cloud.points()) == 3
+    with pytest.raises(ValueError):
+        mapper.VoxelCloud(0)
+
+
+def test_pcd_is_readable_by_existing_localization(tmp_path):
+    pcd = load(ROOT / "src/localization/agilex_localization/agilex_localization/pcd_io.py", "pcd")
+    expected = np.array([[-1.5, 0, 0.305], [4, 2, 3]], dtype=np.float32)
+    path = tmp_path / "cloud.pcd"
+    mapper.write_pcd(path, expected)
+    np.testing.assert_allclose(pcd.load_pcd_xyz(path), expected)
+
+
+def test_cloud_filter_uses_recorded_mounting_and_drops_robot():
+    config = dict(lidar_xyz_m=[1, 0, 0.5], lidar_rpy_rad=[0, 0, 0],
+                  min_range_m=0, max_range_m=10, truck_box_m=[0, 2, -1, 1, 0, 1],
+                  trailer_exclusion_radius_m=3.8)
+    points = mapper.filter_cloud(np.array([[0, 0, 0], [2, 0, 0], [np.nan, 0, 0]]), config)
+    np.testing.assert_allclose(points, [[3, 0, 0.5]])
+
+
+@pytest.mark.parametrize("component", ["tf", "can", "imu", "lidar", "hitch", "control", "sim", "joy"])
+def test_independent_components_do_not_need_a_map(component, monkeypatch, tmp_path):
+    from launch import LaunchContext
+    monkeypatch.setenv("ROS_LOG_DIR", str(tmp_path))
+    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "test_launch")
+    monkeypatch.setattr(launch, "_resolve_map", lambda _: pytest.fail("unrelated map was accessed"))
+    monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
+    context = LaunchContext()
+    context.launch_configurations.update(dict(component=component, sim="true" if component == "sim" else "false",
+                                              trailer="true", rviz="false", joy="true", receive_only="true",
+                                              can_interface="can0", imu_port="/dev/null"))
+    assert launch._setup(context)
+
+
+def test_terminal_shutdown_reaps_its_command(tmp_path):
+    # Terminating the terminal wrapper must stop its ROS process group too.
+    started = tmp_path / "started"
+    command = [sys.executable, "-c", f"from pathlib import Path; import time; Path({str(started)!r}).touch(); time.sleep(60)"]
+    proc = subprocess.Popen([str(ROOT / "scripts/terminal.sh"), str(tmp_path), "driver", *command],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    try:
+        import time
+        deadline = time.monotonic() + 5
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert started.exists()
+        child = int((tmp_path / "driver.pid").read_text())
+        proc.terminate()
+        proc.wait(timeout=5)
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
+    import shutil
+    import time
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy(ROOT / "launch.sh", tmp_path / "launch.sh")
+    shutil.copy(ROOT / "scripts/terminal.sh", scripts / "terminal.sh")
+    (scripts / "common.sh").write_text(
+        f'STACK_ROOT={str(tmp_path)!r}\nexport ROS_DOMAIN_ID=25 ROS_LOG_DIR="$STACK_ROOT/log"\n'
+        'source_stack() { mkdir -p "$ROS_LOG_DIR"; }\ncheck_can() { :; }\ncheck_imu() { :; }\n')
+    (scripts / "check_launch.py").write_text("# mock package validation\n")
+    worker = ("#!/usr/bin/env bash\n"
+              "trap 'echo \"${1:-record} stopped\" >> \"$STACK_TEST_AUDIT\"; exit 0' TERM\n"
+              "echo \"${1:-record} started\" >> \"$STACK_TEST_AUDIT\"\n"
+              "while true; do sleep 0.1; done\n")
+    for name in ("run_component.sh", "record_bag.sh"):
+        path = scripts / name
+        path.write_text(worker)
+        path.chmod(0o755)
+    executable = tmp_path / "terminator"
+    executable.write_text('#!/usr/bin/env bash\nwhile [[ $1 != -x ]]; do shift; done\nshift\nexec "$@"\n')
+    executable.chmod(0o755)
+    audit = tmp_path / "audit"
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", STACK_TEST_AUDIT=str(audit))
+    proc = subprocess.Popen([str(tmp_path / "launch.sh"), "mapping"], env=env,
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if audit.exists() and audit.read_text().count("started") == 5:
+                break
+            time.sleep(0.02)
+        assert audit.exists() and audit.read_text().count("started") == 5
+        proc.terminate()
+        proc.wait(timeout=8)
+        stopped = [line for line in audit.read_text().splitlines() if "stopped" in line]
+        assert stopped[0] == "record stopped"
+        assert len(stopped) == 5
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()

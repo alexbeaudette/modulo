@@ -6,6 +6,7 @@
     # PCAN-USB on a laptop usually enumerates as can0. Bring it up first:
     #   scripts/can_up.sh can0
     can_interface: can0
+    receive_only: false       # true for sensor checks / RC-driven bag recording
     send_rate_hz: 50.0
     # A controller command older than this becomes a stop (the old canbridge
     # repeated the last command forever if the controller died).
