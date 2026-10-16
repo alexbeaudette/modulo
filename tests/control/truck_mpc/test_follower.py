@@ -1,0 +1,102 @@
+"""Adapter checks against the stack's delayed-steering, velocity-driven plant."""
+import numpy as np
+import pytest
+
+from agilex_sim.model import ModelParams, TruckTrailerModel
+from truck_mpc import MPCConfig
+from truck_mpc.follower import PathFollower
+from truck_mpc.reference import split_path, timed_reference
+
+
+@pytest.fixture
+def config():
+    return MPCConfig(wheelbase=0.70, dt=0.05, horizon=40, min_speed=-0.5, max_speed=0.5,
+                     min_acceleration=-0.5, max_acceleration=0.5,
+                     max_steering=np.deg2rad(25), max_steering_rate=1.18)
+
+
+def path(direction=1, curved=False):
+    s = np.linspace(0, 3, 61)
+    yaw = direction * s / 5 if curved else s * 0
+    x = direction * 5 * np.sin(s / 5) if curved else direction * s
+    y = 5 * (1 - np.cos(s / 5)) if curved else s * 0
+    return np.column_stack([x, y, yaw, np.full_like(s, direction * 0.3)])
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+@pytest.mark.parametrize("curved", [False, True])
+def test_velocity_interface_tracks_and_holds_end_with_actuator_delays(config, direction, curved):
+    model = TruckTrailerModel(ModelParams(trailer_enabled=False))
+    follower = PathFollower(config)
+    reference = path(direction, curved)
+    follower.set_path(reference)
+    errors = []
+    previous_speed = 0.0
+    for _ in range(500):
+        state = model.state
+        acceleration = (state.velocity - previous_speed) / config.dt
+        previous_speed = state.velocity
+        speed, steer = follower.step([state.x, state.y, state.yaw, state.velocity],
+                                      state.steer, acceleration)
+        assert abs(speed) <= config.max_speed
+        assert abs(steer) <= config.max_steering
+        assert speed * direction >= 0
+        model.command(speed, steer)
+        model.advance(config.dt)
+        errors.append(np.min(np.linalg.norm(reference[:, :2] - [state.x, state.y], axis=1)))
+        if follower.finished:
+            break
+    assert follower.finished
+    assert max(errors) < 0.1
+    assert np.linalg.norm(reference[-1, :2] - [state.x, state.y]) < 0.06
+    assert abs(state.velocity) < 0.03
+    # A latched/republished identical mission must never restart after the stop.
+    follower.set_path(reference.copy())
+    for _ in range(3):
+        assert follower.step([state.x, state.y, state.yaw, state.velocity], state.steer)[0] == 0
+
+
+def test_time_sampling_launches_from_zero_and_is_independent_of_path_density(config):
+    sparse = np.array([[0, 0, 0, 0.3], [3, 0, 0, 0.3]])
+    for points in (sparse, path()):
+        segment = split_path(points, 0.5, 0.5)[0]
+        ref = timed_reference(segment, 0, 0, config)
+        assert ref.shape == (config.horizon + 1, 4)
+        assert ref[1, 3] > 0
+        assert np.all(np.diff(ref[:, 0]) >= 0)
+        assert np.max(np.abs(np.diff(ref[:, 3]))) <= 0.5 * config.dt + 1e-9
+
+
+def test_cusp_waits_for_measured_stop_before_reversing(config):
+    points = np.array([[0, 0, 0, 0.3], [1, 0, 0, 0], [0, 0, 0, -0.3]])
+    follower = PathFollower(config)
+    follower.set_path(points)
+    assert follower.step([1, 0, 0, 0.2], 0)[0] == 0
+    assert follower.index == 0
+    assert follower.step([1, 0, 0, 0], 0)[0] == 0
+    assert follower.index == 1
+    assert follower.step([1, 0, 0, 0], 0)[0] < 0
+
+
+@pytest.mark.parametrize("bad", [
+    [[0, 0, 0, 0.3], [1, 0, 0, -0.3]],  # no stop at reversal
+    [[0, 0, 0, 0.6], [1, 0, 0, 0.6]],
+    [[0, 0, 0, 0.3], [float("nan"), 0, 0, 0.3]],
+    [[0, 0, 0, 0.3], [0, 0, 0, 0.3]],
+])
+def test_invalid_replacement_cancels_previous_mission(config, bad):
+    follower = PathFollower(config)
+    follower.set_path(path())
+    with pytest.raises(ValueError):
+        follower.set_path(bad)
+    assert follower.step([0, 0, 0, 0], 0)[0] == 0
+
+
+def test_new_mission_resets_end_hold(config):
+    follower = PathFollower(config)
+    follower.set_path(path())
+    follower.step([3, 0, 0, 0], 0)
+    assert follower.finished
+    follower.set_path(path(-1))
+    assert not follower.finished
+    assert follower.step([0, 0, 0, 0], 0)[0] < 0

@@ -1,6 +1,6 @@
 """Localization: wheel/IMU dead reckoning corrected by lidar scan-to-map ICP.
 
-Replaces Autoware's NDT scan matcher + EKF + pose initializer for this stack.
+Replaces AgileX's NDT scan matcher + EKF + pose initializer for this stack.
 
 Two layers, kept separate so slow ICP never stalls the pose output:
 
@@ -89,7 +89,7 @@ def xyz_from_cloud(msg) -> np.ndarray:
     """(N, 3) float64 x, y, z of a PointCloud2, NaNs dropped, any field layout.
 
     ``sensor_msgs_py.point_cloud2.read_points_numpy`` refuses clouds whose
-    fields have mixed types (nebula/Autoware clouds carry uint8 intensity and
+    fields have mixed types (nebula/AgileX clouds carry uint8 intensity and
     uint16 channel next to float32 x/y/z), and ``read_points`` is a slow
     per-point path. A structured dtype over just the x/y/z offsets reads any
     layout at numpy speed.
@@ -195,7 +195,7 @@ class LocalizationNode(Node):
         self._lidar_extrinsics: dict[str, np.ndarray] = {}
 
         # --- ROS interfaces ----------------------------------------------------
-        from autoware_vehicle_msgs.msg import TrailerState, VelocityReport
+        from agilex_msgs.msg import TrailerState, VelocityReport
         from geometry_msgs.msg import PoseWithCovarianceStamped
         from nav_msgs.msg import Odometry
         from sensor_msgs.msg import Imu, PointCloud2
@@ -373,7 +373,7 @@ class LocalizationNode(Node):
         try:
             transform = self._tf_buffer.lookup_transform(self.base_frame, frame_id, Time())
         except Exception as error:  # tf2 raises several exception types
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"no TF {self.base_frame} <- {frame_id} for the IMU yet ({error}); using wheel yaw rate",
                 throttle_duration_sec=5.0,
             )
@@ -448,7 +448,7 @@ class LocalizationNode(Node):
             return
         scan = self._prepare_scan(msg, extrinsic)
         if scan.shape[0] < 50:
-            self.get_logger().warn(f"only {scan.shape[0]} usable scan points; skipping", throttle_duration_sec=2.0)
+            self.get_logger().warning(f"only {scan.shape[0]} usable scan points; skipping", throttle_duration_sec=2.0)
             return
 
         with self._lock:
@@ -502,7 +502,7 @@ class LocalizationNode(Node):
                     f"x={result.pose[0, 3]:.2f} y={result.pose[1, 3]:.2f} yaw={degrees(yaw_of(result.pose)):.1f} deg"
                 )
             elif attempts % 10 == 1:
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f"initial alignment failed (inliers {result.inlier_ratio:.2f}, rmse {result.rmse:.3f} m); "
                     "retrying. If this persists, set /initialpose closer to the true pose."
                 )
@@ -518,7 +518,7 @@ class LocalizationNode(Node):
             try:
                 transform = self._tf_buffer.lookup_transform(self.base_frame, frame_id, Time())
             except Exception as error:
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f"no TF {self.base_frame} <- {frame_id} for the lidar yet ({error})", throttle_duration_sec=5.0
                 )
                 return None
@@ -692,7 +692,7 @@ class LocalizationNode(Node):
         if state == _UNINITIALIZED:
             return
         if self.scan_matching_enabled and (last_scan_s is None or now_s - last_scan_s > 2.0):
-            self.get_logger().warn(f"no lidar scans on {self._param('lidar_topic')} for 2 s: dead reckoning only")
+            self.get_logger().warning(f"no lidar scans on {self._param('lidar_topic')} for 2 s: dead reckoning only")
         n = max(stats["scans"], 1)
         self.get_logger().info(
             f"{state}: x={pose[0, 3]:.2f} y={pose[1, 3]:.2f} yaw={degrees(yaw_of(pose)):.1f} deg | "

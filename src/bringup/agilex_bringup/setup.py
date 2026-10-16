@@ -24,6 +24,7 @@ setup(
     entry_points={
         "console_scripts": [
             "viz = agilex_bringup.viz_node:main",
+            "experiment_gui = agilex_bringup.experiment_gui:main",
         ],
     },
 )

@@ -1,6 +1,6 @@
 """Point-to-plane ICP against a static point-cloud map. numpy/scipy only.
 
-This replaces Autoware's NDT scan matcher for this stack. NDT and ICP solve
+This replaces AgileX's NDT scan matcher for this stack. NDT and ICP solve
 the same problem here: given a good prior from dead reckoning, find the pose at
 which a lidar scan lies on the map's surfaces. Point-to-plane ICP needs only a
 KD-tree and per-point normals, both cheap to precompute once for a static map,

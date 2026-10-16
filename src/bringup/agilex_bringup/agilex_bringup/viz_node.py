@@ -3,10 +3,10 @@
   /localization/kinematic_state + /vehicle/trailer_state -> /viz/vehicle (MarkerArray)
   /planning/planner/trajectory                           -> /viz/truck_reference (nav_msgs/Path)
 
-RViz can't draw autoware_planning_msgs/Trajectory without Autoware's plugins,
+RViz can't draw agilex_msgs/Trajectory without AgileX's plugins,
 so the truck reference is re-published as a plain Path. The trailer is drawn
 from the hitch angle; it turns red when the hitch angle is missing or stale,
-which is also when the four-state MPC safe-stops.
+which is also when the truck-trailer MPC safe-stops.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ class VizNode(Node):
             self.declare_parameter(name, value)
         self.p = {name: self.get_parameter(name).value for name in defaults}
 
-        from autoware_planning_msgs.msg import Trajectory
-        from autoware_vehicle_msgs.msg import TrailerState
+        from agilex_msgs.msg import Trajectory
+        from agilex_msgs.msg import TrailerState
         from nav_msgs.msg import Odometry, Path
         from rclpy.qos import DurabilityPolicy, QoSProfile
         from visualization_msgs.msg import Marker, MarkerArray
@@ -112,7 +112,7 @@ class VizNode(Node):
         centre = (float(p["truck_length"]) / 2.0) - float(p["truck_rear_overhang"])
         markers.markers.append(self._box(
             0, frame, x + centre * math.cos(yaw), y + centre * math.sin(yaw), yaw,
-            float(p["truck_length"]), float(p["truck_width"]), (0.1, 0.4, 0.9, 0.8),
+            float(p["truck_length"]), float(p["truck_width"]), (0.1, 0.4, 0.9, 1.0),
         ))
         if bool(p["trailer"]):
             fresh = self._hitch_s is not None and self._now_s() - self._hitch_s <= float(
@@ -126,7 +126,7 @@ class VizNode(Node):
                 p["trailer_rear_overhang"]
             )
             back = length / 2.0 - float(p["trailer_front_overhang"])
-            colour = (0.9, 0.6, 0.1, 0.6) if fresh else (0.9, 0.1, 0.1, 0.5)
+            colour = (0.9, 0.6, 0.1, 1.0) if fresh else (0.9, 0.1, 0.1, 1.0)
             markers.markers.append(self._box(
                 1, frame, hx - back * math.cos(yaw2), hy - back * math.sin(yaw2), yaw2,
                 length, float(p["trailer_width"]), colour,

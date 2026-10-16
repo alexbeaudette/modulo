@@ -6,13 +6,13 @@ planner imports from the research repository
 commit `f158d23` ("Mission-failure runners: use spawn workers on Windows",
 the V5 random-start fixes `557d3af` included).
 
-The native C++ library (`cpp_hybrid_astar_v2/cpp_autoware_planner`) is not
+The native C++ library (`cpp_hybrid_astar_v2/cpp_agilex_planner`) is not
 vendored: V5 loads it only for its coupled V4 parallel-bay policy, which the
 `v5_planner` adapter switches off because that search only accepts a 30 deg
 steering limit (this robot: 25 deg). The Python modules that reference it are
 still here because V5 imports them.
 
-**Do not edit these files here.** Everything robot- or Autoware-specific lives
+**Do not edit these files here.** Everything robot- or AgileX-specific lives
 in `src/planner/planner/v5_adapter.py` (geometry, scaling, limits) and
 `src/planner/planner/lanelet2_map.py` (map), so V5 itself stays identical to
 the research version and can be re-synced by copying.

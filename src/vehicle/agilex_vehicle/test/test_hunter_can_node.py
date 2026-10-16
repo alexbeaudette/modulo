@@ -29,8 +29,12 @@ class FakeBus:
 
 @pytest.fixture
 def node(request):
-    passive = getattr(request, "param", False)
-    rclpy.init(args=["--ros-args", "-p", "receive_only:=true"] if passive else [])
+    options = getattr(request, "param", False)
+    parameters = options if isinstance(options, dict) else {"receive_only": options}
+    args = ["--ros-args"]
+    for name, value in parameters.items():
+        args.extend(["-p", f"{name}:={str(value).lower()}"])
+    rclpy.init(args=args)
     buses = []
 
     def factory(interface):
@@ -64,7 +68,7 @@ def test_startup_requests_can_mode_and_sends_stops(node):
 
 
 def test_command_then_timeout(node):
-    from autoware_control_msgs.msg import Control
+    from agilex_msgs.msg import Control
 
     msg = Control()
     msg.longitudinal.velocity = 0.3
@@ -77,9 +81,37 @@ def test_command_then_timeout(node):
     assert last[0] == 0 and last[3] == node.cal.steering_to_raw(0.1)
 
 
+@pytest.mark.parametrize("node", [{"manual_only": True}], indirect=True)
+def test_manual_only_ignores_auto_and_stops_on_deadman_release_and_timeout(node):
+    from agilex_msgs.msg import Control
+    from sensor_msgs.msg import Joy
+
+    publisher = node.create_publisher(Control, "/control/command/control_cmd", 10)
+    assert publisher.get_subscription_count() == 0
+    assert any(topic == "/joy" for topic, _ in node.get_topic_names_and_types())
+
+    joy = Joy()
+    joy.axes = [0.0, 1.0, 0.0, 0.2]
+    joy.buttons = [0] * 8
+    joy.buttons[4] = 1
+    node._on_joy(joy)
+    spin_for(node, 0.1)
+    assert motion_frames(node.bus)[-1][0] > 0
+    joy.buttons[4] = 0
+    node._on_joy(joy)
+    spin_for(node, 0.1)
+    assert motion_frames(node.bus)[-1][0] == 0
+    joy.buttons[4] = 1
+    node._on_joy(joy)
+    spin_for(node, 0.1)
+    assert motion_frames(node.bus)[-1][0] > 0
+    spin_for(node, 0.5)
+    assert motion_frames(node.bus)[-1][0] == 0
+
+
 def test_feedback_publishes_reports(node):
     received = {}
-    from autoware_vehicle_msgs.msg import SteeringReport, VelocityReport
+    from agilex_msgs.msg import SteeringReport, VelocityReport
 
     node.create_subscription(VelocityReport, "/vehicle/status/velocity_status", lambda m: received.setdefault("v", m), 10)
     node.create_subscription(SteeringReport, "/vehicle/status/steering_status", lambda m: received.setdefault("s", m), 10)
@@ -91,8 +123,8 @@ def test_feedback_publishes_reports(node):
 
 @pytest.mark.parametrize("node", [True], indirect=True)
 def test_receive_only_never_transmits_even_at_shutdown(node):
-    from autoware_control_msgs.msg import Control
-    from autoware_vehicle_msgs.msg import VelocityReport
+    from agilex_msgs.msg import Control
+    from agilex_msgs.msg import VelocityReport
 
     received = []
     node.create_subscription(VelocityReport, "/vehicle/status/velocity_status", received.append, 10)

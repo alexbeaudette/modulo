@@ -1,0 +1,68 @@
+/**:
+  ros__parameters:
+    controller_config_path: ""
+    control_period_s: 0.05
+    input_timeout_s: 0.5
+
+    # The truck trajectory supplies signed speed/direction. The trailer path is
+    # point-for-point synchronized with it and supplies the trailer rear-axle
+    # pose/yaw that the truck-trailer MPC tracks.
+    #
+    # In this stack both come straight from the `planner` package. Upstream in
+    # Electrans_project they came from four_state_reference_selector
+    # (agilex_truck_trailer_bridge), which normalized several trailer-aware
+    # planners into one latched, stamp-matched pair, and the topics were named
+    # /control/four_state_lateral_mpc/reference_*. Neither that selector nor the
+    # lateral-only controller exists here, so the topics are named after their
+    # actual producer.
+    #
+    # The selector's job has not disappeared, it has moved into the planner:
+    # these two messages are only accepted as an exact frame/stamp/point-count
+    # pair. planner/reference_publisher.py builds and validates that pair.
+    reference_trajectory_topic: "/planning/planner/trajectory"
+    reference_trailer_path_topic: "/planning/planner/trailer_path"
+    current_odometry_topic: "/localization/kinematic_state"
+    trailer_state_topic: "/vehicle/trailer_state"
+    current_steering_topic: "/vehicle/status/steering_status"
+    # Straight to the vehicle interface: canbridge subscribes to
+    # /control/command/control_cmd, and this is the only controller in the tree.
+    #
+    # Upstream this published to /control/truck_trailer_mpc/control_cmd and an
+    # agilex_trailer_mpc_controller ControlCmdMuxNode merged it with the solo
+    # longitudinal PID command onto /control/trajectory_follower/control_cmd.
+    # That mux is not used here: nothing publishes control_cmd_solo (the whole
+    # trajectory_follower / vehicle_cmd_gate chain is absent from this stack)
+    # and this controller optimizes steering and signed speed jointly, so both
+    # halves of the command already come from the MPC.
+    output_control_cmd_topic: "/control/command/control_cmd"
+    diagnostic_data_topic: "/control/truck_trailer_mpc/diagnostic_data"
+
+    # The controller tracks trailer rear-axle references from
+    # reference_trailer_path_topic.
+    trajectory_tracking_point: "trailer_rear_axle"
+
+    # If a full trailer pose is not available, reconstruct from hitch angle and
+    # truck pose using the front-hitch geometry from the controller config.
+    allow_hitch_angle_reconstruction: true
+
+    publish_safe_command_on_stale_input: true
+    safe_command_velocity_mps: 0.0
+    safe_command_acceleration_mps2: -1.5
+    safe_command_steering_rad: 0.0
+
+    # Stop at the end of the reference: once the trailer rear axle is within
+    # path_end_stop_distance_m of the path end (measured along the path, so a
+    # lateral offset does not count; an overshoot also stops), command zero
+    # speed and hold the current steering until a different reference arrives.
+    # The planner then publishes the next segment, checks the goal or replans.
+    # Without it the MPC kept correcting a small lateral error at the end by
+    # creeping back and forth.
+    stop_at_path_end: true
+    path_end_stop_distance_m: 0.03
+
+    # Logging-only tracking diagnostics. A warning reports reference error,
+    # steering/rate saturation, or a disagreement between planned and optimized speed
+    # direction; no MPC tuning or command behavior is changed.
+    diagnostic_log_period_s: 1.0
+    diagnostic_warn_tracking_error_m: 0.5
+    diagnostic_saturation_margin_rad: 0.01

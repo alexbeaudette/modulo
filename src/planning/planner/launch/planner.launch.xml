@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-  Launches the planner that feeds autoware_four_state_mpc_controller.
+  Launches the planner that feeds truck_trailer_mpc.
 
   planner_impl selects which node runs:
     planner               — the real planner (planner_node.PlannerNode).
@@ -16,7 +16,7 @@
        default="$(find-pkg-share planner)/config/$(var planner_impl).param.yaml"/>
 
   <!-- lanelet2_map.osm that v5_planner plans on (the other planners ignore it).
-       autoware.launch.xml passes $(var map_path)/$(var lanelet2_map_file). -->
+       agilex.launch.xml passes $(var map_path)/$(var lanelet2_map_file). -->
   <arg name="lanelet2_map_path" default=""/>
 
   <node pkg="planner" exec="$(var planner_impl)" name="planner" output="screen">

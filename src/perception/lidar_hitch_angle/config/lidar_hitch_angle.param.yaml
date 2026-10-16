@@ -10,7 +10,7 @@
     roi_max_y_shift: 1.2
 
     # Geometry priors matched to
-    # autoware_truck_trailer_freespace_planner/config/truck_trailer_freespace_planner.param.yaml.
+    # agilex_truck_trailer_freespace_planner/config/truck_trailer_freespace_planner.param.yaml.
     tractor_base2hinge: 0.20
     trailer_front_oh: 0.39
     trailer_wheel_base: 2.75
@@ -22,7 +22,7 @@
     dimension_width_tolerance_m: 0.20
     dimension_length_margin_m: 0.50
 
-    # Autoware output. The planner expects radians and the convention
+    # AgileX output. The planner expects radians and the convention
     # hitch_angle = theta_truck - theta_trailer.
     publish_trailer_state: true
     trailer_state_topic: /vehicle/trailer_state

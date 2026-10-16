@@ -6,11 +6,11 @@ is already wired:
   inputs  (subscribed, cached, available as ``self.odometry`` / ``self.trailer_state``
            / ``self.goal``)
     /localization/kinematic_state   nav_msgs/Odometry          truck rear-axle pose+twist
-    /vehicle/trailer_state          autoware_vehicle_msgs/TrailerState   hitch angle+rate
+    /vehicle/trailer_state          agilex_msgs/TrailerState   hitch angle+rate
     /planning/mission_planning/goal geometry_msgs/PoseStamped  operator goal (RViz/Foxglove)
 
   outputs (published as a matched pair by ``reference_publisher.publish_pair``)
-    /planning/planner/trajectory    autoware_planning_msgs/Trajectory  truck reference
+    /planning/planner/trajectory    agilex_msgs/Trajectory  truck reference
     /planning/planner/trailer_path  nav_msgs/Path                      trailer reference
 
 To add your planner, implement :meth:`plan`. Return a list of
@@ -28,7 +28,7 @@ Note on the trailer pose: the hardware only reports the hitch angle
 there is no measured trailer pose to plan from. Derive the trailer reference
 geometrically from the truck reference using the same geometry the controller
 uses, which is vendored in
-``autoware_four_state_mpc_controller/Four_State_MPC/configs/vehicle.yaml``
+``truck_trailer_mpc/config/core/vehicle.yaml``
 (``L1=0.70``, ``L1c=0.20``, ``L2=2.75`` m). :func:`trailer_pose_behind_truck`
 below does that for the steady-state (hitch-aligned) case, which is the right
 starting point for a geometric planner; a planner that reasons about
@@ -44,7 +44,7 @@ from rclpy.node import Node
 
 from .reference_publisher import ReferencePoint, publish_pair, reference_qos
 
-# Truck-trailer geometry, mirroring Four_State_MPC/configs/vehicle.yaml. Kept
+# Truck-trailer geometry, mirroring config/core/vehicle.yaml. Kept
 # here as defaults only; override via ROS params if the trailer is swapped.
 DEFAULT_L1 = 0.70   # truck wheelbase [m]
 DEFAULT_L1C = 0.20  # truck rear axle -> hitch, positive rearward [m]
@@ -61,7 +61,7 @@ def trailer_pose_behind_truck(
 ) -> tuple[float, float, float]:
     """Trailer rear-axle pose from a truck rear-axle pose and a hitch angle.
 
-    Sign convention follows ``autoware_vehicle_msgs/TrailerState``:
+    Sign convention follows ``agilex_msgs/TrailerState``:
     ``hitch_angle = yaw_truck - yaw_trailer``, positive when the trailer swings
     to the left of the truck heading. With ``hitch_angle=0`` this is the
     steady-state straight-line configuration.
@@ -80,7 +80,7 @@ def trailer_pose_behind_truck(
 
 
 class PlannerNode(Node):
-    """Publishes the truck/trailer reference pair the four-state MPC tracks."""
+    """Publishes the truck/trailer reference pair the truck-trailer MPC tracks."""
 
     def __init__(self) -> None:
         super().__init__("planner")
@@ -120,8 +120,8 @@ class PlannerNode(Node):
         )
 
     def _setup_interfaces(self) -> None:
-        from autoware_planning_msgs.msg import Trajectory
-        from autoware_vehicle_msgs.msg import TrailerState
+        from agilex_msgs.msg import Trajectory
+        from agilex_msgs.msg import TrailerState
         from geometry_msgs.msg import PoseStamped
         from nav_msgs.msg import Odometry, Path
 

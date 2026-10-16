@@ -12,8 +12,8 @@ For each new map:
 ./scripts/map.sh record my_lab_run
 ```
 
-This opens separate Terminator windows for LiDAR, IMU, receive-only CAN, TF
-and recording. Drive with the RC transmitter. Press **Ctrl+C in the original
+This opens one Terminator window with labeled panes for LiDAR, IMU,
+receive-only CAN, TF and recording. Drive with the RC transmitter. Press **Ctrl+C in the original
 terminal** to finish: the bag is flushed, the sensors stop, and offline map
 creation starts automatically. The launcher brings up a down CAN interface
 at 500 kbit/s; sudo may prompt. An inaccessible IMU fails with instructions.
@@ -60,7 +60,7 @@ Optional inspection and configuration commands:
 ```
 
 A ROS 2 bag directory or individual `.mcap` / `.db3` file is accepted.
-New stack bags need the built Autoware velocity message; `setup.sh mapping`
+New stack bags need the built AgileX velocity message; `setup.sh mapping`
 builds it. The old recordings are handled without building the old CAN package.
 
 ## What is fused

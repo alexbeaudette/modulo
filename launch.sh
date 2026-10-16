@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Separate Terminator windows, with centrally managed shutdown.
+# One Terminator pane grid, with centrally managed shutdown.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/scripts/common.sh"
 usage() {
@@ -51,7 +51,7 @@ if ! $dry_run; then
     fi
     check_imu "$imu"
   fi
-  # Resolve every launch before opening windows, so partial builds/maps fail
+  # Resolve every launch before opening the pane grid, so partial builds/maps fail
   # in the calling terminal instead of starting only half of a profile.
   for component in "${components[@]}"; do
     python3 "$STACK_ROOT/scripts/check_launch.py" "component:=$component" "${args[@]}"
@@ -59,6 +59,7 @@ if ! $dry_run; then
   session=$(mktemp -d "$ROS_LOG_DIR/session_XXXXXX")
   export ROS_LOG_DIR
   windows=()
+  panes=()
   cleanup() {
     trap '' INT TERM
     # Flush the bag before stopping any of its sensor publishers.
@@ -80,15 +81,20 @@ fi
 open_terminal() {
   local name=$1; shift
   if $dry_run; then printf '%s: ' "$name"; printf '%q ' "$@"; printf '\n'; return; fi
-  terminator --no-dbus --title="AgileX: $name" --working-directory="$STACK_ROOT" \
-    -x bash "$STACK_ROOT/scripts/terminal.sh" "$session" "$name" "$@" &
-  windows+=("$!")
+  # Keep argv literal in a Bash script; the layout only invokes its quoted path.
+  { printf 'exec '; printf '%q ' bash "$STACK_ROOT/scripts/terminal.sh" "$session" "$name" "$@"; printf '\n'; } \
+    > "$session/$name.command.sh"
+  panes+=("$name")
 }
 for component in "${components[@]}"; do
   open_terminal "$component" "$STACK_ROOT/scripts/run_component.sh" "$component" "${args[@]}"
 done
 if [[ $profile == mapping ]]; then open_terminal record "$STACK_ROOT/scripts/record_bag.sh"; fi
 if ! $dry_run; then
+  python3 "$STACK_ROOT/scripts/terminal_layout.py" "$session" "${panes[@]}"
+  terminator --no-dbus --maximise --title="AgileX: $profile" --working-directory="$STACK_ROOT" \
+    --config-json "$session/layout.json" &
+  windows+=("$!")
   echo "ROS_DOMAIN_ID=$ROS_DOMAIN_ID. Logs: $ROS_LOG_DIR"
   echo "Press Ctrl+C HERE to stop the whole session and flush the recording."
   wait

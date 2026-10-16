@@ -1,5 +1,65 @@
 # Test components independently
 
+## PS4 gamepad without the robot
+
+This checks the input part of stage 1 of the [bring-up order](../README.md#bring-up-order).
+Connect the PS4 controller using a USB data cable. The ROS `joy` package is
+required (included by `./scripts/install_deps.sh sim`). In a terminal at the
+workspace root:
+
+```bash
+source /opt/ros/lyrical/setup.bash
+export ROS_DOMAIN_ID=25
+export ROS_LOG_DIR="$PWD/log/joy_check"
+mkdir -p "$ROS_LOG_DIR"
+ros2 run joy joy_enumerate_devices
+ros2 run joy joy_node --ros-args -p device_id:=0 -p autorepeat_rate:=20.0 -p deadzone:=0.05
+```
+
+Select the controller's device ID from the enumeration if it is not `0`.
+In a second terminal:
+
+```bash
+source /opt/ros/lyrical/setup.bash
+export ROS_DOMAIN_ID=25
+export ROS_LOG_DIR="$PWD/log/joy_check"
+ros2 topic echo /joy sensor_msgs/msg/Joy --qos-reliability best_effort
+```
+
+Move one control at a time and record its zero-based index and sign:
+
+| Control | Check |
+|---|---|
+| Left stick up/down | Speed axis; up should give positive speed, down negative |
+| Right stick left/right | Steering axis; left should give positive steering |
+| L1 | Intended manual deadman button |
+| R1 | Intended autonomous-enable button, if enabled later |
+| Options | Intended explicit engage button |
+| Sticks released | Values return to zero within the deadzone |
+
+Hold a stick steady and check that messages continue; the explicit 20 Hz
+autorepeat keeps a held input fresh for the vehicle's 0.5 s joystick timeout.
+Unplug the controller and observe whether publication stops or neutral input
+arrives; confirm the resulting stop behaviour on the robot later.
+
+The current vehicle configuration uses speed axis `1`, steering axis `3`,
+deadman button `4`, autonomous-enable button `5` and engage button `7`.
+These are existing defaults, **not a verified PS4 mapping**. Match the observed
+indices to the `joy_*` settings in
+`src/vehicle/agilex_vehicle/config/hunter_can.param.yaml` before robot use.
+
+These commands launch only the joystick publisher and topic viewer. They do
+not run CAN, mapping, localization, a planner or a motion controller. Passing
+this check establishes input detection and mapping; it does not establish
+vehicle steering direction, braking or e-stop operation. Ctrl+C stops each
+command.
+
+The existing software checks for arbitration, command timeouts and CAN-mode
+supervision can run separately with `./scripts/test_software.sh hardware`.
+With the default configuration, releasing the manual deadman can hand control
+back to a fresh autonomous command. For the first live manual-driving test,
+run without a planner/controller producing autonomous commands.
+
 ## Plug the laptop into the robot
 
 These are optional independent diagnostics. Once `./setup.sh mapping` has
@@ -51,7 +111,7 @@ their upstream inputs automatically. For planning/control tests, use
 `./launch.sh sim` to supply localization, trailer state, map and trajectories,
 then choose goals with RViz. Truck-only simulation uses
 `./launch.sh sim trailer:=false planner:=straight_line_planner`; the existing
-truck-only controller slot still publishes a stop until implemented.
+truck-only MPC now tracks the truck rear-axle reference and stops at its end.
 
 ## Software regression checks, without hardware
 
@@ -72,6 +132,14 @@ sensor-frame filtering, map-independent components and process cleanup,
 including flushing the recorder before stopping sensors. Localization tests
 exercise scan matching with synthetic geometry.
 
+Controller regression tests live in the top-level `tests/control/` directory,
+separated into `truck_mpc`, `truck_trailer_mpc` (ROS adapter), and `trailer_core`.
+The controller profile runs these against the source checkout. They cover
+forward/reverse lines and curves, stopping, constraints, reference pairing and
+invalid inputs. Controller folders contain no test suites, demos, or offline
+parameter sweeps. Use the script above for controllers; `colcon test` only
+collects tests that remain inside ROS packages.
+
 For the ROS package test runner after a full build:
 
 ```bash
@@ -80,8 +148,23 @@ colcon --log-base log/test_lyrical test --build-base build/lyrical --install-bas
 colcon test-result --test-result-base build/lyrical --verbose
 ```
 
-The Terminator command uses documented `--no-dbus`, `--title`, and `-x`
-options to open separate managed windows; see the [Terminator manual](https://gnome-terminator.readthedocs.io/en/latest/advancedusage.html).
-The command/process lifecycle was checked using a mocked terminal backend;
-opening windows on the physical laptop desktop and live hardware checks
-remain manual validation.
+The launcher opens one maximized Terminator window with labeled panes in a
+2-column grid (3 columns for larger robot sessions). It uses a private JSON
+layout; your saved Terminator configuration is unchanged. Ctrl+C in the
+original calling terminal flushes the recorder before stopping publishers.
+Layout parsing was checked against the installed Terminator, and shutdown was
+checked with a mocked terminal backend. Desktop appearance still needs a live
+check.
+
+RViz starts with a map-fixed top-down camera. Select **Move Camera**, put the
+pointer over the map and use the mouse wheel to zoom. The map and vehicle
+are opaque, and the grid is slightly below the path plane to avoid overlapping
+transparent/depth layers. On Wayland with an X display available, RViz defaults
+to Qt's `xcb` backend (XWayland); an explicit `QT_QPA_PLATFORM` is preserved.
+If scene flicker persists, try software rendering for one run:
+
+```bash
+LIBGL_ALWAYS_SOFTWARE=1 ./launch.sh sim trailer:=false planner:=straight_line_planner
+```
+
+These rendering changes still need confirmation on the physical desktop.

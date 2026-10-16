@@ -60,7 +60,7 @@ def _osm_path(path: str) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--map", required=True, help="lanelet2_map.osm or the Autoware map directory")
+    parser.add_argument("--map", required=True, help="lanelet2_map.osm or the AgileX map directory")
     parser.add_argument("--params", default=None, help="v5_planner.param.yaml (default: installed one)")
     parser.add_argument("--start", nargs=3, type=float, metavar=("X", "Y", "YAW_DEG"))
     parser.add_argument("--hitch", type=float, default=0.0, help="start hitch angle [deg], psi_truck - psi_trailer")

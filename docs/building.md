@@ -60,6 +60,6 @@ development headers, and network access on the first installation. The helper
 includes the build-backend compatibility fix and uses the upstream source tag
 because the PyPI 1.3.0 source archive omits its pybind sources.
 
-All 14 packages, including RoboSense and generated interfaces, built successfully
+All 12 packages, including RoboSense and generated interfaces, built successfully
 with Lyrical on this laptop. Runtime behaviour on hardware still needs the separate checks
 in [testing.md](testing.md).

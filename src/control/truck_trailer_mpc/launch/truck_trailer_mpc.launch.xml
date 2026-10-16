@@ -1,0 +1,9 @@
+<launch>
+  <arg name="param_file" default="$(find-pkg-share truck_trailer_mpc)/config/truck_trailer_mpc.param.yaml"/>
+  <node pkg="truck_trailer_mpc" exec="truck_trailer_mpc" name="truck_trailer_mpc" namespace="truck_trailer_mpc" output="screen">
+    <env name="OPENBLAS_NUM_THREADS" value="1"/>
+    <env name="OMP_NUM_THREADS" value="1"/>
+    <env name="MKL_NUM_THREADS" value="1"/>
+    <param from="$(var param_file)"/>
+  </node>
+</launch>

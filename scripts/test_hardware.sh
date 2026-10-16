@@ -46,7 +46,7 @@ for component in "${components[@]}"; do
   case "$component" in
     lidar) topic=/rslidar_points; type=sensor_msgs/msg/PointCloud2 ;;
     imu) topic=/sensing/imu/imu_data; type=sensor_msgs/msg/Imu ;;
-    can) topic=/vehicle/status/velocity_status; type=autoware_vehicle_msgs/msg/VelocityReport ;;
+    can) topic=/vehicle/status/velocity_status; type=agilex_msgs/msg/VelocityReport ;;
   esac
   sample=$ROS_LOG_DIR/sample_$component.yaml
   if timeout "${SENSOR_TIMEOUT:-40}" ros2 topic echo "$topic" "$type" --once \

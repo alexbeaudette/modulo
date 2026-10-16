@@ -1,23 +1,23 @@
-"""Read an Autoware lanelet2 map (.osm) into the geometry the V5 planner needs.
+"""Read an AgileX lanelet2 map (.osm) into the geometry the V5 planner needs.
 
-The planner reads the same ``lanelet2_map.osm`` that Autoware's map loader
-loads from ``map_path``. It uses only standard Autoware lanelet2 primitives
-(autoware_lanelet2_extension), so a map drawn in Vector Map Builder or JOSM
+The planner reads the same ``lanelet2_map.osm`` that AgileX's map loader
+loads from ``map_path``. It uses only standard AgileX lanelet2 primitives
+(agilex_lanelet2_extension), so a map drawn in Vector Map Builder or JOSM
 works unchanged:
 
 * ``type=lanelet`` relations: drivable area (left bound + reversed right bound).
 * ``type=parking_lot`` polygons (ways): drivable area.
 * ``type=parking_space`` ways with a ``width`` tag: one parking bay. As in
-  ``lineStringWithWidthToPolygon`` (autoware_lanelet2_extension), the line is
+  ``lineStringWithWidthToPolygon`` (agilex_lanelet2_extension), the line is
   the bay centreline and ``width`` its full width. A closed parking_space way
   is used as the bay polygon directly.
 * ``type=obstacle`` polygons (ways): hard obstacles (pillars, walls, ...).
 
 Everything outside the drivable area (lanelets, parking lots and bays) is an
-obstacle, the same rule Autoware's costmap generator applies outside parking
+obstacle, the same rule AgileX's costmap generator applies outside parking
 lots.
 
-Optional tags on a ``parking_space`` way (ignored by Autoware itself):
+Optional tags on a ``parking_space`` way (ignored by AgileX itself):
 
 * ``occupied=yes``: a parked trailer fills the bay; it becomes a hard obstacle.
 * ``parking_type=parallel``: V5's parallel-bay policy (either facing, either
@@ -25,7 +25,7 @@ Optional tags on a ``parking_space`` way (ignored by Autoware itself):
 * ``arrival_direction=forward|reverse``: overrides the planner's default
   arrival gear for this bay.
 
-Node coordinates come from the ``local_x``/``local_y`` tags, which Autoware's
+Node coordinates come from the ``local_x``/``local_y`` tags, which AgileX's
 Local projector uses and Vector Map Builder writes for MGRS maps as well.
 """
 
@@ -119,7 +119,7 @@ def parse_lanelet2_osm(root, source: str = "") -> LaneletYardMap:
         if "local_x" not in tags or "local_y" not in tags:
             raise ValueError(
                 f"lanelet2 node {node.get('id')} has no local_x/local_y tags; the planner reads map "
-                "coordinates from them (Autoware Local projector / Vector Map Builder maps)"
+                "coordinates from them (AgileX Local projector / Vector Map Builder maps)"
             )
         nodes[node.get("id")] = (float(tags["local_x"]), float(tags["local_y"]))
 
@@ -193,7 +193,7 @@ def _parking_space(way_id: str, points, tags) -> MapParkingSpace:
 
 
 def _linestring_with_width(points, width: float) -> Polygon:
-    """Offset a centreline by +-width/2 (autoware lineStringWithWidthToPolygon)."""
+    """Offset a centreline by +-width/2 (agilex lineStringWithWidthToPolygon)."""
 
     if len(points) < 2 or width <= 0.0:
         raise ValueError("a parking_space linestring needs two points and a positive width")

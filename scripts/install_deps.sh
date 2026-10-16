@@ -16,16 +16,18 @@ packages=(git build-essential cmake python3-dev python3-colcon-common-extensions
 case "$profile" in
   sensors) ;;
   localization) packages+=(python3-scipy) ;;
-  sim|all) packages+=(python3-scipy python3-matplotlib python3-pytest "ros-${DISTRO}-joy") ;;
+  sim|all) packages+=(python3-scipy python3-matplotlib python3-pytest python3-pyside6.qtwidgets "ros-${DISTRO}-joy") ;;
   --help|-h) echo "Usage: $0 [sensors|localization|sim|all]"; exit 0 ;;
   *) echo "Unknown dependency profile: $profile" >&2; exit 2 ;;
 esac
 sudo apt-get update
 sudo apt-get install -y "${packages[@]}"
 if [[ $profile == sim || $profile == all ]]; then
-  if ! python3 -c "import osqp" 2>/dev/null; then
-    sudo apt-get install -y python3-osqp 2>/dev/null \
-      || python3 -m pip install --user --break-system-packages osqp
+  if ! python3 -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then
+    sudo apt-get install -y python3-osqp 2>/dev/null || true
+    if ! python3 -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then
+      python3 -m pip install --user --break-system-packages 'osqp>=1,<2'
+    fi
   fi
   python3 -c "import numpy, scipy, osqp, yaml, serial; print('python dependencies OK')"
 fi

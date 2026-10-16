@@ -1,12 +1,12 @@
 """Run the vendored V5 yard planner for this robot (ROS-independent).
 
 ``planner_core.v5`` (vendored unchanged in ``src/planner_core``) is the
-planner. This module only adapts this robot and an Autoware lanelet2 map to
-it, and turns the result into the reference the four-state MPC tracks. Two
+planner. This module only adapts this robot and an AgileX lanelet2 map to
+it, and turns the result into the reference the truck-trailer MPC tracks. Two
 differences from the research setup V5 was developed for are handled here:
 
 1. **Hitch behind the rear axle.** This robot hitches ``L1c = 0.20 m`` BEHIND
-   the truck rear axle (``Four_State_MPC/configs/vehicle.yaml``, positive
+   the truck rear axle (``config/core/vehicle.yaml``, positive
    rearward). planner_core's kinematics and footprints use a signed hitch
    offset (positive forward), so the robot is ``hitch_offset = -L1c``.
    ``PlannerGeometry`` only accepts a forward hitch; ``SignedHitchGeometry``
@@ -491,9 +491,9 @@ def build_segments(states, directions, velocity, geometry, *, minimum_speed_mps:
                    maximum_speed_mps: float, minimum_step_m: float = 1.0e-4):
     """Split a real-unit plan into single-gear MPC reference segments.
 
-    The four-state MPC finds its active point by a nearest-sample search over
+    The truck-trailer MPC finds its active point by a nearest-sample search over
     the whole published path, so a reverse leg that runs back past the
-    forward leg can capture the projection early. Like Autoware's freespace
+    forward leg can capture the projection early. Like AgileX's freespace
     planner, the plan is therefore published one gear segment at a time; each
     segment ends at the cusp (or goal) where the next one starts.
 

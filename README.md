@@ -3,8 +3,12 @@
 An independent autonomous-driving stack for the AgileX Hunter 2.0 truck (with or
 without its trailer) that lets you test a planner and a controller, on the
 robot or in a simulator. One folder, one colcon workspace, one launch file.
-It needs a ROS 2 install plus a few Python packages: no Autoware and no other
-workspaces.
+It needs a ROS 2 install plus a few Python packages; its message interfaces
+are defined locally and it needs no other driving framework or workspace.
+
+For the simple laptop-to-robot procedure, see [RUN_SEQUENCE.md](RUN_SEQUENCE.md).
+Optional PS4/Xbox input checks and manual driving use
+`./scripts/gamepad.sh check` and `./scripts/gamepad.sh drive`.
 
 Target: **Ubuntu 26.04 + ROS 2 Lyrical** on a laptop connected to the robot.
 The code also runs on Humble/Jazzy; it was developed and tested on the
@@ -14,7 +18,7 @@ robot's Jetson (Humble), and the Python parts were also tested under numpy 2.
                 planner  (v5_planner | your plan() slot | straight_line_planner)
                    │  /planning/planner/trajectory + /planning/planner/trailer_path
                    ▼
-   trailer:=true   four_state_mpc_controller      trailer:=false   truck_controller (your slot)
+   trailer:=true   truck_trailer_mpc      trailer:=false   truck_mpc
                    │  /control/command/control_cmd
                    ▼
 sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=true   agilex_sim
@@ -32,19 +36,37 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 |---|---|---|
 | `src/planning/planner` | `planner` | Your planner slot (`planner_node.PlannerNode.plan()`), the V5 yard planner (`v5_planner`) and a straight-line smoke test. From `~/Alex/src/planner`. |
 | `src/planning/planner_core` | `planner_core` | V5 planner core, vendored unchanged (see its `VENDORED.md`). |
-| `src/control/four_state_mpc_controller` | `four_state_mpc_controller` | The four-state truck-trailer MPC (OSQP). From `~/Alex`, renamed from `autoware_four_state_mpc_controller`. |
-| `src/control/truck_controller` | `truck_controller` | **Empty slot** for your truck-only controller (`trailer:=false`). Publishes a safe stop until `compute()` is implemented. |
+| `src/control/truck_trailer_mpc` | `truck_trailer_mpc` | Truck-trailer MPC (OSQP), with its math in the internal `core` subpackage. |
+| `src/control/truck_mpc` | `truck_mpc` | Truck-only steering/acceleration MPC with a signed-velocity ROS adapter (`trailer:=false`), replacing the `truck_controller` placeholder. See its [integration notes](src/control/truck_mpc/README.md). |
 | `src/vehicle/agilex_vehicle` | `agilex_vehicle` | `hunter_can`: CAN vehicle interface. `wt905_imu`: IMU driver. |
 | `src/localization/agilex_localization` | `agilex_localization` | `localization`: dead reckoning + lidar scan-to-map matching. `map_cloud_publisher`: map for RViz. |
 | `src/sim/agilex_sim` | `agilex_sim` | Kinematic truck + trailer simulator with the measured steering delay. |
 | `src/perception/lidar_hitch_angle` | `lidar_hitch_angle` | Hitch angle from the lidar → `/vehicle/trailer_state`. From `~/Alex`. |
 | `src/drivers/rslidar_sdk`, `rslidar_msg` | | RoboSense driver (v1.5.16), configured for the Helios. |
-| `src/msgs/*` | `autoware_{control,planning,vehicle}_msgs` | Only the Autoware message definitions this stack uses (plus `TrailerState`), so the planner and MPC run unchanged. |
+| `src/msgs/agilex_msgs` | `agilex_msgs` | Local command, trajectory and vehicle-state interfaces; dependencies are standard ROS interfaces only. |
 | `src/bringup/agilex_bringup` | `agilex_bringup` | `agilex.launch.py`, sensor transforms, lidar config, RViz config, footprint visualization. |
 | `maps/` | | `tractor_trailer_rl_lab_parking_map` (default, made for V5), `tractor_trailer_rl_lab_map`, `tractor_trailer_rl_3d_map`. |
 | `docs/interfaces.md` | | Every topic, frame and convention. Read this before swapping in your own nodes. |
 
-## Start here: fused mapping in one workflow
+## Bring-up order
+
+Validate each stage before relying on it in the next:
+
+1. **Manual driving through `/joy`.** Check the gamepad on the laptop first,
+   then verify low-speed forward/reverse, steering, deadman release, connection
+   loss, e-stop and explicit re-engagement on the robot.
+2. **Mapping.** Record while driving manually; generate and inspect the map.
+3. **State estimation.** Check wheel speed, IMU signs, pose/TF and scan matching
+   against that map, including trailer angle when attached.
+4. **Motion controller.** Test known reference paths in simulation, then on the
+   robot with validated state estimates.
+5. **Planner.** Check planned paths and integrate them with the tested controller.
+
+Without the robot, start with the [PS4 gamepad check](docs/testing.md#ps4-gamepad-without-the-robot).
+Motion-controller simulation and recorded-data checks can also proceed before
+live bring-up; they do not complete the hardware validation stages.
+
+## Fused mapping in one workflow
 
 One-time setup (dependencies, the small workspace build and offline mapper):
 
@@ -59,8 +81,8 @@ Normal recording and map creation need **one command**:
 ./scripts/map.sh record my_lab_run
 ```
 
-This opens separate Terminator windows for LiDAR, IMU, receive-only CAN, TF,
-and recording. Drive with the RC transmitter. Press **Ctrl+C in the calling
+This opens one Terminator window with labeled panes for LiDAR, IMU,
+receive-only CAN, TF, and recording. Drive with the RC transmitter. Press **Ctrl+C in the calling
 terminal** when finished; it flushes the recording, stops the sensors, then
 creates the map offline using **LiDAR + IMU yaw rate + encoder wheel speed**.
 The launcher brings up a down CAN interface at 500 kbit/s (sudo may prompt).
@@ -123,14 +145,43 @@ Use `--symlink-install` (already set by the build helper) for Python/YAML edits.
 ```
 
 The caller remains the supervisor: Ctrl+C there stops all managed processes.
-Each terminal shows its own output and stays open after an error for inspection.
+Each pane shows its own output and stays open after an error for inspection.
 Robot mode retains the existing CAN-control behaviour described below.
 
-The future GUI will build on the existing `trailer:=...`, `/initialpose` and
-`/planning/mission_planning/goal` interfaces. RViz currently supplies the start/goal arrows; on real
-hardware the start arrow seeds scan matching, and the resulting vehicle pose
-comes from localization. An Autoware-like GUI and a start-arrow display that
-snaps to that measured pose are follow-up work.
+## Shared simulation and experiment GUI
+
+```bash
+./scripts/gui.sh
+```
+
+The control panel opens RViz as its map window and works in **Simulation** and
+**Robot** mode. Select a map and toggle **With trailer** before starting:
+
+| Vehicle | Controller | Default planner |
+|---|---|---|
+| With trailer | `truck_trailer_mpc` | Trailer parking planner (V5) |
+| Truck only | `truck_mpc` | Empty planner slot; holds still until a truck planner is added |
+
+1. **Start observation** starts visualization and state inputs. Robot mode uses
+   receive-only CAN; no planner/controller is started yet.
+2. Set the initial pose using the panel or RViz. On the robot, wait for
+   localization to align and for the feedback indicators to show receiving.
+3. **Run planner + controller** enables the selected pair. Then send a goal
+   from the panel or RViz. Trailer goals describe the trailer rear axle;
+   truck-only goals describe the truck rear axle.
+4. **Stop motion** stops planning/control while retaining observation. Robot
+   mode returns CAN to receive-only. **Stop session** closes all owned processes.
+
+Stop the session before changing environment, trailer, map or planner. This
+avoids exchanging controller geometry during motion. The straight-line smoke
+test is available in simulation and drives immediately when Run is pressed.
+The GUI stops motion if required feedback becomes stale. Its stop buttons
+are software controls; the robot's physical e-stop remains independent.
+
+Do not run the CLI driving stack alongside a GUI session. Robot mode expects
+CAN to be up (`./scripts/can_up.sh can0`) and the selected IMU port accessible.
+Session logs are under `log/gui_<id>/`. Physical experiment operation still
+needs validation at the lab.
 
 ## Run in the simulator
 
@@ -140,7 +191,7 @@ ros2 launch agilex_bringup agilex.launch.py sim:=true
 
 RViz opens with the map. The simulated robot starts at the map origin.
 
-![V5 planner and four-state MPC in the simulator](docs/sim_v5_rviz.png)
+![V5 planner and truck-trailer MPC in the simulator](docs/sim_v5_rviz.png)
 
 *V5 on the lab parking map, goal (3.5, 7.0) facing north. The truck (blue) and
 trailer (orange) follow the planned truck path (green) toward the goal
@@ -261,13 +312,38 @@ raw-CAN-to-status replay adapter is supplied.
   ≤ 0.5 m/s) is in `src/planning/planner/README.md`. For a separate node,
   subclass `PlannerNode` as `straight_line_planner.py` does, and add it to
   `PLANNERS` in `src/bringup/agilex_bringup/launch/agilex.launch.py`.
-- **Truck-only controller:** implement `compute()` in
-  `src/control/truck_controller/truck_controller/truck_controller_node.py`. It
-  runs whenever `trailer:=false`.
-- **Trailer controller:** the four-state MPC. Tuning is in
-  `src/control/four_state_mpc_controller/Four_State_MPC/configs/` and
-  `config/four_state_mpc.param.yaml`. Its debug recorder:
-  `ros2 run four_state_mpc_controller four_state_mpc_debug_plotter`.
+- **Truck-only controller:** `truck_mpc` runs whenever `trailer:=false`.
+  Its ROS adapter is `src/control/truck_mpc/truck_mpc/node.py`; configuration
+  is `config/truck_mpc.param.yaml`. It uses the MPC's next-step velocity
+  setpoint and front steering angle; acceleration stays inside the optimizer.
+- **Trailer controller:** the truck-trailer MPC. Tuning is in
+  `src/control/truck_trailer_mpc/config/core/` and
+  `config/truck_trailer_mpc.param.yaml`. Its debug recorder:
+  `ros2 run truck_trailer_mpc truck_trailer_mpc_debug_plotter`.
+
+`controller:=auto` selects the controller from `trailer:=...`. Explicit
+`controller:=truck_mpc` and `controller:=truck_trailer_mpc` are also accepted;
+an incompatible trailer/controller combination is rejected before startup.
+Only the selected controller launches. For example:
+
+```bash
+./launch.sh sim trailer:=false controller:=truck_mpc planner:=straight_line_planner
+```
+
+
+Controller folders contain the algorithm, ROS adapter, configuration, and package
+metadata. Controller checks live centrally in `tests/control/`; standalone demos
+and offline experiments are excluded. Run `./scripts/test_software.sh controller`
+to check both controllers, or `./scripts/build.sh controller` to build them.
+The scripts load ROS and the workspace environment automatically.
+
+To integrate a standalone controller, put its algorithm under `src/control/`,
+keep ROS message conversion in a thin adapter, and expose a ROS executable with
+package metadata and configuration. Match [the shared interface](docs/interfaces.md).
+The current launch supports the two named controllers above; a new controller
+also needs a selection entry in `agilex_bringup/launch/agilex.launch.py`.
+Planners follow the same core/adapter boundary, with their registration described
+above. A folder alone is not discovered and launched automatically.
 
 ## Things to know
 
@@ -279,7 +355,7 @@ raw-CAN-to-status replay adapter is supplied.
   through curvature into the shared model, preserving the calibrated turn
   radius. This updates the software model; it does not physically alter the chassis.
 - **The MPC doesn't remove a starting offset with its current tuning.**
-  `Four_State_MPC/configs/controller.yaml` sets `gamma_reference_mode:
+  `config/core/controller.yaml` sets `gamma_reference_mode:
   planned`. In the simulator, a start 0.25 m and 0.08 rad off a straight
   16 m line drove the trailer error from 0.12 m to 0.57 m, and it never came
   back. Starting on the line, forward and reverse both tracked with no lateral
@@ -295,7 +371,7 @@ raw-CAN-to-status replay adapter is supplied.
   (0.30–0.95 m behind the lidar). It was tuned on the earlier lidar mounting;
   check `/vehicle/trailer_state` against a known angle before trusting the MPC.
   The sign flip lives in `config/lidar_hitch_angle.param.yaml`.
-- **Validation:** all 14 packages built under Lyrical on this laptop, including
+- **Validation:** all 12 packages built under Lyrical on this laptop, including
   the RoboSense driver and generated messages. Hardware/workflow and localization
   regression tests passed. Hardware has not been connected or driven with these changes.
 
@@ -311,9 +387,9 @@ raw-CAN-to-status replay adapter is supplied.
 
 | From | What |
 |---|---|
-| `~/Alex` (working tree, 2026-10-07) | planner, planner_core, four-state MPC, lidar_hitch_angle, maps, the calibrated canbridge's constants and encoding, Autoware message definitions |
+| `~/Alex` (working tree, 2026-10-07) | planner, planner_core, truck-trailer MPC, lidar_hitch_angle, maps, the calibrated canbridge's constants and encoding |
 | `~/agileX/agilex` | rslidar_sdk, rslidar_msg |
 | `~/Electrans_project` | sensor mounting (sensors_calibration.yaml), measured actuator delays |
-| new | agilex_vehicle, agilex_localization, agilex_sim, truck_controller, agilex_bringup |
+| new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, agilex_bringup |
 
 Changes made to copied code are marked `agilex_stack:` in comments.

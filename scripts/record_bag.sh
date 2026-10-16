@@ -12,7 +12,7 @@ topics=(/rslidar_points /sensing/imu/imu_data /vehicle/status/velocity_status
         /vehicle/status/steering_status /vehicle/status/control_mode /tf /tf_static /rosout)
 required=("/rslidar_points sensor_msgs/msg/PointCloud2"
           "/sensing/imu/imu_data sensor_msgs/msg/Imu"
-          "/vehicle/status/velocity_status autoware_vehicle_msgs/msg/VelocityReport")
+          "/vehicle/status/velocity_status agilex_msgs/msg/VelocityReport")
 recorder=
 finish() {
   trap '' INT TERM HUP

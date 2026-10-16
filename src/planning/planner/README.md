@@ -3,11 +3,11 @@
 > **agilex_stack note:** copied from `~/Alex`. Commands below that use `./src/launcher/start_robot.sh` refer to that workspace; here, use `ros2 launch agilex_bringup agilex.launch.py` with the same `sim:=` and `planner:=` arguments (see the top-level README).
 
 The planner slot in this stack. It publishes the truck/trailer reference pair
-that `autoware_four_state_mpc_controller` tracks.
+that `truck_trailer_mpc` tracks.
 
 ```
 planner ──/planning/planner/trajectory───┐
-          (Trajectory, truck, signed v)  ├─→ four_state_mpc ──/control/command/control_cmd──→ canbridge ──→ CAN
+          (Trajectory, truck, signed v)  ├─→ truck_trailer_mpc.core ──/control/command/control_cmd──→ canbridge ──→ CAN
           /planning/planner/trailer_path─┘
           (Path, trailer rear axle)
 ```
@@ -72,7 +72,7 @@ Beyond the pairing, three things are easy to get wrong:
   consecutive trailer poses raise inside `path_conversion.cumulative_station` —
   which happens easily if you resample at a fixed time step while stopped.
 - **Keep |velocity| ≤ 0.5 m/s.** That is the MPC's configured `V1` bound
-  (`Four_State_MPC/configs/`) and `canbridge`'s cap. Measured on this machine,
+  (`config/core/`) and `canbridge`'s cap. Measured on this machine,
   the controller solves cleanly on line/circle/sinusoid/parking paths in both
   directions at 0.3 and 0.5 m/s, and the QP goes **primal infeasible at 1.0
   m/s**. A reference faster than the bound is not clamped into a slower optimum;
@@ -90,7 +90,7 @@ Two further points, because the trailer is the tracked body:
   pose to plan from. Derive the trailer reference geometrically from the truck
   reference. `planner_node.trailer_pose_behind_truck()` does this for the
   hitch-aligned case; the geometry (`L1=0.70`, `L1c=0.20`, `L2=2.75` m) must
-  match `autoware_four_state_mpc_controller/Four_State_MPC/configs/vehicle.yaml`,
+  match `truck_trailer_mpc/config/core/vehicle.yaml`,
   or the reference is unreachable for the controller's model and shows up as a
   standing cross-track offset rather than an error.
 
@@ -144,15 +144,15 @@ ros2 topic hz /control/command/control_cmd          # expect ~20 Hz (control_per
 
 # the MPC logs ref_error / segment / V_plan / V_cmd / delta / solver status at 1 Hz
 # full per-cycle CSV + plots:
-ros2 run autoware_four_state_mpc_controller four_state_mpc_debug_plotter
+ros2 run truck_trailer_mpc truck_trailer_mpc_debug_plotter
 ```
 
 ## `v5_planner` — the V5 yard planner
 
 The V5 yard planner from `Truck_Trailer_Planner_Controller`, running on the
-Autoware lanelet2 map and publishing the reference pair above. V5 itself is
+AgileX lanelet2 map and publishing the reference pair above. V5 itself is
 vendored **unchanged** in `src/planner_core` (see
-`src/planner_core/VENDORED.md`); everything robot- and Autoware-specific is in
+`src/planner_core/VENDORED.md`); everything robot- and AgileX-specific is in
 this package:
 
 | File | Role |
@@ -172,11 +172,11 @@ ros2 launch planner planner.launch.xml planner_impl:=v5_planner \
 ```
 
 The launch files pass `$(map_path)/$(lanelet2_map_file)`, so the planner reads
-the same map Autoware's map loader loads.
+the same map AgileX's map loader loads.
 
 ### Making a map V5 can use
 
-Standard Autoware lanelet2 primitives (Vector Map Builder / JOSM), nothing
+Standard AgileX lanelet2 primitives (Vector Map Builder / JOSM), nothing
 planner-specific is required:
 
 - **Drivable area** = every `lanelet` + every `parking_lot` polygon + every
@@ -184,7 +184,7 @@ planner-specific is required:
   to cover all floor the rig may use, and nothing more.
 - **Bays** = `parking_space` linestrings with a `width` tag: the line is the
   bay centreline (entrance to back), `width` the full bay width (exactly how
-  Autoware draws them). V5 keeps the rig out of bays while driving and only
+  AgileX draws them). V5 keeps the rig out of bays while driving and only
   enters the target bay (and empty bays near it during the final manoeuvre).
 - **Obstacles** = `obstacle` polygons (pillars, racks, ...).
 - Optional tags on a `parking_space`: `occupied=yes` (a parked trailer: hard
@@ -214,14 +214,14 @@ truck pose + hitch angle + steering (default budget 90 s, typically 5–15 s on
 the Jetson). It publishes the plan **one gear segment at a time** and publishes
 the next segment when the vehicle has stopped within
 `segment_arrival_tolerance_m` (0.3 m) of the current segment end, like
-Autoware's freespace planner. A new goal while driving takes effect at the next
+AgileX's freespace planner. A new goal while driving takes effect at the next
 stop. Watch `/planner/status` (latched text), `/planner/markers` (bays, planned
 trailer path green/red per gear, goal footprint) and `/planner/occupancy_grid`
 (how the map was read).
 
 **End of a segment, goal check, replanning.** The controller stops by itself
 once the trailer reaches the end of a published segment (`stop_at_path_end`
-in `four_state_mpc.param.yaml`; measured along the path, so a sideways error
+in `truck_trailer_mpc.param.yaml`; measured along the path, so a sideways error
 does not keep it creeping). Once the vehicle has stopped at the end of the last
 segment, the trailer rear axle is compared with the goal
 (`goal_position_tolerance_m` 0.20, about the size of V5's own goal box;
@@ -274,7 +274,7 @@ Verified off-robot on the Jetson (2026-10-06):
 - V5 plans on `maps/tractor_trailer_rl_lab_map` (forward through the corner,
   11.6 s) and on a synthetic lab-scale yard (reverse into a bay, 5–15 s; a
   9 m parallel bay, 17 s; a 5.5 m parallel bay did not plan within 90 s).
-- ROS: `v5_planner` → `four_state_mpc_controller` → kinematic plant, synthetic
+- ROS: `v5_planner` → `truck_trailer_mpc` → kinematic plant, synthetic
   yard: planned in 11 s, forward segment, hand-over, reverse into the bay,
   "goal reached". The MPC accepted every pair (one benign pair warning at the
   hand-over) but finished 0.49 m deeper than planned with 10.5° trailer yaw
@@ -282,16 +282,16 @@ Verified off-robot on the Jetson (2026-10-06):
   the controller's `stop_at_path_end`, below).
 
 **Not verified on the robot.** Tracking depends on the controller.
-`autoware_four_state_mpc_controller` now runs with `gamma_reference_mode:
+`truck_trailer_mpc` now runs with `gamma_reference_mode:
 planned` (the hitch angle of this planner's reference pair as its hitch-angle
-reference) and re-tuned weights (`Four_State_MPC/configs/controller.yaml`).
+reference) and re-tuned weights (`config/core/controller.yaml`).
 In an offline closed loop with the measured Hunter steering response, 17/23
 test manoeuvres finished within 0.3 m / 5 deg (9/23 with the previous
 look-ahead hitch reference): every plant-generated turn and S-bend, and 3 of 8
 V5 bay parks. The other V5 bay parks (wider 6 m aisle, two of the 4.5 m bays)
 still stall or touch a wall, so keep a hand on the e-stop.
 
-In the Autoware planning simulator (`start_robot.sh sim:=true
+In the AgileX planning simulator (`start_robot.sh sim:=true
 planner:=v5_planner`, 2026-10-06, a 4.5 m aisle with 1.1 m bays) V5 planned
 forward-then-reverse into a bay in 10.9 s and the MPC parked the trailer axle
 0.09 m / 1.7 deg from the goal without touching the map (largest trailer path

@@ -5,13 +5,13 @@ localization and the hitch-angle estimator. The planner and controllers can't
 tell the difference: they get the same odometry, status reports and trailer
 state, and their ``/control/command/control_cmd`` drives the model.
 
-  in   /control/command/control_cmd     autoware_control_msgs/Control
+  in   /control/command/control_cmd     agilex_msgs/Control
        /initialpose                     geometry_msgs/PoseWithCovarianceStamped
   out  /localization/kinematic_state    nav_msgs/Odometry (ground truth) + TF map -> base_link
-       /vehicle/status/velocity_status  autoware_vehicle_msgs/VelocityReport
-       /vehicle/status/steering_status  autoware_vehicle_msgs/SteeringReport
-       /vehicle/status/control_mode     autoware_vehicle_msgs/ControlModeReport
-       /vehicle/trailer_state           autoware_vehicle_msgs/TrailerState (trailer only)
+       /vehicle/status/velocity_status  agilex_msgs/VelocityReport
+       /vehicle/status/steering_status  agilex_msgs/SteeringReport
+       /vehicle/status/control_mode     agilex_msgs/ControlModeReport
+       /vehicle/trailer_state           agilex_msgs/TrailerState (trailer only)
 
 The odometry is perfect (no noise): stationary localization noise on the robot
 was measured at ~0.09 deg yaw / 4 mm, too small to matter for controller
@@ -77,8 +77,8 @@ class SimNode(Node):
         )
 
     def _setup_interfaces(self) -> None:
-        from autoware_control_msgs.msg import Control
-        from autoware_vehicle_msgs.msg import (
+        from agilex_msgs.msg import Control
+        from agilex_msgs.msg import (
             ControlModeReport,
             SteeringReport,
             TrailerState,

@@ -46,7 +46,7 @@ MAP_PATH=$HOME/Alex/maps/tractor_trailer_rl_lab_parking_map \
   planner_param_file:=$HOME/Alex/maps/tractor_trailer_rl_lab_parking_map/v5_planner.param.yaml
 ```
 
-## Corner test (Autoware planning simulator, 2026-10-06)
+## Corner test (AgileX planning simulator, 2026-10-06)
 
 Mission: start at the origin facing +x, trailer goal (3.5, 7.0) facing north.
 

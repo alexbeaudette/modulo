@@ -6,8 +6,9 @@
 
 Arguments (all optional):
     sim           false | true      true: agilex_sim replaces the vehicle, sensors and localization
-    trailer       true  | false     true: four-state MPC + hitch-angle estimator
-                                    false: truck_controller (your truck-only controller slot)
+    trailer       true  | false     true: truck-trailer MPC + hitch-angle estimator
+                                    false: truck_mpc (truck-only steering/acceleration MPC)
+    controller    auto | truck_mpc | truck_trailer_mpc    must match trailer setting
     planner       v5_planner | planner | straight_line_planner
     map           map folder name under maps/, or an absolute path
     localization  scan_matching | dead_reckoning     (real robot only)
@@ -22,7 +23,7 @@ Arguments (all optional):
     receive_only  false | true      true: CAN telemetry only, including shutdown
 
 Every node gets single-threaded BLAS: multithreaded OpenBLAS made the MPC's
-small matrix products ~17x slower (see the four-state MPC launch notes), and
+small matrix products ~17x slower (see the truck-trailer MPC launch notes), and
 it must be set in the process environment, before numpy loads.
 """
 
@@ -33,7 +34,9 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
 
@@ -99,6 +102,22 @@ COMPONENTS = ("all", "tf", "can", "imu", "lidar", "localization", "planning",
               "control", "hitch", "visualization", "sim", "joy")
 
 
+def _rviz_environment():
+    # Use XWayland when available; preserve an explicitly chosen Qt backend.
+    wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")
+    if wayland and os.environ.get("DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
+        return {"QT_QPA_PLATFORM": "xcb"}
+    return {}
+
+
+def _supervise(actions):
+    handlers = [RegisterEventHandler(OnProcessExit(
+        target_action=action,
+        on_exit=[EmitEvent(event=Shutdown(reason="A component process exited"))],
+    )) for action in actions if isinstance(action, Node)]
+    return handlers + actions
+
+
 def _setup(context) -> list:
     arg = lambda name: LaunchConfiguration(name).perform(context)
     flag = lambda name: arg(name).lower() in ("true", "1", "yes")
@@ -135,27 +154,34 @@ def _setup(context) -> list:
         actions.append(Node(package="planner", executable=planner, name="planner", output="screen",
                             parameters=[params, {"lanelet2_map_path": str(osm)}]))
     if selected("control"):
+        controller = arg("controller")
+        expected = "truck_trailer_mpc" if trailer else "truck_mpc"
+        if controller == "auto":
+            controller = expected
+        if controller != expected:
+            raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {expected}")
         if trailer:
             actions.append(Node(
-                package="four_state_mpc_controller", executable="four_state_mpc_controller",
-                name="four_state_mpc_controller", namespace="four_state_mpc", output="screen",
-                parameters=[_share("four_state_mpc_controller", "config", "four_state_mpc.param.yaml")],
+                package="truck_trailer_mpc", executable="truck_trailer_mpc",
+                name="truck_trailer_mpc", namespace="truck_trailer_mpc", output="screen",
+                parameters=[_share("truck_trailer_mpc", "config", "truck_trailer_mpc.param.yaml")],
             ))
         else:
-            actions.append(Node(package="truck_controller", executable="truck_controller", name="truck_controller",
-                                output="screen", parameters=[_share("truck_controller", "config", "truck_controller.param.yaml")]))
+            actions.append(Node(package="truck_mpc", executable="truck_mpc", name="truck_mpc",
+                                output="screen", parameters=[_share("truck_mpc", "config", "truck_mpc.param.yaml")]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
         actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz", parameters=[{"trailer": trailer}]))
         if flag("rviz"):
             actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
+                                additional_env=_rviz_environment(),
                                 arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
             actions.append(Node(package="agilex_sim", executable="sim", name="agilex_sim", output="screen",
                                 parameters=[_share("agilex_sim", "config", "sim.param.yaml"), {"trailer_enabled": trailer}]))
-        return actions
+        return _supervise(actions)
     if selected("can"):
         actions.append(Node(package="agilex_vehicle", executable="hunter_can", name="hunter_can", output="screen",
                             parameters=[_share("agilex_vehicle", "config", "hunter_can.param.yaml"),
@@ -181,7 +207,7 @@ def _setup(context) -> list:
                             parameters=[_share("lidar_hitch_angle", "config", "lidar_hitch_angle.param.yaml")]))
     if selected("joy") and flag("joy"):
         actions.append(Node(package="joy", executable="joy_node", name="joy_node"))
-    return [LogInfo(msg=f"agilex component={component}, sim={sim}, trailer={trailer}")] + actions
+    return _supervise([LogInfo(msg=f"agilex component={component}, sim={sim}, trailer={trailer}")] + actions)
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -189,8 +215,9 @@ def generate_launch_description() -> LaunchDescription:
         "component": ("all", "all or one independently runnable subsystem"),
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
-        "trailer": ("true", "true: trailer attached (four-state MPC); false: truck only (truck_controller)"),
+        "trailer": ("true", "true: trailer attached (truck-trailer MPC); false: truck only (truck_mpc)"),
         "planner": ("v5_planner", "v5_planner | planner (your slot) | straight_line_planner"),
+        "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc (must match trailer setting)"),
         "map": ("tractor_trailer_rl_lab_parking_map", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
         "rviz": ("true", "start RViz"),

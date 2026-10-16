@@ -1,6 +1,6 @@
 """Straight-line reference publisher — a chain smoke test, not a planner.
 
-Purpose: prove the planner -> four-state MPC -> canbridge -> CAN chain moves
+Purpose: prove the planner -> truck-trailer MPC -> canbridge -> CAN chain moves
 the robot, before the real planner exists. It emits one fixed straight-line
 reference along the truck's heading at the moment it latches, then republishes
 that same plan unchanged. It never replans and never reacts to anything, so it

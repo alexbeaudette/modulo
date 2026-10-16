@@ -136,10 +136,10 @@ def _library_path(explicit=None) -> Path:
     elif os.environ.get("AWTT_PLANNER_LIBRARY"):
         candidates = [Path(os.environ["AWTT_PLANNER_LIBRARY"])]
     else:
-        names = ("autoware_truck_trailer_planner.dll", "libautoware_truck_trailer_planner.so", "libautoware_truck_trailer_planner.dylib", "awtt_planner.dll", "libawtt_planner.so", "libawtt_planner.dylib")
+        names = ("agilex_truck_trailer_planner.dll", "libagilex_truck_trailer_planner.so", "libagilex_truck_trailer_planner.dylib", "awtt_planner.dll", "libawtt_planner.so", "libawtt_planner.dylib")
         root = Path(__file__).resolve().parents[4]
-        candidates = [root / "src/cpp_hybrid_astar_v1/cpp_autoware_planner/build/Release" / n for n in names]
-        candidates += [root / "src/cpp_hybrid_astar_v1/cpp_autoware_planner/build" / n for n in names]
+        candidates = [root / "src/cpp_hybrid_astar_v1/cpp_agilex_planner/build/Release" / n for n in names]
+        candidates += [root / "src/cpp_hybrid_astar_v1/cpp_agilex_planner/build" / n for n in names]
     for path in candidates:
         if path.is_file():
             return path.resolve()

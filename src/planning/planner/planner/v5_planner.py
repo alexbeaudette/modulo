@@ -1,11 +1,11 @@
 """V5 yard planner node: lanelet2 map + robot state + goal -> MPC reference pair.
 
 Runs the vendored V5 planner (``planner_core.v5``, see ``v5_adapter.py``) and
-publishes its plan to ``autoware_four_state_mpc_controller`` through the same
+publishes its plan to ``truck_trailer_mpc`` through the same
 reference pair contract as every planner in this package (``PlannerNode``).
 
   inputs
-    lanelet2_map_path                 the Autoware lanelet2_map.osm (parameter)
+    lanelet2_map_path                 the AgileX lanelet2_map.osm (parameter)
     /localization/kinematic_state     truck rear-axle pose + speed
     /vehicle/trailer_state            hitch angle (psi_truck - psi_trailer)
     /vehicle/status/steering_status   current steering (start steering)
@@ -20,7 +20,7 @@ reference pair contract as every planner in this package (``PlannerNode``).
 Behaviour
   * A goal is planned once, from the measured state, when the vehicle is
     stopped. Planning runs in a worker thread (V5 budget ``total_seconds``).
-  * The plan is published one single-gear segment at a time (as Autoware's
+  * The plan is published one single-gear segment at a time (as AgileX's
     freespace planner does): the MPC's nearest-point search would otherwise
     jump from a forward leg onto the reverse leg that passes beside it. The
     next segment is published once the vehicle has stopped within
@@ -111,7 +111,7 @@ class V5PlannerNode(PlannerNode):
     # ------------------------------------------------------------ set-up
 
     def _create_v5_interfaces(self) -> None:
-        from autoware_vehicle_msgs.msg import SteeringReport
+        from agilex_msgs.msg import SteeringReport
         from nav_msgs.msg import OccupancyGrid
         from std_msgs.msg import String
         from visualization_msgs.msg import MarkerArray

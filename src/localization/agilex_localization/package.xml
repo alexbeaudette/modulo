@@ -4,7 +4,7 @@
   <name>agilex_localization</name>
   <version>0.1.0</version>
   <description>
-    Localization for the AgileX Hunter without Autoware: wheel-speed + IMU dead
+    Localization for the AgileX Hunter without AgileX: wheel-speed + IMU dead
     reckoning, corrected by point-to-plane ICP of the lidar scan against the
     point-cloud map. Publishes /localization/kinematic_state and TF
     map -> base_link. Also map_cloud_publisher, which latches the map for RViz.
@@ -15,7 +15,7 @@
   <buildtool_depend>ament_python</buildtool_depend>
 
   <exec_depend>rclpy</exec_depend>
-  <exec_depend>autoware_vehicle_msgs</exec_depend>
+  <exec_depend>agilex_msgs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>

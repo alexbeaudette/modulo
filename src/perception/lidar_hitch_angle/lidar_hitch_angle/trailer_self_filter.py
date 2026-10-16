@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 import rclpy
-from autoware_vehicle_msgs.msg import TrailerState
+from agilex_msgs.msg import TrailerState
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
@@ -68,7 +68,7 @@ class TrailerSelfFilter(Node):
 
         expected_frame = str(self.get_parameter("expected_frame").value)
         if msg.header.frame_id != expected_frame:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"Trailer self filter expects {expected_frame}, got "
                 f"{msg.header.frame_id}; passing pointcloud through.",
                 throttle_duration_sec=1.0,

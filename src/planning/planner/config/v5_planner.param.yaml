@@ -11,8 +11,8 @@
     plan_rate_hz: 10.0
 
     # --- Map ------------------------------------------------------------------
-    # The Autoware lanelet2 map. The launch files fill this in from map_path +
-    # lanelet2_map_file, so the planner reads the same map Autoware loads.
+    # The AgileX lanelet2 map. The launch files fill this in from map_path +
+    # lanelet2_map_file, so the planner reads the same map AgileX loads.
     # Free space = lanelets + parking_lot polygons + parking_space bays;
     # everything else is an obstacle (see src/planner/README.md, "V5 planner").
     lanelet2_map_path: ""
@@ -21,7 +21,7 @@
     # Same effect as tagging the way occupied=yes in the map. [""] = none.
     occupied_parking_spaces: [""]
 
-    # --- Vehicle (must match Four_State_MPC/configs/vehicle.yaml) -------------
+    # --- Vehicle (must match config/core/vehicle.yaml) -------------
     l1: 0.70     # truck wheelbase [m]
     l1c: 0.20    # truck rear axle -> hitch, positive REARWARD [m]
     l2: 2.75     # hitch -> trailer rear axle [m]
@@ -84,7 +84,7 @@
 
     # --- Goal check and replanning ----------------------------------------------
     # The controller stops at the end of each segment by itself
-    # (stop_at_path_end in four_state_mpc.param.yaml). Once stopped at the end
+    # (stop_at_path_end in truck_trailer_mpc.param.yaml). Once stopped at the end
     # of the LAST segment, the trailer rear axle is compared with the goal pose.
     # 0.20 m is just above V5's own goal box (goal_*_margin_m: +-0.15 m along,
     # +-0.10 m across, up to 0.18 m off-centre): a tighter value asks more than

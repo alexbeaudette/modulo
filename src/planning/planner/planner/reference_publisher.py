@@ -1,4 +1,4 @@
-"""Publish a truck/trailer reference pair for autoware_four_state_mpc_controller.
+"""Publish a truck/trailer reference pair for truck_trailer_mpc.
 
 The controller does not accept a truck trajectory and a trailer path
 independently. It commits them only as an *exact* pair
@@ -114,7 +114,7 @@ def validate_plan(points: list[ReferencePoint]) -> None:
 
 def build_pair(points: list[ReferencePoint], frame_id: str, stamp):
     """Build the (Trajectory, Path) pair from one plan and one stamp."""
-    from autoware_planning_msgs.msg import Trajectory, TrajectoryPoint
+    from agilex_msgs.msg import Trajectory, TrajectoryPoint
     from geometry_msgs.msg import Pose, PoseStamped
     from nav_msgs.msg import Path
     from std_msgs.msg import Header

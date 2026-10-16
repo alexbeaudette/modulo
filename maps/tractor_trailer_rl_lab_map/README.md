@@ -5,7 +5,7 @@ aggregation of a raw-sensor mapping bag (lidar + wheel odom, no IMU), cleaned in
 CloudCompare, with the lanelet authored algorithmically (no GUI) from hand-picked
 centerline waypoints.
 
-## Files (Autoware map_path contents)
+## Files (AgileX map_path contents)
 - `pointcloud_map.pcd`     — NDT/localization cloud, floor+ceiling+operator removed (~363k pts)
 - `lanelet2_map.osm`       — 1 BIDIRECTIONAL lane (one_way=no), full width 2.8 m (half-width 1.40 m)
 - `map_projector_info.yaml`— projector_type: Local (origin = robot start pose, heading +X)
@@ -19,5 +19,5 @@ Source bag + full pipeline: Electrans_project/lab_map_capture/ (build_pcd.py, KI
 remove_inside_lanelets.py).
 
 ## Use
-Load as Autoware map_path, e.g.:
-  map_path:=$HOME/Ben/Electrans/autoware_map/tractor_trailer_rl_lab_map
+Load as AgileX map_path, e.g.:
+  map_path:=$HOME/Ben/Electrans/agilex_map/tractor_trailer_rl_lab_map

@@ -1,8 +1,8 @@
 /**:
   ros__parameters:
-    # Reference pair consumed by autoware_four_state_mpc_controller. These must
+    # Reference pair consumed by truck_trailer_mpc. These must
     # stay in sync with reference_trajectory_topic / reference_trailer_path_topic
-    # in autoware_four_state_mpc_controller/config/four_state_mpc.param.yaml.
+    # in truck_trailer_mpc/config/truck_trailer_mpc.param.yaml.
     trajectory_topic: "/planning/planner/trajectory"
     trailer_path_topic: "/planning/planner/trailer_path"
 
@@ -23,7 +23,7 @@
     plan_rate_hz: 10.0
 
     # Truck-trailer geometry, mirroring
-    # autoware_four_state_mpc_controller/Four_State_MPC/configs/vehicle.yaml.
+    # truck_trailer_mpc/config/core/vehicle.yaml.
     # A mismatch here makes the planner's trailer reference geometrically
     # unreachable for the controller's model, which shows up as a standing
     # cross-track offset rather than an error.

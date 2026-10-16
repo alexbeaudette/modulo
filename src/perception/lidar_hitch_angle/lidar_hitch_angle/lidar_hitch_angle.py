@@ -1,7 +1,7 @@
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from autoware_vehicle_msgs.msg import TrailerState
+from agilex_msgs.msg import TrailerState
 from sensor_msgs.msg import PointCloud2
 import numpy as np
 
@@ -38,13 +38,13 @@ class HitchAngleEstimator(Node):
         # Convert PointCloud2 to numpy array
         points = self.convert_pointcloud2_to_numpy(msg)
         if points.shape[0] == 0:
-            self.get_logger().warn("Empty point cloud")
+            self.get_logger().warning("Empty point cloud")
             return
 
         # Filter region near where trailer front face is expected
         trailer_face_points = self.filter_trailer_face(points)
         if trailer_face_points.shape[0] < 10:
-            self.get_logger().warn("Not enough trailer face points detected")
+            self.get_logger().warning("Not enough trailer face points detected")
             return
 
         # Compute hitch angle

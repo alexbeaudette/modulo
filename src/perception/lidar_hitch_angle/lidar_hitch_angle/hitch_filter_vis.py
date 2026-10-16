@@ -14,7 +14,7 @@ All ROI geometry is configurable via ROS2 parameters – no recompile needed:
     -p roi_y_half:=0.9  -p roi_z_min:=-0.3  -p roi_z_max:=2.5
 
 The truck/trailer dimensions default to the measured geometry used by
-autoware_truck_trailer_freespace_planner. They are used as priors during
+agilex_truck_trailer_freespace_planner. They are used as priors during
 rectangle fitting and heading-ambiguity resolution.
 
 Topics published
@@ -22,14 +22,14 @@ Topics published
   /hitch_angle_raw        (std_msgs/Float64)  – raw L-shape estimate  (deg)
   /hitch_angle_moving_avg (std_msgs/Float64)  – moving-average output (deg)
   /hitch_angle_kalman     (std_msgs/Float64)  – Kalman-filter output  (deg)
-  /vehicle/trailer_state  (autoware_vehicle_msgs/TrailerState) – Autoware input (rad)
+  /vehicle/trailer_state  (agilex_msgs/TrailerState) – AgileX input (rad)
   /hitch_visualization    (visualization_msgs/MarkerArray)
 """
 
 import rclpy
 from rclpy.node import Node
 from rclpy.duration import Duration
-from autoware_vehicle_msgs.msg import TrailerState
+from agilex_msgs.msg import TrailerState
 from sensor_msgs.msg import PointCloud2
 from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point
@@ -87,8 +87,8 @@ class HitchAngleEstimatorFiltered(Node):
         self.declare_parameter('dimension_width_tolerance_m', 0.20)
         self.declare_parameter('dimension_length_margin_m', 0.50)
 
-        # Autoware TrailerState output.
-        # hitch_angle_sign lets field calibration match Autoware's convention:
+        # AgileX TrailerState output.
+        # hitch_angle_sign lets field calibration match AgileX's convention:
         #   hitch_angle = theta_truck - theta_trailer, in radians.
         self.declare_parameter('publish_trailer_state', True)
         self.declare_parameter('trailer_state_topic', '/vehicle/trailer_state')
@@ -154,13 +154,13 @@ class HitchAngleEstimatorFiltered(Node):
 
         points = self._cloud_to_numpy(msg)
         if points.shape[0] == 0:
-            self.get_logger().warn("Empty point cloud")
+            self.get_logger().warning("Empty point cloud")
             return
 
         roi_points, roi_bounds = self._filter_roi(points)
         n_roi = roi_points.shape[0]
         if n_roi < 10:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"Only {n_roi} points in ROI – check roi_x/y/z parameters")
             return
 
@@ -410,7 +410,7 @@ class HitchAngleEstimatorFiltered(Node):
 
         if mahal > self.kf_innovation_gate:
             # Outlier: only propagate prediction, skip the measurement update
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"KF gate reject: innovation={float(innovation[0,0]):+.1f}°  "
                 f"mahal={mahal:.1f}")
             self.kf_x = x_pred

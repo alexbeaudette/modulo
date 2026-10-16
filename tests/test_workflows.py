@@ -71,9 +71,30 @@ def test_independent_components_do_not_need_a_map(component, monkeypatch, tmp_pa
     monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
     context = LaunchContext()
     context.launch_configurations.update(dict(component=component, sim="true" if component == "sim" else "false",
-                                              trailer="true", rviz="false", joy="true", receive_only="true",
+                                              trailer="true", controller="auto", rviz="false", joy="true", receive_only="true",
                                               can_interface="can0", imu_port="/dev/null"))
     assert launch._setup(context)
+
+
+@pytest.mark.parametrize("trailer,controller", [(False, "truck_mpc"), (True, "truck_trailer_mpc")])
+def test_controller_selection_starts_exactly_one_compatible_controller(trailer, controller, monkeypatch, tmp_path):
+    from launch import LaunchContext
+    from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
+    from launch_ros.actions import Node
+
+    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "controller_launch")
+    monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
+    context = LaunchContext()
+    context.launch_configurations.update(component="control", sim="false", trailer=str(trailer).lower(),
+                                         controller="auto")
+    for selected in ("auto", controller):
+        context.launch_configurations["controller"] = selected
+        nodes = [action for action in launch._setup(context) if isinstance(action, Node)]
+        assert len(nodes) == 1
+        assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == controller
+    context.launch_configurations["controller"] = "truck_mpc" if trailer else "truck_trailer_mpc"
+    with pytest.raises(RuntimeError, match="incompatible"):
+        launch._setup(context)
 
 
 def test_terminal_shutdown_reaps_its_command(tmp_path):
@@ -106,6 +127,7 @@ def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
     scripts.mkdir()
     shutil.copy(ROOT / "launch.sh", tmp_path / "launch.sh")
     shutil.copy(ROOT / "scripts/terminal.sh", scripts / "terminal.sh")
+    shutil.copy(ROOT / "scripts/terminal_layout.py", scripts / "terminal_layout.py")
     (scripts / "common.sh").write_text(
         f'STACK_ROOT={str(tmp_path)!r}\nexport ROS_DOMAIN_ID=25 ROS_LOG_DIR="$STACK_ROOT/log"\n'
         'source_stack() { mkdir -p "$ROS_LOG_DIR"; }\ncheck_can() { :; }\ncheck_imu() { :; }\n')
@@ -119,7 +141,31 @@ def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
         path.write_text(worker)
         path.chmod(0o755)
     executable = tmp_path / "terminator"
-    executable.write_text('#!/usr/bin/env bash\nwhile [[ $1 != -x ]]; do shift; done\nshift\nexec "$@"\n')
+    executable.write_text('''#!/usr/bin/env python3
+import json, signal, subprocess, sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[sys.argv.index('--config-json') + 1]).read_text())
+children = []
+def start(value):
+    if isinstance(value, dict):
+        if 'command' in value:
+            children.append(subprocess.Popen(['bash', '-c', value['command']]))
+        for nested in value.values():
+            start(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            start(nested)
+def stop(*args):
+    for child in children:
+        child.terminate()
+    for child in children:
+        child.wait()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+start(config)
+for child in children:
+    child.wait()
+''')
     executable.chmod(0o755)
     audit = tmp_path / "audit"
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", STACK_TEST_AUDIT=str(audit))
@@ -141,6 +187,38 @@ def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+@pytest.mark.parametrize("count,columns", [(4, 2), (5, 2), (9, 3)])
+def test_terminal_grid_keeps_all_components_in_one_window(tmp_path, count, columns):
+    import json
+    import shlex
+
+    module = load(ROOT / "scripts/terminal_layout.py", "terminal_layout")
+    names = [f"component_{i}" for i in range(count)]
+    session = tmp_path / "session with spaces"
+    config = module.layout(session, names)
+    assert config["layout"]["vertical"] is True
+    rows = config["layout"]["AgileX"]
+    assert len(rows) == (count + columns - 1) // columns
+    panes = [pane for row in rows for pane in row["children"]]
+    assert [pane["title"] for pane in panes] == names
+    for name, pane in zip(names, panes):
+        assert shlex.split(pane["command"]) == ["bash", str(session / f"{name}.command.sh")]
+    assert json.loads(json.dumps(config)) == config
+
+
+def test_rviz_backend_preserves_overrides_and_handles_wayland(monkeypatch):
+    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "rviz_launch")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    assert launch._rviz_environment() == {"QT_QPA_PLATFORM": "xcb"}
+    monkeypatch.setenv("QT_QPA_PLATFORM", "wayland")
+    assert launch._rviz_environment() == {}
+    monkeypatch.delenv("QT_QPA_PLATFORM")
+    monkeypatch.delenv("DISPLAY")
+    assert launch._rviz_environment() == {}
 
 
 def test_one_command_record_waits_for_flush_then_creates_map(tmp_path):
@@ -186,11 +264,15 @@ def test_vehicle_geometry_matches_planner_and_mpc():
     def parameters(path):
         return yaml.safe_load((ROOT / path).read_text())["/**"]["ros__parameters"]
     planner = parameters("src/planning/planner/config/v5_planner.param.yaml")
-    mpc = yaml.safe_load((ROOT / "src/control/four_state_mpc_controller/Four_State_MPC/configs/vehicle.yaml").read_text())["geom"]
+    mpc = yaml.safe_load((ROOT / "src/control/truck_trailer_mpc/config/core/vehicle.yaml").read_text())["geom"]
     vehicle = parameters("src/vehicle/agilex_vehicle/config/hunter_can.param.yaml")
     sim = parameters("src/sim/agilex_sim/config/sim.param.yaml")
-    truck = parameters("src/control/truck_controller/config/truck_controller.param.yaml")
+    truck = parameters("src/control/truck_mpc/config/truck_mpc.param.yaml")
     assert vehicle["wheel_base"] == sim["wheel_base"] == truck["wheel_base"] == planner["l1"] == mpc["L1"]
+    assert vehicle["max_speed_mps"] == sim["max_speed"] == truck["max_speed_mps"]
+    assert truck["max_steer_rad"] == pytest.approx(sim["max_steer"])
+    assert truck["max_steer_rate_rad_s"] == sim["steer_rate_limit"]
+    assert truck["speed_time_constant_s"] == sim["speed_time_constant_s"]
     assert sim["hitch_offset"] == planner["l1c"] == mpc["L1c"]
     assert sim["trailer_wheelbase"] == planner["l2"] == mpc["L2"]
     tree = ast.parse((ROOT / "src/bringup/agilex_bringup/agilex_bringup/viz_node.py").read_text())

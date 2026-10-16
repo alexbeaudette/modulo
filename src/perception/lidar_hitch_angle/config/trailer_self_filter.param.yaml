@@ -14,7 +14,7 @@
     connected_timeout_s: 1.0
 
     # Geometry prior matched to
-    # autoware_truck_trailer_freespace_planner/config/truck_trailer_freespace_planner.param.yaml.
+    # agilex_truck_trailer_freespace_planner/config/truck_trailer_freespace_planner.param.yaml.
     tractor_base2hinge: 0.20
     trailer_front_oh: 0.39
     trailer_wheel_base: 2.75

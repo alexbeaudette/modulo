@@ -181,12 +181,12 @@ def _library_path(explicit=None):
         candidates = [Path(os.environ["AWTT_V2_PLANNER_LIBRARY"])]
     else:
         names = (
-            "autoware_truck_trailer_planner.dll",
-            "libautoware_truck_trailer_planner.so",
-            "libautoware_truck_trailer_planner.dylib",
+            "agilex_truck_trailer_planner.dll",
+            "libagilex_truck_trailer_planner.so",
+            "libagilex_truck_trailer_planner.dylib",
         )
         root = Path(__file__).resolve().parents[4]
-        build = root / "src/cpp_hybrid_astar_v2/cpp_autoware_planner/build"
+        build = root / "src/cpp_hybrid_astar_v2/cpp_agilex_planner/build"
         candidates = [build / "Release" / name for name in names]
         candidates += [build / name for name in names]
     for path in candidates:
@@ -194,7 +194,7 @@ def _library_path(explicit=None):
             return path.resolve()
     raise FileNotFoundError(
         "cpp_hybrid_astar_v2 was selected but its native fallback library was not found; "
-        "build src/cpp_hybrid_astar_v2/cpp_autoware_planner and pass library_path "
+        "build src/cpp_hybrid_astar_v2/cpp_agilex_planner and pass library_path "
         "or set AWTT_V2_PLANNER_LIBRARY"
     )
 

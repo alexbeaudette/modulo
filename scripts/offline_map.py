@@ -30,7 +30,7 @@ def read_motion(bag, config):
     types = {item.name: item.type for item in reader.get_all_topics_and_types()}
     imu_topic = next((topic for topic in config["imu_topics"] if types.get(topic) == "sensor_msgs/msg/Imu"), None)
     wheel_topic = next((topic for topic in config["wheel_topics"] if types.get(topic) in
-                        ("autoware_vehicle_msgs/msg/VelocityReport", "can_msgs/msg/Frame")), None)
+                        ("agilex_msgs/msg/VelocityReport", "can_msgs/msg/Frame")), None)
     if not imu_topic or not wheel_topic:
         raise ValueError("Mapping requires LiDAR, IMU and wheel-speed coverage. Missing IMU or wheel topic; run inspect.")
     raw_can = types[wheel_topic] == "can_msgs/msg/Frame"
@@ -46,7 +46,7 @@ def read_motion(bag, config):
         from agilex_vehicle.hunter_protocol import Calibration, decode_motion_state, ID_MOTION_STATE
         calibration = Calibration()
     else:
-        from autoware_vehicle_msgs.msg import VelocityReport
+        from agilex_msgs.msg import VelocityReport
     import rosbag2_py
     reader.set_filter(rosbag2_py.StorageFilter(topics=[imu_topic, wheel_topic]))
     imu_rotation = extrinsic(dict(lidar_xyz_m=[0, 0, 0], lidar_rpy_rad=config["imu_rpy_rad"]))[:3, :3]

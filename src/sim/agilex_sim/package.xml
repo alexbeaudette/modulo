@@ -18,8 +18,7 @@
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
-  <exec_depend>autoware_control_msgs</exec_depend>
-  <exec_depend>autoware_vehicle_msgs</exec_depend>
+  <exec_depend>agilex_msgs</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 

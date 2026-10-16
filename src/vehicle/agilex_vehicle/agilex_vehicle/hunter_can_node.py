@@ -1,6 +1,6 @@
 """Vehicle interface for the AgileX Hunter 2.0 over SocketCAN.
 
-  /control/command/control_cmd  (autoware_control_msgs/Control)  -> CAN 0x111
+  /control/command/control_cmd  (agilex_msgs/Control)  -> CAN 0x111
   /joy                          (sensor_msgs/Joy, optional)       -> CAN 0x111 while the deadman is held
   CAN 0x221 -> /vehicle/status/velocity_status, /vehicle/status/steering_status
   CAN 0x211 -> /vehicle/status/control_mode
@@ -35,6 +35,7 @@ class HunterCanNode(Node):
 
         self.declare_parameter("can_interface", "can0")
         self.declare_parameter("receive_only", False)
+        self.declare_parameter("manual_only", False)
         self.declare_parameter("send_rate_hz", 50.0)
         self.declare_parameter("cmd_timeout_s", 0.3)
         self.declare_parameter("mode_request_period_s", 1.0)
@@ -115,8 +116,8 @@ class HunterCanNode(Node):
     # ------------------------------------------------------------------ ROS
 
     def _setup_ros(self) -> None:
-        from autoware_control_msgs.msg import Control
-        from autoware_vehicle_msgs.msg import ControlModeReport, SteeringReport, VelocityReport
+        from agilex_msgs.msg import Control
+        from agilex_msgs.msg import ControlModeReport, SteeringReport, VelocityReport
         from std_srvs.srv import Trigger
 
         self._msg = {
@@ -124,7 +125,7 @@ class HunterCanNode(Node):
             "SteeringReport": SteeringReport,
             "VelocityReport": VelocityReport,
         }
-        if not self.receive_only:
+        if not self.receive_only and not bool(self.get_parameter("manual_only").value):
             self.create_subscription(Control, "/control/command/control_cmd", self._on_control, 10)
         if not self.receive_only and bool(self.get_parameter("joy_enabled").value):
             from sensor_msgs.msg import Joy

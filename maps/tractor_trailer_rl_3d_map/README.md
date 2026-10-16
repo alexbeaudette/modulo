@@ -33,4 +33,4 @@ Full pipeline + intermediates: Electrans_project/map_capture_20260730/.
    roll/pitch (0.01 -> ~0.02-0.05); flat-floor assumption does not hold.
 3. First live test: re-check NVTL against the 2.3 convergence gate (calibrated on
    the walls-only regime); map_height_fitter biases downhill on slopes.
-Launch: map_path:=$HOME/Ben/Electrans/autoware_map/tractor_trailer_rl_3d_map
+Launch: map_path:=$HOME/Ben/Electrans/agilex_map/tractor_trailer_rl_3d_map
