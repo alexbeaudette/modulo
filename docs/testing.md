@@ -162,13 +162,22 @@ the map and use the mouse wheel to zoom. The map and vehicle
 are opaque, and the grid is slightly below the path plane to avoid overlapping
 transparent/depth layers. On Wayland with an X display available, RViz defaults
 to Qt's `xcb` backend (XWayland); an explicit `QT_QPA_PLATFORM` is preserved.
-Simulation on Wayland also defaults to Mesa software rendering to avoid the
-GPU/XWayland flicker seen while the truck was stationary. This applies only
-to the RViz process. `LIBGL_ALWAYS_SOFTWARE` is honored in auto mode. Software
-rendering also sets `__GLX_VENDOR_LIBRARY_NAME=mesa`: GLVND otherwise hands GLX
-to NVIDIA's driver, which ignores `LIBGL_ALWAYS_SOFTWARE` (checked on the
-Jetson: the renderer stayed `NVIDIA Tegra Orin` until Mesa was selected). Override
-the launch choice with `rviz_rendering:=hardware` or `rviz_rendering:=software`:
+RViz keeps the computer's own OpenGL driver by default (`rviz_rendering:=auto`).
+On the lab T14s (Wayland), Mesa's software renderer made the whole 3D view
+flicker constantly while the GPU path was smooth, so software rendering is only
+an explicit fallback; `LIBGL_ALWAYS_SOFTWARE` from the environment is still
+honored. Software rendering also sets `__GLX_VENDOR_LIBRARY_NAME=mesa`: GLVND
+otherwise hands GLX to NVIDIA's driver, which ignores `LIBGL_ALWAYS_SOFTWARE`
+(checked on the Jetson: the renderer stayed `NVIDIA Tegra Orin` until Mesa was
+selected). Choose explicitly with `rviz_rendering:=hardware` or
+`rviz_rendering:=software`.
+
+RViz always runs at one Qt pixel per screen pixel (`QT_ENABLE_HIGHDPI_SCALING=0`,
+`QT_SCALE_FACTOR=1`). Under Qt's high-DPI scaling its pose and goal tools work in
+the wrong pixel units: with a 1.5x scale the arrow landed 1.5x too far from the
+view's corner, so it drifted away from the cursor, and the view looked zoomed
+out. The AgileX panel sizes its text in points, so it still follows the
+desktop's font settings.
 
 
 ```bash
@@ -178,8 +187,7 @@ the launch choice with `rviz_rendering:=hardware` or `rviz_rendering:=software`:
 
 The vehicle model's joint states (steering, wheel spin, hitch) are published
 once per odometry sample, with the odometry timestamp, so the model follows
-the same cadence as TF. The software renderer was verified as llvmpipe on the
-desktop; visible flicker still needs confirmation in the user's session.
+the same cadence as TF.
 
 The GUI (`./scripts/gui.sh`) was exercised on the Jetson (Humble, Qt 5) in a
 virtual X display: trailer and truck-only simulation runs from Start through

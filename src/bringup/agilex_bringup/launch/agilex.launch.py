@@ -13,7 +13,7 @@ Arguments (all optional):
                   auto: V5 with trailer, Hybrid A* without trailer
     map           map folder name under maps/, or an absolute path
     localization  scan_matching | dead_reckoning     (real robot only)
-    rviz_rendering auto | hardware | software   auto: software for Wayland simulation
+    rviz_rendering auto | hardware | software   auto: the computer's own OpenGL driver
     rviz          true | false
     joy           false | true      start joy_node for the vehicle node's joystick deadman
     can_interface can0              (real robot only)
@@ -114,22 +114,24 @@ def _robot_description(trailer: bool, static: bool = False) -> str:
     return xacro.process_file(path, mappings=mappings).toxml()
 
 
-def _rviz_environment(rendering="auto", sim=False):
+def _rviz_environment(rendering="auto"):
     # Use XWayland when available; preserve an explicitly chosen Qt backend.
     wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")
     if rendering not in ("auto", "hardware", "software"):
         raise RuntimeError("rviz_rendering must be auto, hardware or software")
-    environment = {}
+    # RViz's pose/goal tools assume one screen pixel per Qt pixel. With Qt's
+    # high-DPI scaling (fractional or font scaling) the arrows land away from the
+    # cursor and the view looks zoomed out, so render 1:1; text sized in points
+    # still follows the desktop's font DPI.
+    environment = {"QT_ENABLE_HIGHDPI_SCALING": "0", "QT_AUTO_SCREEN_SCALE_FACTOR": "0", "QT_SCALE_FACTOR": "1"}
     if wayland and os.environ.get("DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
         environment["QT_QPA_PLATFORM"] = "xcb"
-    # The native GPU/XWayland path can flicker even while the vehicle is still.
-    # Small simulation scenes use Mesa's software renderer on Wayland by default.
+    # auto keeps the computer's own OpenGL driver, which presents frames in sync
+    # under XWayland. Mesa's software renderer flickered there constantly (lab
+    # T14s, Wayland); keep it only as an explicit fallback for a misbehaving GPU.
     if rendering != "auto":
         software = rendering == "software"
         environment["LIBGL_ALWAYS_SOFTWARE"] = "1" if software else "0"
-    elif sim and wayland and "LIBGL_ALWAYS_SOFTWARE" not in os.environ:
-        software = True
-        environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
     else:
         software = os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1"
     # GLVND hands GLX to the GPU vendor's library, and NVIDIA's ignores
@@ -221,7 +223,7 @@ def _setup(context) -> list:
                                          "frame_prefix": "goal/"}]))
     if component == "rviz" or (selected("visualization") and flag("rviz")):
         actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
-                            additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto"), sim),
+                            additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto")),
                             arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
@@ -267,7 +269,7 @@ def generate_launch_description() -> LaunchDescription:
         "map": ("tractor_trailer_rl_lab_parking_map", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
         "rviz": ("true", "start RViz"),
-        "rviz_rendering": ("auto", "auto | hardware | software; auto uses software in Wayland simulation"),
+        "rviz_rendering": ("auto", "auto | hardware | software; auto keeps the computer's own OpenGL driver"),
         "joy": ("false", "start joy_node for the joystick deadman"),
         "can_interface": ("can0", "SocketCAN interface of the PCAN-USB adapter"),
         "imu_port": ("/dev/ttyUSB0", "WT905 serial port"),

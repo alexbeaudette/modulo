@@ -50,13 +50,13 @@ QString panelStyleSheet()
 #AgilexPanel, #AgilexPanel QScrollArea, #AgilexContent { background: #16181d; }
 #AgilexPanel QLabel { color: #e6e9ef; background: transparent; }
 #AgilexPanel QLabel#muted { color: #8b93a3; }
-#AgilexPanel QLabel#title { font-size: 17px; font-weight: 700; }
-#AgilexPanel QLabel#cardTitle { color: #8b93a3; font-size: 10px; font-weight: 700; }
-#AgilexPanel QLabel#speed { font-size: 26px; font-weight: 700; }
-#AgilexPanel QLabel#unit { color: #8b93a3; font-size: 13px; }
+#AgilexPanel QLabel#title { font-size: 13pt; font-weight: 700; }
+#AgilexPanel QLabel#cardTitle { color: #8b93a3; font-size: 7.5pt; font-weight: 700; }
+#AgilexPanel QLabel#speed { font-size: 19pt; font-weight: 700; }
+#AgilexPanel QLabel#unit { color: #8b93a3; font-size: 10pt; }
 #AgilexPanel QLabel#message { color: #c9ced8; }
 #AgilexPanel QLabel#message[tone="bad"] { color: #f04f5f; }
-#AgilexPanel QLabel#note { color: #6f7787; font-size: 10px; }
+#AgilexPanel QLabel#note { color: #6f7787; font-size: 7.5pt; }
 #AgilexPanel QFrame#card { background: #1f232b; border: 1px solid #2b303a; border-radius: 10px; }
 
 #AgilexPanel QComboBox, #AgilexPanel QLineEdit, #AgilexPanel QDoubleSpinBox {
@@ -77,7 +77,7 @@ QString panelStyleSheet()
 #AgilexPanel QPushButton:disabled { color: #5d6573; background: #222630; border-color: #2b303a; }
 #AgilexPanel QToolButton:checked { background: #3a4252; }
 
-#AgilexPanel QPushButton#primary { font-size: 15px; font-weight: 700; min-height: 38px; border: none; color: #0f1115; }
+#AgilexPanel QPushButton#primary { font-size: 11pt; font-weight: 700; min-height: 38px; border: none; color: #0f1115; }
 #AgilexPanel QPushButton#primary[tone="start"] { background: #4c9aff; }
 #AgilexPanel QPushButton#primary[tone="start"]:hover { background: #64a8ff; }
 #AgilexPanel QPushButton#primary[tone="engage"] { background: #3ecf8e; }
@@ -88,7 +88,7 @@ QString panelStyleSheet()
 #AgilexPanel QPushButton#danger { background: transparent; color: #f04f5f; border: 1px solid #6a2a33; }
 #AgilexPanel QPushButton#danger:hover { background: rgba(240, 79, 95, 0.12); }
 #AgilexPanel QPushButton#danger:disabled { color: #5d6573; border-color: #2b303a; }
-#AgilexPanel QPushButton#record, #AgilexPanel QPushButton#small { padding: 2px 8px; font-size: 11px;
+#AgilexPanel QPushButton#record, #AgilexPanel QPushButton#small { padding: 2px 8px; font-size: 8pt;
   border-radius: 9px; min-height: 14px; }
 #AgilexPanel QPushButton#record:checked { color: #f04f5f; border-color: #6a2a33; background: rgba(240, 79, 95, 0.12); }
 
@@ -98,12 +98,12 @@ QString panelStyleSheet()
 #AgilexPanel QFrame#segmented QPushButton:checked { background: #3a4252; color: #e6e9ef; }
 #AgilexPanel QFrame#segmented QPushButton:disabled:checked { color: #8b93a3; }
 
-#AgilexPanel QPushButton#layer { border-radius: 10px; padding: 2px 8px; min-height: 16px; font-size: 11px;
+#AgilexPanel QPushButton#layer { border-radius: 10px; padding: 2px 8px; min-height: 16px; font-size: 8pt;
   color: #8b93a3; background: transparent; border: 1px solid #353b47; }
 #AgilexPanel QPushButton#layer:checked { color: #e6e9ef; background: rgba(76, 154, 255, 0.18);
   border-color: rgba(76, 154, 255, 0.55); }
 
-#AgilexPanel QLabel#chip { border-radius: 9px; padding: 2px 8px; font-size: 11px; font-weight: 600;
+#AgilexPanel QLabel#chip { border-radius: 9px; padding: 2px 8px; font-size: 8pt; font-weight: 600;
   color: #8b93a3; background: #282d37; }
 #AgilexPanel QLabel#chip[tone="good"] { color: #3ecf8e; background: rgba(62, 207, 142, 0.14); }
 #AgilexPanel QLabel#chip[tone="warn"] { color: #f5a524; background: rgba(245, 165, 36, 0.14); }

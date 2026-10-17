@@ -209,9 +209,9 @@ stops the session. Change the setup only while stopped.
 Do not run `./launch.sh` alongside a GUI session. Robot mode expects CAN to be
 up (`./scripts/can_up.sh can0`) and the IMU port to be accessible. RViz started
 by `./launch.sh` shows the same model and dashboard but no session controls.
-On Wayland the GUI renders in software (Mesa) by default, also on NVIDIA
-machines, to avoid XWayland flicker; use `./scripts/gui.sh rviz_rendering:=hardware`
-for the GPU. Physical experiment
+RViz uses the computer's own graphics driver. If a machine's GPU misbehaves,
+`./scripts/gui.sh rviz_rendering:=software` falls back to Mesa's software
+renderer, which is slower and flickers under Wayland. Physical experiment
 operation still needs validation at the lab.
 
 ## Run in the simulator
@@ -221,9 +221,7 @@ ros2 launch agilex_bringup agilex.launch.py sim:=true
 ```
 
 RViz opens with the map and the AgileX panel, as in the [GUI](#the-agilex-gui);
-the simulated robot starts at the map origin. On Wayland, simulation uses
-software rendering for RViz by default to avoid scene flicker; use
-`rviz_rendering:=hardware` to explicitly select the GPU.
+the simulated robot starts at the map origin.
 
 1. Optional: move it with **2D Pose Estimate**.
 2. Give a goal with **2D Goal Pose**. For `v5_planner`, the goal is the

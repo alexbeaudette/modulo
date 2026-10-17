@@ -295,9 +295,8 @@ def main(argv=None):
         log = (Path(root) / "log").resolve()
         log.mkdir(exist_ok=True)
         with (log / "gui_rviz.log").open("w") as output:
-            # sim:=true keeps the simulator's software rendering on Wayland.
             rviz = subprocess.Popen(["ros2", "launch", "agilex_bringup", "agilex.launch.py", "component:=rviz",
-                                     "sim:=true", *rviz_arguments],
+                                     *rviz_arguments],
                                     stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
     print("AgileX GUI running. Close RViz or press Ctrl+C here to stop the session.", flush=True)
     try:

@@ -213,12 +213,13 @@ def test_rviz_backend_preserves_overrides_and_handles_wayland(monkeypatch):
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
-    assert launch._rviz_environment() == {"QT_QPA_PLATFORM": "xcb"}
+    one_to_one = {"QT_ENABLE_HIGHDPI_SCALING": "0", "QT_AUTO_SCREEN_SCALE_FACTOR": "0", "QT_SCALE_FACTOR": "1"}
+    assert launch._rviz_environment() == {**one_to_one, "QT_QPA_PLATFORM": "xcb"}
     monkeypatch.setenv("QT_QPA_PLATFORM", "wayland")
-    assert launch._rviz_environment() == {}
+    assert launch._rviz_environment() == one_to_one
     monkeypatch.delenv("QT_QPA_PLATFORM")
     monkeypatch.delenv("DISPLAY")
-    assert launch._rviz_environment() == {}
+    assert launch._rviz_environment() == one_to_one
 
 
 def test_one_command_record_waits_for_flush_then_creates_map(tmp_path):
@@ -326,28 +327,31 @@ def test_default_planner_matches_vehicle_and_native_controller_format(trailer, p
         assert any(p.get('reference_format') == 'hybrid_astar' for p in nodes[0].raw_parameters if isinstance(p, dict))
 
 
-def test_wayland_simulation_uses_software_rendering_and_honors_explicit_choices(monkeypatch):
+def test_rviz_keeps_the_gpu_driver_unless_software_is_chosen(monkeypatch):
     module = load(ROOT / 'src/bringup/agilex_bringup/launch/agilex.launch.py', 'render_launch')
     monkeypatch.setenv('XDG_SESSION_TYPE', 'wayland')
     monkeypatch.setenv('DISPLAY', ':0')
     monkeypatch.delenv('QT_QPA_PLATFORM', raising=False)
     monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE', raising=False)
     monkeypatch.delenv('__GLX_VENDOR_LIBRARY_NAME', raising=False)
-    # Software rendering also selects Mesa's GLX: NVIDIA's ignores LIBGL_ALWAYS_SOFTWARE.
-    assert module._rviz_environment(sim=True) == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1',
-                                                  '__GLX_VENDOR_LIBRARY_NAME': 'mesa'}
-    assert module._rviz_environment(sim=False) == {'QT_QPA_PLATFORM': 'xcb'}
-    assert module._rviz_environment('hardware', sim=True) == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '0'}
-    monkeypatch.setenv('LIBGL_ALWAYS_SOFTWARE', '0')
-    assert 'LIBGL_ALWAYS_SOFTWARE' not in module._rviz_environment(sim=True)
-    assert module._rviz_environment('software', sim=True)['LIBGL_ALWAYS_SOFTWARE'] == '1'
+    keys = ('QT_QPA_PLATFORM', 'LIBGL_ALWAYS_SOFTWARE', '__GLX_VENDOR_LIBRARY_NAME')
+    renderer = lambda *args: {k: v for k, v in module._rviz_environment(*args).items() if k in keys}  # noqa: E731
+    # Software rendering flickers under XWayland: auto leaves the computer's driver alone.
+    assert renderer() == {'QT_QPA_PLATFORM': 'xcb'}
+    assert renderer('hardware') == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '0'}
+    # Software also selects Mesa's GLX: NVIDIA's ignores LIBGL_ALWAYS_SOFTWARE.
+    assert renderer('software') == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1',
+                                    '__GLX_VENDOR_LIBRARY_NAME': 'mesa'}
+    # Always 1:1 pixels: RViz's tools misplace the arrows under Qt high-DPI scaling.
+    assert module._rviz_environment()['QT_SCALE_FACTOR'] == '1'
+
     monkeypatch.setenv('LIBGL_ALWAYS_SOFTWARE', '1')
-    assert module._rviz_environment(sim=False)['__GLX_VENDOR_LIBRARY_NAME'] == 'mesa'
+    assert module._rviz_environment()['__GLX_VENDOR_LIBRARY_NAME'] == 'mesa'
     monkeypatch.setenv('__GLX_VENDOR_LIBRARY_NAME', 'nvidia')
-    assert '__GLX_VENDOR_LIBRARY_NAME' not in module._rviz_environment(sim=True)
+    assert '__GLX_VENDOR_LIBRARY_NAME' not in module._rviz_environment('software')
     monkeypatch.setenv('XDG_SESSION_TYPE', 'x11')
     monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
     monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE')
-    assert module._rviz_environment(sim=True) == {}
+    assert renderer() == {}
     with pytest.raises(RuntimeError, match='rviz_rendering'):
         module._rviz_environment('unknown')
