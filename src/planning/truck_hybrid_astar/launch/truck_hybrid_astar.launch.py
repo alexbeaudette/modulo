@@ -1,6 +1,6 @@
 """Truck-only Hybrid A* planner.
 
-    ros2 launch hybrid_astar_truck_planner hybrid_astar_truck_planner.launch.py \
+    ros2 launch truck_hybrid_astar truck_hybrid_astar.launch.py \
         map_file:=/path/to/maps/tractor_trailer_rl_lab_parking_map/lanelet2_map.osm
 
 Arguments: map_file (.osm or .yaml, optional when map_topic is used), map_topic,
@@ -16,17 +16,17 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    default_params = str(Path(get_package_share_directory("hybrid_astar_truck_planner"),
-                              "config", "hybrid_astar_truck_planner.param.yaml"))
+    default_params = str(Path(get_package_share_directory("truck_hybrid_astar"),
+                              "config", "truck_hybrid_astar.param.yaml"))
     return LaunchDescription([
         DeclareLaunchArgument("params_file", default_value=default_params),
         DeclareLaunchArgument("map_file", default_value=""),
         DeclareLaunchArgument("map_topic", default_value=""),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         Node(
-            package="hybrid_astar_truck_planner",
-            executable="hybrid_astar_truck_planner_node",
-            name="hybrid_astar_truck_planner",
+            package="truck_hybrid_astar",
+            executable="truck_hybrid_astar_node",
+            name="truck_hybrid_astar",
             output="screen",
             parameters=[
                 LaunchConfiguration("params_file"),

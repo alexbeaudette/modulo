@@ -1,4 +1,4 @@
-# hybrid_astar_truck_planner: every parameter, with its default.
+# truck_hybrid_astar: every parameter, with its default.
 /**:
   ros__parameters:
     # --- Map: a file and/or an OccupancyGrid topic (the last one received wins)
@@ -12,7 +12,7 @@
     # --- Topics
     odometry_topic: /localization/kinematic_state     # nav_msgs/Odometry, rear axle (base_link)
     goal_topic: /planning/mission_planning/goal       # geometry_msgs/PoseStamped, truck rear-axle goal
-    trajectory_topic: /planning/hybrid_astar/trajectory   # hybrid_astar_truck_planner/Trajectory (latched)
+    trajectory_topic: /planning/hybrid_astar/trajectory   # truck_hybrid_astar/Trajectory (latched)
     path_topic: /planning/hybrid_astar/path               # nav_msgs/Path, whole plan (latched)
     marker_topic: /planning/hybrid_astar/markers
     status_topic: /planning/hybrid_astar/status           # std_msgs/String (latched)

@@ -15,10 +15,10 @@
 #include <string>
 #include <vector>
 
-#include "hybrid_astar_truck_planner/common.hpp"
-#include "hybrid_astar_truck_planner/grid_map.hpp"
+#include "truck_hybrid_astar/common.hpp"
+#include "truck_hybrid_astar/grid_map.hpp"
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 
 // Footprint test: circumscribed/inscribed disc against the distance field first,
@@ -88,4 +88,4 @@ private:
   std::shared_ptr<const MapData> map_;
 };
 
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

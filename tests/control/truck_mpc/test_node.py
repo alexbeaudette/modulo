@@ -119,7 +119,7 @@ def test_bad_inputs_and_failed_solve_publish_finite_stop(ros, monkeypatch, inval
 
 
 def test_native_planner_message_presteers_and_empty_message_stops(ros):
-    from hybrid_astar_truck_planner.msg import Trajectory, TrajectoryPoint
+    from truck_hybrid_astar.msg import Trajectory, TrajectoryPoint
 
     from rclpy.parameter import Parameter
     node = TruckMpcNode(parameter_overrides=[Parameter('reference_format', value='hybrid_astar')])

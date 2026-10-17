@@ -23,7 +23,7 @@ The straight-line publisher is a smoke test without obstacle checking.
 
 | Direction | Topic | Meaning |
 |---|---|---|
-| Input | `/planning/hybrid_astar/trajectory` | Latched `hybrid_astar_truck_planner/Trajectory`: rear-axle pose, signed speed, tire angle and gear |
+| Input | `/planning/hybrid_astar/trajectory` | Latched `truck_hybrid_astar/Trajectory`: rear-axle pose, signed speed, tire angle and gear |
 | Input | `/localization/kinematic_state` | `Odometry`: rear-axle pose and measured signed longitudinal speed |
 | Input | `/vehicle/status/steering_status` | `SteeringReport`: measured front tire angle |
 | Output | `/control/command/control_cmd` | `Control`: signed velocity setpoint and front tire angle |

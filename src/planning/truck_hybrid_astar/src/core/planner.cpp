@@ -1,4 +1,4 @@
-#include "hybrid_astar_truck_planner/planner.hpp"
+#include "truck_hybrid_astar/planner.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -7,9 +7,9 @@
 #include <unordered_map>
 #include <utility>
 
-#include "hybrid_astar_truck_planner/reeds_shepp.hpp"
+#include "truck_hybrid_astar/reeds_shepp.hpp"
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 namespace
 {
@@ -979,4 +979,4 @@ PlanResult Planner::plan(const Pose2D & start_in, const Pose2D & goal_in)
   return finish(false, last_why.empty() ? "no path" : last_why);
 }
 
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

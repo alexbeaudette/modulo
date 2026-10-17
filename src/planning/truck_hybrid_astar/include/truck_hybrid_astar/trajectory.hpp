@@ -6,9 +6,9 @@
 #include <utility>
 #include <vector>
 
-#include "hybrid_astar_truck_planner/common.hpp"
+#include "truck_hybrid_astar/common.hpp"
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 
 struct SpeedParams
@@ -47,4 +47,4 @@ std::vector<TrajectoryPoint> buildTrajectory(
 // the cusp point (last of one == first of the next).
 std::vector<std::pair<size_t, size_t>> gearSegments(const std::vector<TrajectoryPoint> & traj);
 
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

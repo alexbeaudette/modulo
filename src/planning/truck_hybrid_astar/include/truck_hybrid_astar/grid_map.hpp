@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 
 using Point2 = std::array<double, 2>;
@@ -98,4 +98,4 @@ bool loadPgmYaml(const std::string & yaml_path, MapData & out, std::string & err
 bool loadMapFile(
   const std::string & path, double resolution, MapData & out, std::string & error);
 
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

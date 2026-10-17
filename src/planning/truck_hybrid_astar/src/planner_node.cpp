@@ -3,7 +3,7 @@
 // in : odometry (nav_msgs/Odometry, rear axle in the map frame), goal
 //      (geometry_msgs/PoseStamped, truck rear-axle pose), map (a file given by
 //      map_file and/or nav_msgs/OccupancyGrid on map_topic)
-// out: trajectory (hybrid_astar_truck_planner/Trajectory, latched), path
+// out: trajectory (truck_hybrid_astar/Trajectory, latched), path
 //      (nav_msgs/Path of the whole plan, latched), markers, status (latched text)
 //
 // It plans when the truck is stopped, publishes one gear segment at a time (or
@@ -26,11 +26,11 @@
 #include <std_msgs/msg/string.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
-#include "hybrid_astar_truck_planner/msg/trajectory.hpp"
-#include "hybrid_astar_truck_planner/planner.hpp"
-#include "hybrid_astar_truck_planner/trajectory.hpp"
+#include "truck_hybrid_astar/msg/trajectory.hpp"
+#include "truck_hybrid_astar/planner.hpp"
+#include "truck_hybrid_astar/trajectory.hpp"
 
-namespace hatp = hybrid_astar_truck_planner;
+namespace tha = truck_hybrid_astar;
 
 namespace
 {
@@ -57,11 +57,11 @@ int arrivalFromString(const std::string & s)
 
 }  // namespace
 
-class HybridAStarTruckPlannerNode : public rclcpp::Node
+class TruckHybridAStarNode : public rclcpp::Node
 {
 public:
-  explicit HybridAStarTruckPlannerNode(const rclcpp::NodeOptions & options)
-  : Node("hybrid_astar_truck_planner", options)
+  explicit TruckHybridAStarNode(const rclcpp::NodeOptions & options)
+  : Node("truck_hybrid_astar", options)
   {
     frame_id_ = declare_parameter<std::string>("frame_id", "map");
     publish_full_ = declare_parameter<std::string>("publish_mode", "segment") == "full";
@@ -75,14 +75,14 @@ public:
     max_replans_ = declare_parameter<int>("max_replans", 3);
     stall_replan_s_ = declare_parameter<double>("stall_replan_s", 10.0);
 
-    hatp::VehicleParams & v = vehicle_;
+    tha::VehicleParams & v = vehicle_;
     v.wheelbase = declare_parameter<double>("vehicle.wheelbase", v.wheelbase);
     v.max_steer = declare_parameter<double>("vehicle.max_steer", v.max_steer);
     v.length = declare_parameter<double>("vehicle.length", v.length);
     v.width = declare_parameter<double>("vehicle.width", v.width);
     v.rear_overhang = declare_parameter<double>("vehicle.rear_overhang", v.rear_overhang);
 
-    hatp::PlannerParams & p = params_;
+    tha::PlannerParams & p = params_;
     p.collision_margin = declare_parameter<double>("planner.collision_margin", p.collision_margin);
     p.fallback_margin_scale = declare_parameter<double>("planner.fallback_margin_scale", p.fallback_margin_scale);
     p.relaxed_margin_radius = declare_parameter<double>("planner.relaxed_margin_radius", p.relaxed_margin_radius);
@@ -109,7 +109,7 @@ public:
     p.time_budget = declare_parameter<double>("planner.time_budget", p.time_budget);
     p.smooth = declare_parameter<bool>("planner.smooth", p.smooth);
 
-    hatp::SpeedParams & s = speed_;
+    tha::SpeedParams & s = speed_;
     s.resolution = declare_parameter<double>("speed.resolution", s.resolution);
     s.max_speed_forward = declare_parameter<double>("speed.max_speed_forward", s.max_speed_forward);
     s.max_speed_reverse = declare_parameter<double>("speed.max_speed_reverse", s.max_speed_reverse);
@@ -122,10 +122,10 @@ public:
     s.slow_clearance = declare_parameter<double>("speed.slow_clearance", s.slow_clearance);
     s.slow_speed = declare_parameter<double>("speed.slow_speed", s.slow_speed);
 
-    planner_ = std::make_unique<hatp::Planner>(vehicle_, params_);
+    planner_ = std::make_unique<tha::Planner>(vehicle_, params_);
 
     const auto latched = rclcpp::QoS(1).reliable().transient_local();
-    traj_pub_ = create_publisher<hatp::msg::Trajectory>(
+    traj_pub_ = create_publisher<tha::msg::Trajectory>(
       declare_parameter<std::string>("trajectory_topic", "/planning/hybrid_astar/trajectory"), latched);
     path_pub_ = create_publisher<nav_msgs::msg::Path>(
       declare_parameter<std::string>("path_topic", "/planning/hybrid_astar/path"), latched);
@@ -148,9 +148,9 @@ public:
     unknown_is_occupied_ = declare_parameter<bool>("unknown_is_occupied", true);
     occupied_threshold_ = declare_parameter<int>("occupied_threshold", 50);
     if (!map_file.empty()) {
-      auto map = std::make_shared<hatp::MapData>();
+      auto map = std::make_shared<tha::MapData>();
       std::string error;
-      if (hatp::loadMapFile(map_file, map_resolution, *map, error)) {
+      if (tha::loadMapFile(map_file, map_resolution, *map, error)) {
         setMap(map);
       } else {
         RCLCPP_ERROR(get_logger(), "map_file: %s", error.c_str());
@@ -211,8 +211,8 @@ private:
     if (std::fabs(yawOf(msg.info.origin.orientation)) > 1e-6) {
       RCLCPP_WARN(get_logger(), "rotated OccupancyGrid origins are not supported; ignoring the rotation");
     }
-    auto map = std::make_shared<hatp::MapData>();
-    map->grid = hatp::GridMap(static_cast<int>(msg.info.width), static_cast<int>(msg.info.height),
+    auto map = std::make_shared<tha::MapData>();
+    map->grid = tha::GridMap(static_cast<int>(msg.info.width), static_cast<int>(msg.info.height),
         msg.info.resolution, msg.info.origin.position.x, msg.info.origin.position.y);
     auto & occ = map->grid.occupancy();
     for (size_t k = 0; k < occ.size() && k < msg.data.size(); ++k) {
@@ -224,7 +224,7 @@ private:
     setMap(map);
   }
 
-  void setMap(std::shared_ptr<hatp::MapData> map)
+  void setMap(std::shared_ptr<tha::MapData> map)
   {
     RCLCPP_INFO(get_logger(), "map %s: %dx%d cells at %.3f m, %zu parking bays", map->source.c_str(),
       map->grid.width(), map->grid.height(), map->grid.resolution(), map->spaces.size());
@@ -255,7 +255,7 @@ private:
     }
     if (!stoppedFor(stopped_time_)) {return setStatus("waiting for the truck to stop before planning");}
 
-    const hatp::PlanResult r = planner_->plan(pose_, goal_);
+    const tha::PlanResult r = planner_->plan(pose_, goal_);
     if (!r.success) {
       state_ = State::kIdle;
       clearPlan();
@@ -263,7 +263,7 @@ private:
       RCLCPP_WARN(get_logger(), "planning failed after %.0f ms: %s", r.stats.time_ms, r.message.c_str());
       return;
     }
-    traj_ = hatp::buildTrajectory(r.path, vehicle_, speed_, [this](const hatp::Pose2D & q) {
+    traj_ = tha::buildTrajectory(r.path, vehicle_, speed_, [this](const tha::Pose2D & q) {
           return planner_->bodyClearance(q);
         });
     if (traj_.empty()) {
@@ -272,8 +272,8 @@ private:
       return;
     }
     segments_ = publish_full_ ? std::vector<std::pair<size_t, size_t>>{{0, traj_.size() - 1}} :
-      hatp::gearSegments(traj_);
-    seg_count_ = static_cast<uint32_t>(hatp::gearSegments(traj_).size());
+      tha::gearSegments(traj_);
+    seg_count_ = static_cast<uint32_t>(tha::gearSegments(traj_).size());
     seg_ = 0;
     RCLCPP_INFO(get_logger(), "planned in %.0f ms (%d expansions, tier %d%s): %.2f m, %d cusps, %.0f s; %s",
       r.stats.time_ms, r.stats.expansions, r.stats.tier, r.stats.goal_out ? ", goal-out" : "",
@@ -300,7 +300,7 @@ private:
         return;
       }
       const double dxy = std::hypot(pose_.x - goal_.x, pose_.y - goal_.y);
-      const double dyaw = std::fabs(hatp::normalizeAngle(pose_.yaw - goal_.yaw));
+      const double dyaw = std::fabs(tha::normalizeAngle(pose_.yaw - goal_.yaw));
       if (dxy <= goal_tolerance_ && dyaw <= goal_yaw_tolerance_) {
         state_ = State::kIdle;
         setStatus("goal reached (" + fmt(dxy) + " m, " + fmt(dyaw * 180.0 / M_PI) + " deg)");
@@ -330,14 +330,14 @@ private:
 
   void publishSegment()
   {
-    hatp::msg::Trajectory msg;
+    tha::msg::Trajectory msg;
     msg.header.stamp = now();
     msg.header.frame_id = frame_id_;
     msg.segment_index = publish_full_ ? 0 : static_cast<uint32_t>(seg_);
     msg.segment_count = seg_count_;
     for (size_t i = segments_[seg_].first; i <= segments_[seg_].second; ++i) {
       const auto & p = traj_[i];
-      hatp::msg::TrajectoryPoint q;
+      tha::msg::TrajectoryPoint q;
       q.x = p.x;
       q.y = p.y;
       q.yaw = p.yaw;
@@ -374,7 +374,7 @@ private:
   {
     traj_.clear();
     segments_.clear();
-    hatp::msg::Trajectory msg;
+    tha::msg::Trajectory msg;
     msg.header.stamp = now();
     msg.header.frame_id = frame_id_;
     traj_pub_->publish(msg);
@@ -432,7 +432,7 @@ private:
           m.points.push_back(point(x + c * xs[k + 1] - s * ys[k + 1], y + s * xs[k + 1] + c * ys[k + 1]));
         }
       };
-    for (const auto & seg : hatp::gearSegments(traj_)) {
+    for (const auto & seg : tha::gearSegments(traj_)) {
       auto m = base("path", visualization_msgs::msg::Marker::LINE_STRIP);
       const bool fwd = traj_[seg.second].direction > 0;
       m.scale.x = 0.05;
@@ -492,27 +492,27 @@ private:
   int max_replans_{3};
   bool unknown_is_occupied_{true};
   int occupied_threshold_{50};
-  hatp::VehicleParams vehicle_;
-  hatp::PlannerParams params_;
-  hatp::SpeedParams speed_;
+  tha::VehicleParams vehicle_;
+  tha::PlannerParams params_;
+  tha::SpeedParams speed_;
 
   // state
-  std::unique_ptr<hatp::Planner> planner_;
+  std::unique_ptr<tha::Planner> planner_;
   State state_{State::kIdle};
-  hatp::Pose2D pose_, goal_;
+  tha::Pose2D pose_, goal_;
   double speed_now_{0.0};
   bool have_odom_{false};
   rclcpp::Time odom_time_;
   std::optional<rclcpp::Time> stopped_since_;
   bool moving_since_publish_{false};
-  std::vector<hatp::TrajectoryPoint> traj_;
+  std::vector<tha::TrajectoryPoint> traj_;
   std::vector<std::pair<size_t, size_t>> segments_;
   size_t seg_{0};
   uint32_t seg_count_{0};
   int replans_{0};
   std::string last_status_;
 
-  rclcpp::Publisher<hatp::msg::Trajectory>::SharedPtr traj_pub_;
+  rclcpp::Publisher<tha::msg::Trajectory>::SharedPtr traj_pub_;
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
@@ -525,7 +525,7 @@ private:
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<HybridAStarTruckPlannerNode>(rclcpp::NodeOptions()));
+  rclcpp::spin(std::make_shared<TruckHybridAStarNode>(rclcpp::NodeOptions()));
   rclcpp::shutdown();
   return 0;
 }

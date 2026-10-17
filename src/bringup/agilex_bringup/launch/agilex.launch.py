@@ -9,7 +9,7 @@ Arguments (all optional):
     trailer       true  | false     true: truck-trailer MPC + hitch-angle estimator
                                     false: truck_mpc (truck-only steering/acceleration MPC)
     controller    auto | truck_mpc | truck_trailer_mpc    must match trailer setting
-    planner       auto | hybrid_astar_truck_planner | v5_planner | planner | straight_line_planner
+    planner       auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner
                   auto: V5 with trailer, Hybrid A* without trailer
     map           map folder name under maps/, or an absolute path
     localization  scan_matching | dead_reckoning     (real robot only)
@@ -42,7 +42,7 @@ from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
 
-PLANNERS = ("hybrid_astar_truck_planner", "v5_planner", "planner", "straight_line_planner")
+PLANNERS = ("truck_hybrid_astar", "v5_planner", "planner", "straight_line_planner")
 
 # Sensor mounting relative to base_link (truck rear-axle centre on the ground),
 # from the Electrans sensor-kit calibration.
@@ -151,24 +151,24 @@ def _setup(context) -> list:
             ))
     planner = context.launch_configurations.get("planner", "auto")
     if planner == "auto":
-        planner = "v5_planner" if trailer else "hybrid_astar_truck_planner"
+        planner = "v5_planner" if trailer else "truck_hybrid_astar"
     if planner not in PLANNERS:
         raise RuntimeError(f"unknown planner {planner}")
-    if planner == "hybrid_astar_truck_planner" and trailer:
-        raise RuntimeError("hybrid_astar_truck_planner requires trailer:=false")
+    if planner == "truck_hybrid_astar" and trailer:
+        raise RuntimeError("truck_hybrid_astar requires trailer:=false")
     if selected("planning"):
         if planner == "v5_planner" and not trailer:
-            raise RuntimeError("v5_planner requires trailer:=true; use hybrid_astar_truck_planner or straight_line_planner")
+            raise RuntimeError("v5_planner requires trailer:=true; use truck_hybrid_astar or straight_line_planner")
         osm = map_dir / "lanelet2_map.osm"
-        if planner in ("v5_planner", "hybrid_astar_truck_planner") and not osm.is_file():
+        if planner in ("v5_planner", "truck_hybrid_astar") and not osm.is_file():
             raise RuntimeError(f"{planner} needs reviewed drivable geometry: missing {osm}")
         map_specific = map_dir / f"{planner}.param.yaml"
-        package = "hybrid_astar_truck_planner" if planner == "hybrid_astar_truck_planner" else "planner"
+        package = "truck_hybrid_astar" if planner == "truck_hybrid_astar" else "planner"
         params = arg("planner_param_file") or (
             str(map_specific) if map_specific.is_file() else _share(package, "config", f"{planner}.param.yaml")
         )
         actions.append(Node(package=package,
-                            executable="hybrid_astar_truck_planner_node" if package != "planner" else planner,
+                            executable="truck_hybrid_astar_node" if package != "planner" else planner,
                             name="planner", output="screen",
                             parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)}]))
     if selected("control"):
@@ -187,8 +187,8 @@ def _setup(context) -> list:
         else:
             actions.append(Node(package="truck_mpc", executable="truck_mpc", name="truck_mpc",
                                 output="screen", parameters=[_share("truck_mpc", "config", "truck_mpc.param.yaml"),
-                                    {"reference_format": "hybrid_astar" if planner == "hybrid_astar_truck_planner" else "agilex",
-                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "hybrid_astar_truck_planner" else "/planning/planner/trajectory"}]))
+                                    {"reference_format": "hybrid_astar" if planner == "truck_hybrid_astar" else "agilex",
+                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory"}]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
@@ -236,7 +236,7 @@ def generate_launch_description() -> LaunchDescription:
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
         "trailer": ("true", "true: trailer attached (truck-trailer MPC); false: truck only (truck_mpc)"),
-        "planner": ("auto", "auto | hybrid_astar_truck_planner | v5_planner | planner | straight_line_planner"),
+        "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner"),
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc (must match trailer setting)"),
         "map": ("tractor_trailer_rl_lab_parking_map", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),

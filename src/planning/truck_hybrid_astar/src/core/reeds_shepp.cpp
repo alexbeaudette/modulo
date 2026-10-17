@@ -1,12 +1,12 @@
 // Formulas follow OMPL's ReedsSheppStateSpace (which fixes the typos in the
 // paper), restructured to emit every candidate instead of keeping the minimum.
-#include "hybrid_astar_truck_planner/reeds_shepp.hpp"
+#include "truck_hybrid_astar/reeds_shepp.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 namespace rs
 {
@@ -295,4 +295,4 @@ void appendPieces(const RsPath & path, double radius, std::vector<Piece> & out)
 }
 
 }  // namespace rs
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

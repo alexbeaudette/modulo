@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(hybrid_astar_truck_planner C CXX)
+project(truck_hybrid_astar C CXX)
 
 # The search is ~10x slower unoptimised; colcon passes no build type by default.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

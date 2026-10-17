@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -165,4 +165,4 @@ struct PlanResult
   PlanStats stats;
 };
 
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

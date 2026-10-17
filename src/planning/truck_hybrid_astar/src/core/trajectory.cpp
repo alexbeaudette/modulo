@@ -1,9 +1,9 @@
-#include "hybrid_astar_truck_planner/trajectory.hpp"
+#include "truck_hybrid_astar/trajectory.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 
 std::vector<TrajectoryPoint> buildTrajectory(
@@ -129,4 +129,4 @@ std::vector<std::pair<size_t, size_t>> gearSegments(const std::vector<Trajectory
   return segs;
 }
 
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

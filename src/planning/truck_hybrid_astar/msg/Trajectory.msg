@@ -1,4 +1,4 @@
-# Truck-only reference from hybrid_astar_truck_planner.
+# Truck-only reference from truck_hybrid_astar.
 # publish_mode "segment": one gear segment per message (no cusp inside it); the
 # next one follows once the truck has stopped at the end of this one.
 # publish_mode "full": the whole plan, cusps marked by velocity 0 and a direction change.

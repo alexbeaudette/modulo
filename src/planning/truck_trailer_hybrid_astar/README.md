@@ -21,4 +21,4 @@ From the workspace root:
 ```
 
 Goals specify the **trailer rear axle**. Truck-only rear-axle planning lives in
-`../hybrid_astar_truck_planner/`.
+`../truck_hybrid_astar/`.

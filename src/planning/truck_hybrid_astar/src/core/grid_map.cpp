@@ -1,4 +1,4 @@
-#include "hybrid_astar_truck_planner/grid_map.hpp"
+#include "truck_hybrid_astar/grid_map.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 
 GridMap::GridMap(int width, int height, double resolution, double origin_x, double origin_y)
@@ -631,4 +631,4 @@ bool loadMapFile(const std::string & path, double resolution, MapData & out, std
   return false;
 }
 
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar

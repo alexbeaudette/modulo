@@ -1,4 +1,4 @@
-# hybrid_astar_truck_planner
+# truck_hybrid_astar
 
 Truck-only (no trailer) planner for the AgileX Hunter: Hybrid A* over exact
 constant-curvature arcs, with Reeds-Shepp "direct to goal" shots, a goal-out
@@ -9,18 +9,16 @@ no Autoware dependency. The planning core (`src/core`, `include/`) is ROS-free.
 Typical planning time on the Jetson: 3-20 ms. Over 560 random start/goal pairs
 on six maps, the 90th percentile was under 200 ms and the slowest about 1.3 s.
 Every pair that has a corridor wide enough for the truck was planned (557/560;
-the 3 misses are poses in a room the truck cannot fit into). The full write-up,
-with test images, is in `../hybrid_astar_truck_planner_tests/` (PDF report, `results/scenarios/png/`, `results/ros/`).
+the 3 misses are poses in a room the truck cannot fit into).
 
 ## Build and run
 
 ```bash
-./scripts/build.sh sim
+./scripts/build.sh sim           # includes this package (truck_mpc depends on it)
 ./launch.sh sim trailer:=false
-# Or run only the planner:
-colcon build --packages-select hybrid_astar_truck_planner      # Release by default
-source install/setup.bash
-ros2 launch hybrid_astar_truck_planner hybrid_astar_truck_planner.launch.py \
+# Or run only the planner (source /opt/ros/$ROS_DISTRO/setup.bash first):
+source install/$ROS_DISTRO/local_setup.bash
+ros2 launch truck_hybrid_astar truck_hybrid_astar.launch.py \
     map_file:=$PWD/maps/tractor_trailer_rl_lab_parking_map/lanelet2_map.osm
 ```
 
@@ -34,7 +32,7 @@ Send a goal with RViz "2D Goal Pose". **The goal is the truck's rear-axle pose
 | in | `/localization/kinematic_state` (`odometry_topic`) | `nav_msgs/Odometry` | rear axle in `frame_id`, `twist.linear.x` signed; best-effort QoS (accepts both) |
 | in | `/planning/mission_planning/goal` (`goal_topic`) | `geometry_msgs/PoseStamped` | rear-axle goal in `frame_id` |
 | in | `map_file` and/or `map_topic` | `.osm` / `.yaml` / `nav_msgs/OccupancyGrid` | the last map received wins |
-| out | `/planning/hybrid_astar/trajectory` (`trajectory_topic`) | `hybrid_astar_truck_planner/Trajectory` | latched; the reference to track |
+| out | `/planning/hybrid_astar/trajectory` (`trajectory_topic`) | `truck_hybrid_astar/Trajectory` | latched; the reference to track |
 | out | `/planning/hybrid_astar/path` (`path_topic`) | `nav_msgs/Path` | latched; the whole plan, for display |
 | out | `/planning/hybrid_astar/markers` (`marker_topic`) | `visualization_msgs/MarkerArray` | path coloured by gear, footprints, goal |
 | out | `/planning/hybrid_astar/status` (`status_topic`) | `std_msgs/String` | latched; what the node is doing / why it failed |
@@ -102,18 +100,22 @@ closed-loop tests, pre-steering at stops brought the worst tracking error from
    acceleration limits, a lateral-acceleration cap, a steering-rate cap (slows down
    where the tire angle must change) and a slowdown near obstacles.
 
-Parameters are all in `config/hybrid_astar_truck_planner.param.yaml` with comments.
+Parameters are all in `config/truck_hybrid_astar.param.yaml` with comments.
+
+## In the stack
+
+`agilex_bringup` selects this planner and `truck_mpc` with `trailer:=false`
+(`planner:=truck_hybrid_astar`); the GUI offers it when the trailer is disabled.
+Goals are rear-axle poses. The stack configuration uses its shared 0.70 m
+wheelbase and 1.15 x 0.74 m truck body (0.15 m rear overhang).
 
 ## Not done here
 
-- Integrated into `agilex_bringup`: `trailer:=false` selects this planner and
-  `truck_mpc`; the GUI offers it when the trailer is disabled. Goals are rear-axle
-  poses. The stack configuration uses its shared 0.70 m wheelbase and
-  1.15 x 0.74 m truck body (0.15 m rear overhang).
 - The default fallback may reduce the 0.10 m collision margin to 0.05 m, reported
   on `/planning/hybrid_astar/status`. Set `planner.fallback_margin_scale: 1.0`
   in a planner parameter override to disable the reduced-margin tier.
-- Not run on the robot. Tested offline and in ROS with `agilex_sim` (see the tests folder).
+- Not run on the robot. Tested offline and in ROS with `agilex_sim`
+  (`tests/control/truck_mpc/test_ros_chain.py` runs planner -> `truck_mpc` -> sim).
 - Static maps only: no replanning around moving obstacles.
 - Built and tested on ROS 2 Humble (Jetson); written against APIs that are unchanged
   in Lyrical (modern CMake targets, `rosidl_get_typesupport_target`, rclcpp parameters/QoS).

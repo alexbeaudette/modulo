@@ -268,7 +268,7 @@ def test_vehicle_geometry_matches_planner_and_mpc():
     vehicle = parameters("src/vehicle/agilex_vehicle/config/hunter_can.param.yaml")
     sim = parameters("src/sim/agilex_sim/config/sim.param.yaml")
     truck = parameters("src/control/truck_mpc/config/truck_mpc.param.yaml")
-    hybrid = parameters("src/planning/hybrid_astar_truck_planner/config/hybrid_astar_truck_planner.param.yaml")["vehicle"]
+    hybrid = parameters("src/planning/truck_hybrid_astar/config/truck_hybrid_astar.param.yaml")["vehicle"]
     assert hybrid["wheelbase"] == truck["wheel_base"]
     assert hybrid["length"] == pytest.approx(planner["l1"] + planner["truck_front_overhang"] + planner["truck_rear_overhang"])
     assert hybrid["width"] == planner["truck_width"]
@@ -288,7 +288,7 @@ def test_vehicle_geometry_matches_planner_and_mpc():
     assert defaults["truck_rear_overhang"] == planner["truck_rear_overhang"]
 
 
-@pytest.mark.parametrize('trailer,package', [(False, 'hybrid_astar_truck_planner'), (True, 'planner')])
+@pytest.mark.parametrize('trailer,package', [(False, 'truck_hybrid_astar'), (True, 'planner')])
 def test_default_planner_matches_vehicle_and_native_controller_format(trailer, package, monkeypatch, tmp_path):
     from launch import LaunchContext
     from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions

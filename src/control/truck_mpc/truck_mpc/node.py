@@ -86,7 +86,7 @@ class TruckMpcNode(Node):
 
         from agilex_msgs.msg import Control
         if self.reference_format == "hybrid_astar":
-            from hybrid_astar_truck_planner.msg import Trajectory
+            from truck_hybrid_astar.msg import Trajectory
         else:
             from agilex_msgs.msg import Trajectory
         from agilex_msgs.msg import SteeringReport

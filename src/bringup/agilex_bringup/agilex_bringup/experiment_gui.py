@@ -202,7 +202,7 @@ class Window(QtWidgets.QMainWindow):
         if trailer:
             self.planner.addItem("Trailer parking planner (V5)", "v5_planner")
         else:
-            self.planner.addItem("Truck parking planner (Hybrid A*)", "hybrid_astar_truck_planner")
+            self.planner.addItem("Truck parking planner (Hybrid A*)", "truck_hybrid_astar")
         self.planner.addItem("Empty planner slot — holds still", "planner")
         if simulation:
             self.planner.addItem("Straight-line smoke test — drives immediately", "straight_line_planner")

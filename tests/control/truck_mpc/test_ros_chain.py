@@ -50,7 +50,7 @@ def test_native_hybrid_astar_mpc_sim_chain(tmp_path):
     map_file = tmp_path / 'free.yaml'
     map_file.write_text('image: free.pgm\nresolution: 0.05\norigin: [-5., -5., 0.]\n'
                         'negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.2\n')
-    executable = Path(get_package_prefix('hybrid_astar_truck_planner')) / 'lib/hybrid_astar_truck_planner/hybrid_astar_truck_planner_node'
+    executable = Path(get_package_prefix('truck_hybrid_astar')) / 'lib/truck_hybrid_astar/truck_hybrid_astar_node'
     rclpy.init(args=['--ros-args', '-p', 'agilex_sim:trailer_enabled:=false'])
     executor = SingleThreadedExecutor()
     nodes = []

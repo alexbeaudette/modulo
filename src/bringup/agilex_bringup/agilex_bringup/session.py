@@ -22,11 +22,11 @@ class SessionConfig:
     def __post_init__(self):
         if self.mode not in ("simulation", "robot"):
             raise ValueError("Choose simulation or robot")
-        if self.planner not in ("v5_planner", "hybrid_astar_truck_planner", "planner", "straight_line_planner"):
+        if self.planner not in ("v5_planner", "truck_hybrid_astar", "planner", "straight_line_planner"):
             raise ValueError("Unknown planner")
         if self.planner == "v5_planner" and not self.trailer:
             raise ValueError("V5 requires a trailer")
-        if self.planner == "hybrid_astar_truck_planner" and self.trailer:
+        if self.planner == "truck_hybrid_astar" and self.trailer:
             raise ValueError("Truck planner requires trailer disabled")
         if self.mode == "robot" and self.planner == "straight_line_planner":
             raise ValueError("The GUI's straight-line smoke test is simulation-only")

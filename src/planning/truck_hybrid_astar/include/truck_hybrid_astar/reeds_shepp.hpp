@@ -7,9 +7,9 @@
 #include <cstdint>
 #include <vector>
 
-#include "hybrid_astar_truck_planner/common.hpp"
+#include "truck_hybrid_astar/common.hpp"
 
-namespace hybrid_astar_truck_planner
+namespace truck_hybrid_astar
 {
 namespace rs
 {
@@ -35,4 +35,4 @@ double distance(const Pose2D & from, const Pose2D & to, double radius);
 void appendPieces(const RsPath & path, double radius, std::vector<Piece> & out);
 
 }  // namespace rs
-}  // namespace hybrid_astar_truck_planner
+}  // namespace truck_hybrid_astar
