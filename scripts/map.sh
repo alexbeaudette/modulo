@@ -15,7 +15,7 @@ case "${1:-}" in
     echo "Recording $name; Ctrl+C in this terminal finishes recording, then creates the fused parking map."
     trap ':' INT
     status=0
-    "$STACK_ROOT/launch.sh" mapping || status=$?
+    "$STACK_ROOT/scripts/launch_terminals.sh" mapping || status=$?
     trap - INT
     [[ $status -eq 0 || $status -eq 130 ]] || exit "$status"
     [[ -f $bag/metadata.yaml ]] || { echo "No completed recording found at $bag; no map created." >&2; exit 1; }

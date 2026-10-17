@@ -1,4 +1,4 @@
-"""The AgileX panel, as in RViz (src/gui/agilex_rviz): session, vehicle, pose and goal, view."""
+"""The AgileX panel, as in RViz (src/gui/agilex_rviz): session, sensors, vehicle, pose and goal, view."""
 import math
 import time
 
@@ -7,8 +7,12 @@ from .map_view import LAYERS
 from .qt import QtCore, QtGui, QtWidgets
 
 MOVING_SPEED = 0.02   # [m/s]
-STATE_NAMES = ("Idle", "Starting…", "Observing", "Engaged", "Stopping…")
-STATE_TONES = ("", "accent", "accent", "good", "warn")
+# agilex_msgs/SessionStatus states
+IDLE, STARTING, OBSERVING, ENGAGED, STOPPING, CHECKING, RECORDING, MAPPING = range(8)
+STATE_NAMES = ("Idle", "Starting…", "Observing", "Engaged", "Stopping…", "Checking…", "Recording", "Mapping…")
+STATE_TONES = ("", "accent", "accent", "good", "warn", "accent", "bad", "accent")
+SENSOR_TONES = ("", "accent", "good", "bad")   # SENSOR_UNKNOWN, _WAITING, _OK, _FAILED
+SENSOR_TIPS = ("Not checked", "Waiting for data", "Sending data", "No data")
 CONTROL_MODES = {1: ("Autonomous", "good"), 2: ("Steer only", "warn"), 3: ("Speed only", "warn"),
                  4: ("Manual", "warn"), 5: ("Disengaged", ""), 6: ("Not ready", "bad")}
 
@@ -24,6 +28,14 @@ def set_chip(label, text, tone):
     if label.text() != text:
         label.setText(text)
     set_tone(label, tone)
+
+
+def bag_label(name):
+    """mapping_20261017_184211 -> Oct 17  18:42:11; other recordings keep their folder name."""
+    try:
+        return time.strftime("%b %d  %H:%M:%S", time.strptime(name, "mapping_%Y%m%d_%H%M%S"))
+    except ValueError:
+        return name
 
 
 def set_elided(label, text, lines):
@@ -135,6 +147,7 @@ class Panel(QtWidgets.QScrollArea):
         self.shown = None              # setup fields shown last
         self.reply, self.reply_until = None, 0.0
         self.recording_since, self.was_recording = 0.0, False
+        self.setObjectName("panelScroll")
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
@@ -149,6 +162,7 @@ class Panel(QtWidgets.QScrollArea):
         layout.setSpacing(8)
         self._header(layout)
         self._session(layout)
+        self._sensors(layout)
         self._vehicle(layout)
         self._goal(layout)
         self._view(layout)
@@ -295,6 +309,51 @@ class Panel(QtWidgets.QScrollArea):
             chips.addWidget(chip)
         chips.addStretch()
         session.addLayout(chips)
+
+    def _sensors(self, layout):
+        sensors = self._card(layout, "SENSORS AND MAPPING")
+        self.sensors_card = sensors.parentWidget()
+        chips = QtWidgets.QHBoxLayout()
+        chips.setSpacing(6)
+        self.sensor_chips = [self._chip() for _ in range(3)]
+        for chip in self.sensor_chips:
+            chips.addWidget(chip)
+        chips.addStretch()
+        sensors.addLayout(chips)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.setSpacing(8)
+        self.check_sensors = QtWidgets.QPushButton("Check sensors")
+        self.check_sensors.setToolTip("Start each sensor's driver, wait for its data, then stop it, as "
+                                      "./scripts/test_hardware.sh all does. CAN stays receive-only.")
+        self.check_sensors.clicked.connect(lambda: self.bridge.send("CHECK_SENSORS"))
+        self.record_sensors = QtWidgets.QPushButton("●  Record rosbag")
+        self.record_sensors.setObjectName("recordSensors")
+        self.record_sensors.setCheckable(True)
+        self.record_sensors.setToolTip("Start the LiDAR, IMU and CAN (receive-only) and record them to "
+                                       "rosbags/mapping_<time>/ while you drive with the RC remote, "
+                                       "as ./scripts/launch_terminals.sh mapping does")
+        self.record_sensors.clicked.connect(
+            lambda: self.bridge.send("STOP" if self.state == RECORDING else "RECORD_SENSORS"))
+        for button in (self.check_sensors, self.record_sensors):
+            button.setCursor(QtCore.Qt.PointingHandCursor)
+            buttons.addWidget(button, 1)
+        sensors.addLayout(buttons)
+        mapping = QtWidgets.QHBoxLayout()
+        mapping.setSpacing(8)
+        self.bag_box = QtWidgets.QComboBox()
+        self.bag_box.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.bag_box.setMinimumContentsLength(8)
+        self.bag_box.setToolTip("A recording under rosbags/, newest first")
+        self.make_map = QtWidgets.QPushButton("Make map")
+        self.make_map.setCursor(QtCore.Qt.PointingHandCursor)
+        self.make_map.setToolTip("Make maps/generated/<recording>/ from the recording (LiDAR + IMU + wheel speed), "
+                                 "as ./scripts/map.sh create does, then select it under Map. With Trailer on, "
+                                 "the trailer is filtered out of the scans.")
+        self.make_map.clicked.connect(lambda: self.bridge.send("MAKE_MAP", bag=self.bag_box.currentData() or ""))
+        mapping.addWidget(self.bag_box, 1)
+        mapping.addWidget(self.make_map)
+        sensors.addLayout(mapping)
+        self.sensors_card.hide()
 
     def _vehicle(self, layout):
         vehicle = self._card(layout, "VEHICLE")
@@ -457,6 +516,7 @@ class Panel(QtWidgets.QScrollArea):
         if self.connected and self.state <= 1:
             bridge.goal_sent = False  # a goal belongs to the session it was sent in
         self._show_session(status)
+        self._show_sensors(status)
         trailer = status.trailer if self.connected else bridge.hitch.fresh(0.5)
         self._show_vehicle(status, trailer)
         self.view.trailer = trailer
@@ -497,34 +557,44 @@ class Panel(QtWidgets.QScrollArea):
     def _show_session(self, status):
         connected, state = self.connected, self.state
         if connected:
-            set_chip(self.state_chip, STATE_NAMES[min(state, 4)], STATE_TONES[min(state, 4)])
+            index = min(state, len(STATE_NAMES) - 1)
+            set_chip(self.state_chip, STATE_NAMES[index], STATE_TONES[index])
             self._show_setup(status)
         else:
             set_chip(self.state_chip, "Offline", "")
         self.setup.setVisible(connected)
         self.actions.setVisible(connected)
-        self.setup.setEnabled(connected and state == 0)
-        label, tone, enabled = "Start", "start", connected and state == 0
-        if state == 1:
+        self.setup.setEnabled(connected and state == IDLE)
+        label, tone, enabled = "Start", "start", connected and state == IDLE
+        if state == STARTING:
             label = "Starting…"
-        elif state == 2:
+        elif state == OBSERVING:
             label, tone, enabled = "Engage", "engage", status.ready
-        elif state == 3:
+        elif state == ENGAGED:
             label, tone, enabled = "Disengage", "disengage", True
-        elif state == 4:
+        elif state == STOPPING:
             label = "Stopping…"
+        elif state == CHECKING:
+            label = "Checking sensors…"
+        elif state == RECORDING:
+            label = "Recording sensors…"
+        elif state == MAPPING:
+            label = "Making map…"
         if self.primary.text() != label:
             self.primary.setText(label)
         set_tone(self.primary, tone)
         self.primary.setEnabled(enabled)
-        self.primary.setToolTip("Waiting for the feedback marked red below" if state == 2 and not status.ready else "")
-        self.stop.setEnabled(connected and state in (2, 3))
+        self.primary.setToolTip("Waiting for the feedback marked red below" if state == OBSERVING and not status.ready else "")
+        self.stop.setEnabled(connected and state in (OBSERVING, ENGAGED, CHECKING, RECORDING, MAPPING))
+        # On the robot the sensors card shows LiDAR and IMU.
+        feedback = [(name, fresh) for name, fresh in zip(status.feedback, status.feedback_fresh)
+                    if status.mode != "robot" or name not in status.sensors] if connected else []
         for index, chip in enumerate(self.health):
-            visible = connected and index < len(status.feedback)
-            chip.setVisible(visible)
-            if visible:
-                fresh = index < len(status.feedback_fresh) and status.feedback_fresh[index]
-                set_chip(chip, status.feedback[index], "" if state == 0 else "good" if fresh else "bad")
+            chip.setVisible(index < len(feedback))
+            if index < len(feedback):
+                name, fresh = feedback[index]
+                idle = state in (IDLE, CHECKING, RECORDING, MAPPING)
+                set_chip(chip, name, "" if idle else "good" if fresh else "bad")
         recording = connected and status.recording
         if recording and not self.was_recording:
             self.recording_since = time.monotonic()
@@ -545,11 +615,45 @@ class Panel(QtWidgets.QScrollArea):
         if bad:
             message = self.reply[1]
         elif not connected:
-            message = "Display only. Start ./scripts/app.sh for session controls."
+            message = "Display only. Start ./launch.sh for session controls."
         else:
             message = status.message
         set_elided(self.message, message, 2)
         set_tone(self.message, "bad" if bad else "")
+
+    def _show_sensors(self, status):
+        visible = self.connected and status.mode == "robot"
+        self.sensors_card.setVisible(visible)
+        if not visible:
+            return
+        for chip, name, code in zip(self.sensor_chips, status.sensors, status.sensor_states):
+            set_chip(chip, name, SENSOR_TONES[min(code, 3)])
+            chip.setToolTip(SENSOR_TIPS[min(code, 3)])
+        self.check_sensors.setEnabled(self.state == IDLE)
+        text = "Checking…" if self.state == CHECKING else "Check sensors"
+        if self.check_sensors.text() != text:
+            self.check_sensors.setText(text)
+        recording = self.state == RECORDING
+        self.record_sensors.setEnabled(self.state == IDLE or recording)
+        self.record_sensors.setChecked(recording)
+        seconds = int(time.monotonic() - self.recording_since)
+        text = "●  Record rosbag" if not recording else \
+            f"■  Stop  {seconds // 60:02d}:{seconds % 60:02d}" if status.recording else "■  Stop"
+        if self.record_sensors.text() != text:
+            self.record_sensors.setText(text)
+        bags = list(status.bags)
+        if [self.bag_box.itemData(i) for i in range(self.bag_box.count())] != (bags or [None]):
+            self.bag_box.clear()  # a new recording comes first and is selected
+            for bag in bags:
+                self.bag_box.addItem(bag_label(bag), bag)
+                self.bag_box.setItemData(self.bag_box.count() - 1, f"rosbags/{bag}", QtCore.Qt.ToolTipRole)
+            if not bags:
+                self.bag_box.addItem("No recordings yet", None)
+        self.bag_box.setEnabled(self.state == IDLE and bool(bags))
+        self.make_map.setEnabled(self.state == IDLE and bool(bags))
+        text = "Making…" if self.state == MAPPING else "Make map"
+        if self.make_map.text() != text:
+            self.make_map.setText(text)
 
     def _show_vehicle(self, status, trailer):
         bridge = self.bridge

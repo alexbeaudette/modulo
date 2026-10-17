@@ -1,10 +1,10 @@
 # Build only what you need
 
-For one-time mapping setup, run `./setup.sh mapping`. It installs dependencies,
+For one-time mapping setup, run `./scripts/setup.sh mapping`. It installs dependencies,
 builds the sensor/localization subset and installs the offline backend.
-`./setup.sh sensors`, `./setup.sh sim` and `./setup.sh all` cover other uses.
+`./scripts/setup.sh sensors`, `./scripts/setup.sh sim` and `./scripts/setup.sh all` cover other uses.
 Normal runs need no repeated setup: `./scripts/map.sh record <name>` records
-and creates a map, while `./launch.sh sim` starts simulation.
+and creates a map, while `./scripts/launch_terminals.sh sim` starts simulation.
 
 The table below is for selective builds and troubleshooting. Scripts source
 ROS and their overlay automatically. For direct `ros2` commands, source
@@ -28,7 +28,7 @@ map files, and arguments before opening any terminal.
 
 `vehicle` is the smallest build. It doesn't include the ROS launch package:
 run its drivers with `ros2 run` after sourcing the overlay, or use `sensors`
-if you want `test_hardware.sh` / `launch.sh` to manage them.
+if you want `test_hardware.sh` / `launch_terminals.sh` to manage them.
 
 ```bash
 ./scripts/build.sh vehicle

@@ -17,7 +17,7 @@ The panel is a thin client. Session commands go to the session manager
 latched `/agilex/session/status` drives the controls, so the rules about which
 planner and controller fit together, the motion watchdog and process
 ownership all live in Python. The dashboard subscribes to the vehicle topics
-directly; in an RViz started by `./launch.sh` it works without the manager and
+directly; in an RViz started by `./scripts/launch_terminals.sh` it works without the manager and
 the session controls are hidden.
 
 The panel also applies a dark Fusion palette to the whole RViz window. It

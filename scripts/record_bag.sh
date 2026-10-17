@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Records already-running sensors. launch.sh mapping starts those for you.
+# Records already-running sensors. scripts/launch_terminals.sh mapping starts those for you.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 if [[ ${1:-} == --help ]]; then echo "Usage: $0 [new-bag-directory] (sensors must already run)"; exit 0; fi
@@ -37,6 +37,8 @@ for pair in "${required[@]}"; do
     }
 done
 echo "Recording to $bag. Ctrl+C finishes and writes metadata."
-ros2 bag record -s mcap -o "$bag" --topics "${topics[@]}" &
+flag=(--topics)
+[[ $ROS_DISTRO != humble ]] || flag=()  # Humble takes the topics as plain arguments
+ros2 bag record -s mcap -o "$bag" "${flag[@]}" "${topics[@]}" &
 recorder=$!
 wait "$recorder"

@@ -15,7 +15,7 @@ the 3 misses are poses in a room the truck cannot fit into).
 
 ```bash
 ./scripts/build.sh sim           # includes this package (truck_mpc depends on it)
-./launch.sh sim trailer:=false
+./scripts/launch_terminals.sh sim trailer:=false
 # Or run only the planner (source /opt/ros/$ROS_DISTRO/setup.bash first):
 source install/$ROS_DISTRO/local_setup.bash
 ros2 launch truck_hybrid_astar truck_hybrid_astar.launch.py \

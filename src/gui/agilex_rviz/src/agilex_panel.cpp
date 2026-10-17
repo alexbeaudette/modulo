@@ -773,17 +773,18 @@ void AgilexPanel::showSession(const Live & live, bool connected)
   const S & status = live.status.value;
   state_ = connected ? status.state : S::IDLE;
 
-  static const char * names[] = {"Idle", "Starting…", "Observing", "Engaged", "Stopping…"};
-  static const char * tones[] = {"", "accent", "accent", "good", "warn"};
+  static const char * names[] = {"Idle", "Starting…", "Observing", "Engaged", "Stopping…", "Checking…",
+    "Recording", "Mapping…"};
+  static const char * tones[] = {"", "accent", "accent", "good", "warn", "accent", "bad", "accent"};
   if (!connected) {
     setChip(state_chip_, "Offline", "");
-  } else if (state_ <= S::STOPPING) {
+  } else if (state_ <= S::MAPPING) {
     setChip(state_chip_, names[state_], tones[state_]);
   }
   if (connected) {
     showSetup(status);
   }
-  // Without the session manager (RViz from ./launch.sh) only the dashboard applies.
+  // Without the session manager (RViz from ./scripts/launch_terminals.sh) only the dashboard applies.
   setup_->setVisible(connected);
   actions_->setVisible(connected);
   setup_->setEnabled(connected && state_ == S::IDLE);
@@ -802,13 +803,20 @@ void AgilexPanel::showSession(const Live & live, bool connected)
     enabled = true;
   } else if (state_ == S::STOPPING) {
     label = "Stopping…";
+  } else if (state_ == S::CHECKING) {
+    label = "Checking sensors…";
+  } else if (state_ == S::RECORDING) {
+    label = "Recording sensors…";
+  } else if (state_ == S::MAPPING) {
+    label = "Making map…";
   }
   primary_->setText(label);
   setTone(primary_, tone);
   primary_->setEnabled(enabled);
   primary_->setToolTip(state_ == S::OBSERVING && !status.ready ?
     "Waiting for the feedback marked red below" : "");
-  stop_->setEnabled(connected && (state_ == S::OBSERVING || state_ == S::ENGAGED));
+  stop_->setEnabled(connected && (state_ == S::OBSERVING || state_ == S::ENGAGED || state_ == S::CHECKING ||
+    state_ == S::RECORDING || state_ == S::MAPPING));
 
   for (size_t i = 0; i < health_.size(); ++i) {
     const bool visible = connected && i < status.feedback.size();

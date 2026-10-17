@@ -9,7 +9,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/bringup/agilex_bringup"))
 import agilex_bringup.session as session_module
-from agilex_bringup.session import Session, SessionConfig, controller_options, planner_options
+from agilex_bringup.session import RECORD_TOPICS, MapMaker, SensorCheck, Session, SessionConfig, bring_up_can, \
+    controller_options, mapping_bags, planner_options
 
 
 class Process:
@@ -120,16 +121,21 @@ def test_recording_is_saved_under_bag_root_and_flushed_before_components_stop(tm
                         lambda args, **kwargs: commands.append(args) or SimpleNamespace(pid=1, poll=lambda: None))
     monkeypatch.setattr(session_module, "terminate", lambda process, *_: session.events.append(("stop", "recorder")))
     monkeypatch.setenv("BAG_ROOT", str(tmp_path / "bags"))
+    monkeypatch.setenv("ROS_DISTRO", "lyrical")
     with pytest.raises(RuntimeError, match="Start a session"):
         session.start_recording()
     session.start(SessionConfig())
     session.start_recording()
     assert commands[0][:6] == ["ros2", "bag", "record", "-s", "mcap", "-o"]
-    assert Path(commands[0][6]).parent == tmp_path / "bags"
+    assert Path(commands[0][6]).parent == tmp_path / "bags" and commands[0][7] == "--topics"
     assert "/control/predicted_path" in commands[0] and "/rslidar_points" not in commands[0]
     session.events.clear()
     session.stop()
     assert session.events[0] == ("stop", "recorder") and session.recorder is None
+    monkeypatch.setenv("ROS_DISTRO", "humble")  # Humble only takes the topics as plain arguments
+    session.start(SessionConfig())
+    session.start_recording()
+    assert commands[1][7] == RECORD_TOPICS[0]
 
 
 @pytest.fixture
@@ -228,3 +234,220 @@ def test_saving_a_recording_never_blocks_disengage(manager, monkeypatch):
     flushed.set()
     node._saver.join()
     assert node.message == "Saved rosbags/run" and node.session.recorder is None
+
+
+def robot_config(tmp_path):
+    port = tmp_path / "imu"
+    port.touch()
+    return SessionConfig(mode="robot", imu_port=str(port))
+
+
+def test_can_is_brought_up_without_a_terminal_only_when_down(monkeypatch):
+    calls, up = [], []
+
+    def run(command, **kwargs):
+        calls.append(command[:2])
+        if command[1] == "-details":
+            return SimpleNamespace(returncode=0, stdout="can0: <NOARP,UP,LOWER_UP>" if up else "can0: <NOARP>")
+        if command[0] == "pkexec":
+            up.append(True)
+        return SimpleNamespace(returncode=0 if up else 1)
+    monkeypatch.setattr(session_module.subprocess, "run", run)
+    monkeypatch.setattr(session_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setenv("DISPLAY", ":0")
+    bring_up_can("can0")
+    assert calls == [["ip", "-details"], ["sudo", "-n"], ["pkexec", "/usr/bin/ip"], ["ip", "-details"]]
+    calls.clear()
+    bring_up_can("can0")
+    assert calls == [["ip", "-details"]]  # already up: no password
+    with pytest.raises(RuntimeError, match="Invalid"):
+        bring_up_can("-x")
+
+
+def test_sensor_check_reports_each_sensor_and_skips_can_it_cannot_bring_up(tmp_path, monkeypatch):
+    script = tmp_path / "scripts/test_hardware.sh"
+    script.parent.mkdir()
+    script.write_text('#!/usr/bin/env bash\necho "$@" > "$ROS_LOG_DIR/arguments"\n'
+                      'echo "PASS imu: receiving /sensing/imu/imu_data"\n'
+                      'echo "FAIL lidar: no data; see check_lidar.log" >&2\necho "driver log tail" >&2\nexit 1\n')
+    script.chmod(0o755)
+
+    def no_adapter(interface):
+        raise RuntimeError(f"No {interface}: is the CAN adapter plugged in?")
+    monkeypatch.setattr(session_module, "bring_up_can", no_adapter)
+    check = SensorCheck(tmp_path, robot_config(tmp_path))
+    summary = check.run()
+    assert check.results == {"LiDAR": "failed", "IMU": "ok", "CAN": "failed"}
+    assert (check.log_dir / "arguments").read_text().split()[:2] == ["lidar", "imu"]
+    assert "No can0" in summary and "No data from LiDAR" in summary
+    assert "driver log tail" in (check.log_dir / "check.log").read_text()
+
+    script.write_text('#!/usr/bin/env bash\necho "IMU missing/inaccessible: /dev/ttyUSB9" >&2\nexit 1\n')
+    monkeypatch.setattr(session_module, "bring_up_can", lambda interface: None)
+    check = SensorCheck(tmp_path, robot_config(tmp_path))
+    assert check.run() == "IMU missing/inaccessible: /dev/ttyUSB9"
+    assert check.results == {"LiDAR": "", "IMU": "", "CAN": ""}
+
+
+def test_sensor_recording_runs_only_the_sensors_and_record_bag(tmp_path, monkeypatch):
+    session = FakeSession(tmp_path)
+    commands = []
+    monkeypatch.setattr(session_module, "bring_up_can", lambda interface: None)
+    monkeypatch.setattr(session_module.subprocess, "Popen",
+                        lambda args, **kwargs: commands.append(args) or SimpleNamespace(pid=1, poll=lambda: None))
+    monkeypatch.setattr(session_module, "terminate", lambda process, *_: session.events.append(("stop", "recorder")))
+    monkeypatch.setenv("BAG_ROOT", str(tmp_path / "bags"))
+    with pytest.raises(RuntimeError, match="Robot"):
+        session.record_sensors(SessionConfig())
+    session.record_sensors(robot_config(tmp_path))
+    assert set(session.processes) == {"tf", "can", "lidar", "imu"}
+    assert all(not event[2] for event in session.events if event[0] == "start")  # CAN receive-only
+    assert commands[0][0] == str(tmp_path / "scripts/record_bag.sh")
+    assert Path(commands[0][1]).parent == tmp_path / "bags" and Path(commands[0][1]).name.startswith("mapping_")
+    assert not session.recording and not session.poll_recording()  # waiting for every sensor
+    (session.log_dir / "record.log").write_text("Waiting for /rslidar_points...\nRecording to x. Ctrl+C ...\n")
+    assert session.poll_recording() and session.recording and not session.poll_recording()
+    session.stop()
+    assert ("stop", "recorder") in session.events and not session.processes and not session.sensor_recording
+
+
+class BlockingCheck:
+    def __init__(self, root, config):
+        import threading
+        self.results, self.log_dir = {"LiDAR": "waiting", "IMU": "ok", "CAN": "waiting"}, root / "log/check"
+        self.stopped = threading.Event()
+
+    def run(self):
+        self.stopped.wait(5)
+        return "Sensor check stopped."
+
+    def stop(self):
+        self.stopped.set()
+
+
+def test_manager_checks_sensors_only_on_an_idle_robot_and_stop_cancels(manager, monkeypatch):
+    import agilex_bringup.session_node as node_module
+
+    node, _ = manager
+    monkeypatch.setattr(node_module, "SensorCheck", BlockingCheck)
+    refused = command(node, "CHECK_SENSORS")
+    assert not refused.accepted and "Robot" in refused.message
+    command(node, "CONFIGURE", mode="robot", trailer=False)
+    assert command(node, "CHECK_SENSORS").accepted and node.state() == node.Status.CHECKING
+    S = node.Status
+    assert node.sensor_states() == [S.SENSOR_WAITING, S.SENSOR_OK, S.SENSOR_WAITING]
+    assert "Checking" in command(node, "START").message
+    assert command(node, "STOP").accepted
+    node._tasker.join()
+    assert node.state() == S.IDLE and node.message == "Sensor check stopped."
+
+
+def test_manager_records_sensors_until_stop_or_the_recorder_exits(manager, tmp_path, monkeypatch):
+    node, _ = manager
+    S = node.Status
+    recorder = SimpleNamespace(pid=1, poll=lambda: None)
+    monkeypatch.setattr(session_module, "bring_up_can", lambda interface: None)
+    monkeypatch.setattr(session_module.subprocess, "Popen", lambda args, **kwargs: recorder)
+    monkeypatch.setattr(session_module, "terminate", lambda process, *_: None)
+    monkeypatch.delenv("BAG_ROOT", raising=False)
+    command(node, "CONFIGURE", mode="robot", trailer=False, imu_port=robot_config(tmp_path).imu_port)
+    assert command(node, "RECORD_SENSORS").accepted and node.state() == S.RECORDING
+    assert not command(node, "ENGAGE").accepted
+    feedback(node, "LiDAR", "IMU")
+    assert node.sensor_states() == [S.SENSOR_OK, S.SENSOR_OK, S.SENSOR_WAITING]
+    (node.session.log_dir / "record.log").write_text("Recording to bag\n")
+    node._tick()
+    assert node.session.recording and node.message.startswith("Recording to rosbags/mapping_")
+    bag = node.session.recording_path
+    bag.mkdir(parents=True)
+    (bag / "metadata.yaml").touch()
+    assert command(node, "STOP_RECORDING").accepted
+    assert node.state() == S.IDLE and node.message.startswith(f"Saved rosbags/{bag.name}")
+
+    command(node, "RECORD_SENSORS")
+    (node.session.log_dir / "record.log").write_text(
+        "No sample on /rslidar_points.\nFlushing recording; please wait...\n")
+    recorder.poll = lambda: 1
+    node._tick()
+    node._worker.join()
+    assert node.state() == S.IDLE and node.message == "Recording stopped: No sample on /rslidar_points."
+
+
+def fake_map_script(root, lines):
+    script = root / "scripts/map.sh"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text("#!/usr/bin/env bash\n" + lines)
+    script.chmod(0o755)
+
+
+def recording(root, name, lidar=True):
+    bag = root / "rosbags" / name
+    bag.mkdir(parents=True)
+    (bag / "metadata.yaml").write_text("type: sensor_msgs/msg/PointCloud2\n" if lidar else "type: sensor_msgs/msg/Imu\n")
+    return bag
+
+
+def test_maps_are_made_from_recordings_with_lidar(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.delenv("BAG_ROOT", raising=False)
+    old, new = recording(tmp_path, "mapping_old"), recording(tmp_path, "mapping_new")
+    recording(tmp_path, "run_1_simulation_planner", lidar=False)
+    os.utime(old / "metadata.yaml", (1, 1))
+    assert mapping_bags(tmp_path) == ["mapping_new", "mapping_old"]
+    fake_map_script(tmp_path, 'echo "$@" > "$0.args"\necho "LiDAR registration: 3 scans"\n'
+                              'mkdir -p "$(dirname "$0")/../maps/generated/$3"\n'
+                              'touch "$(dirname "$0")/../maps/generated/$3/pointcloud_map.pcd"\n')
+    maker = MapMaker(tmp_path, "mapping_new", trailer=True)
+    assert maker.run().startswith("Map ready: generated/mapping_new") and maker.created
+    assert (tmp_path / "scripts/map.sh.args").read_text().split() == ["create", str(new), "mapping_new", "--trailer"]
+    fake_map_script(tmp_path, 'echo "Mapping failed: missing IMU or wheel topic"\nexit 1\n')
+    maker = MapMaker(tmp_path, "mapping_old", trailer=False)
+    assert maker.run() == "Mapping failed: missing IMU or wheel topic" and not maker.created
+
+
+def test_manager_makes_a_map_and_selects_it(manager, tmp_path, monkeypatch):
+    node, _ = manager
+    monkeypatch.delenv("BAG_ROOT", raising=False)
+    recording(tmp_path, "mapping_1")
+    fake_map_script(tmp_path, 'sleep 0.3\nmkdir -p "$(dirname "$0")/../maps/generated/$3"\n'
+                              'touch "$(dirname "$0")/../maps/generated/$3/pointcloud_map.pcd"\n')
+    assert "No recording" in command(node, "MAKE_MAP", bag="mapping_2").message
+    assert command(node, "MAKE_MAP", bag="mapping_1").accepted and node.state() == node.Status.MAPPING
+    assert "Making a map" in command(node, "START").message
+    node._tasker.join()
+    assert node.state() == node.Status.IDLE and node.config.map_name == "generated/mapping_1"
+    assert "generated/mapping_1" in node.maps and node.message.startswith("Map ready")
+    assert "already exists" in command(node, "MAKE_MAP", bag="mapping_1").message
+
+
+def test_manager_reports_goals_and_planner_progress(manager):
+    node, _ = manager
+    goal = SimpleNamespace(pose=SimpleNamespace(position=SimpleNamespace(x=3.24, y=-1.0)))
+    node._goal(goal)
+    assert node.message == "Choose a setup, then Start."  # nothing running: ignored
+    command(node, "START")
+    node._goal(goal)
+    assert "Engage, then set the goal again" in node.message
+    node._planner_status(SimpleNamespace(data="idle: waiting for a goal"))
+    assert node.message.startswith("Goal")  # no planner runs before Engage
+    feedback(node, "Pose", "Steering", "Hitch angle")
+    command(node, "ENGAGE")
+    node._goal(goal)
+    assert node.message == "Goal (3.2, -1.0) received: planning…"
+    node._planner_status(SimpleNamespace(data="segment 1/2 published"))
+    assert node.message == "Planner: segment 1/2 published"
+
+
+def test_nodes_just_stopped_get_time_to_leave_the_graph(manager, monkeypatch):
+    import agilex_bringup.session_node as node_module
+
+    node, _ = manager
+    monkeypatch.setattr(node_module, "GRAPH_SETTLE_S", 1.0)
+    graph = [["hunter_can"], []]
+    node.get_node_names = lambda: graph.pop(0) if len(graph) > 1 else graph[0]
+    assert command(node, "START").accepted and node.state() == node.Status.OBSERVING
+    command(node, "STOP")
+    node.get_node_names = lambda: ["hunter_can"]  # another session's driver
+    command(node, "START")
+    assert node.state() == node.Status.IDLE and node.message == "Stop the other session first: hunter_can"

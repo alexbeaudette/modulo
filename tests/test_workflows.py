@@ -19,22 +19,23 @@ def load(path, name):
 
 
 mapper = load(ROOT / "scripts/offline_map.py", "mapper")
+LAUNCHER = ROOT / "scripts/launch_terminals.sh"
 
 
 def test_mapping_launch_is_passive_and_has_no_planner():
-    output = subprocess.check_output([str(ROOT / "launch.sh"), "mapping", "--dry-run"], text=True)
+    output = subprocess.check_output([str(LAUNCHER), "mapping", "--dry-run"], text=True)
     assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "can", "lidar", "imu", "record"]
     assert "receive_only:=true" in output
 
 
 def test_sim_avoids_hardware_and_preserves_space_in_map_argument():
-    output = subprocess.check_output([str(ROOT / "launch.sh"), "sim", "--dry-run", "map:=/tmp/a map"], text=True)
+    output = subprocess.check_output([str(LAUNCHER), "sim", "--dry-run", "map:=/tmp/a map"], text=True)
     assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "sim", "planning", "control", "visualization"]
     assert "map:=/tmp/a\\ map" in output
 
 
 def test_launcher_rejects_profile_override():
-    result = subprocess.run([str(ROOT / "launch.sh"), "mapping", "--dry-run", "receive_only:=false"], capture_output=True)
+    result = subprocess.run([str(LAUNCHER), "mapping", "--dry-run", "receive_only:=false"], capture_output=True)
     assert result.returncode == 2
 
 
@@ -125,7 +126,7 @@ def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
     import time
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    shutil.copy(ROOT / "launch.sh", tmp_path / "launch.sh")
+    shutil.copy(LAUNCHER, scripts / "launch_terminals.sh")
     shutil.copy(ROOT / "scripts/terminal.sh", scripts / "terminal.sh")
     shutil.copy(ROOT / "scripts/terminal_layout.py", scripts / "terminal_layout.py")
     (scripts / "common.sh").write_text(
@@ -169,7 +170,7 @@ for child in children:
     executable.chmod(0o755)
     audit = tmp_path / "audit"
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", STACK_TEST_AUDIT=str(audit))
-    proc = subprocess.Popen([str(tmp_path / "launch.sh"), "mapping"], env=env,
+    proc = subprocess.Popen([str(scripts / "launch_terminals.sh"), "mapping"], env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 8
@@ -229,8 +230,8 @@ def test_one_command_record_waits_for_flush_then_creates_map(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     shutil.copy(ROOT / "scripts/map.sh", scripts / "map.sh")
-    (scripts / "common.sh").write_text(f'STACK_ROOT={str(tmp_path)!r}\nsource_ros() {{ :; }}\n')
-    launcher = tmp_path / "launch.sh"
+    (scripts / "common.sh").write_text(f'STACK_ROOT={str(tmp_path)!r}\nsource_ros() {{ :; }}\nsource_stack() {{ :; }}\n')
+    launcher = scripts / "launch_terminals.sh"
     launcher.write_text('#!/usr/bin/env bash\n'
         'trap \'mkdir -p "$AGILEX_BAG_PATH"; sleep 0.2; touch "$AGILEX_BAG_PATH/metadata.yaml"; '
         'echo flushed >> "$STACK_TEST_AUDIT"; exit 130\' INT\n'

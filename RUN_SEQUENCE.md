@@ -3,10 +3,13 @@
 Run these commands from the `agilex_stack` folder.
 Mapping uses the robot's existing RC remote.
 
-To drive the simulator or the robot from one window, run `./scripts/gui.sh`
-(or `./scripts/app.sh` for the lightweight version without RViz).
-See [The AgileX GUI](README.md#the-agilex-gui) for trailer selection, initial
-pose, goals, and the Start / Engage / Disengage / Stop sequence.
+Everything below can be done in the app: run `./launch.sh` (first time:
+`./scripts/setup.sh`) and choose **Robot**. Steps 2 to 4 are **Check sensors**,
+**Record rosbag** and **Make map** in its **Sensors and mapping** card
+(see [The AgileX app](README.md#the-agilex-app)). Driving to goals uses the
+Start / Engage / Disengage / Stop sequence in
+[The AgileX GUI](README.md#the-agilex-gui), which the app shares. The terminal
+commands below do the same steps without the app.
 
 ## 1. Connect the laptop
 
@@ -64,7 +67,7 @@ Map generation combines them afterward.
 ## Optional: record now, generate the map later
 
 ```bash
-./launch.sh mapping
+./scripts/launch_terminals.sh mapping
 ```
 
 Drive with the RC remote. Ctrl+C in the original terminal finishes recording.

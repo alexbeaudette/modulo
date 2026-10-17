@@ -6,10 +6,19 @@ robot or in a simulator. One folder, one colcon workspace, one launch file.
 It needs a ROS 2 install plus a few Python packages; its message interfaces
 are defined locally and it needs no other driving framework or workspace.
 
-For the simple laptop-to-robot procedure, see [RUN_SEQUENCE.md](RUN_SEQUENCE.md).
-To drive the simulator or the robot from one window, run `./scripts/gui.sh`
-(see [The AgileX GUI](#the-agilex-gui)), or `./scripts/app.sh` for the same
-controls in a lightweight window without RViz ([The AgileX app](#the-agilex-app)).
+## Quick start
+
+```bash
+./scripts/setup.sh   # first time only: dependencies, build and the offline mapper
+./launch.sh          # the AgileX app
+```
+
+The app does everything from one window: it drives the simulator or the robot,
+checks the sensors, records rosbags and makes maps ([The AgileX app](#the-agilex-app)).
+For the laptop-to-robot procedure, see [RUN_SEQUENCE.md](RUN_SEQUENCE.md).
+`./scripts/gui.sh` gives the same controls inside RViz ([The AgileX GUI](#the-agilex-gui)),
+and `./scripts/launch_terminals.sh` starts the stack in terminal panes without a GUI
+([Terminator launcher](#terminator-launcher)).
 Optional PS4/Xbox input checks and manual driving use
 `./scripts/gamepad.sh check` and `./scripts/gamepad.sh drive`.
 
@@ -78,7 +87,7 @@ One-time setup (dependencies, the small workspace build and offline mapper):
 
 ```bash
 cd agilex_stack
-./setup.sh mapping
+./scripts/setup.sh mapping
 ```
 
 Normal recording and map creation need **one command**:
@@ -96,7 +105,7 @@ The default IMU path is the stable USB ID from the working old launcher;
 use `IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run` if needed.
 Add `--trailer` if one was attached; this applies a conservative rear filter.
 
-To record only, use `./launch.sh mapping`. To map an existing bag:
+To record only, use `./scripts/launch_terminals.sh mapping`. To map an existing bag:
 
 ```bash
 ./scripts/map.sh create ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656 my_lab_map
@@ -141,13 +150,13 @@ Use `--symlink-install` (already set by the build helper) for Python/YAML edits.
 ## Terminator launcher
 
 ```bash
-./launch.sh                  # default: sensors, CAN receive-only
-./launch.sh mapping          # sensors + recorder
-./launch.sh sim              # TF, simulator, planner, controller, visualization
-./launch.sh robot            # full hardware driving stack
-./launch.sh sim trailer:=false
-./launch.sh robot joy:=true imu_port:=/dev/ttyUSB0
-./launch.sh mapping --dry-run # print each command, start nothing
+./scripts/launch_terminals.sh                   # default: sensors, CAN receive-only
+./scripts/launch_terminals.sh mapping           # sensors + recorder
+./scripts/launch_terminals.sh sim               # TF, simulator, planner, controller, visualization
+./scripts/launch_terminals.sh robot             # full hardware driving stack
+./scripts/launch_terminals.sh sim trailer:=false
+./scripts/launch_terminals.sh robot joy:=true imu_port:=/dev/ttyUSB0
+./scripts/launch_terminals.sh mapping --dry-run # print each command, start nothing
 ```
 
 The caller remains the supervisor: Ctrl+C there stops all managed processes.
@@ -187,6 +196,9 @@ goal preview; the MPC's predicted horizon is pink.*
 4. **Engage** starts the planner and controller. Then **Set goal**, or type a
    pose under **Exact**. Trailer goals are the trailer's rear axle; truck-only
    goals are the truck's rear axle. A translucent copy of the vehicle marks it.
+   The message under the buttons confirms the goal and then follows the
+   planner: planning, each segment, goal reached or why it stopped. A goal set
+   before **Engage** is not planned, and the message says so.
 5. **Disengage** stops the planner and controller and keeps observing; on the
    robot, CAN returns to receive-only. **Stop** ends the session.
 
@@ -208,9 +220,10 @@ process exits. These stops are software controls; the robot's physical
 e-stop stays independent. Closing RViz or pressing Ctrl+C in the terminal
 stops the session. Change the setup only while stopped.
 
-Do not run `./launch.sh` alongside a GUI session. Robot mode expects CAN to be
-up (`./scripts/can_up.sh can0`) and the IMU port to be accessible. RViz started
-by `./launch.sh` shows the same model and dashboard but no session controls.
+Do not run `./scripts/launch_terminals.sh` alongside a GUI session. Robot mode
+brings CAN up if it is down (asking for your password in a dialog) and expects
+the IMU port to be accessible. RViz started by `./scripts/launch_terminals.sh`
+shows the same model and dashboard but no session controls.
 RViz uses the computer's own graphics driver. If a machine's GPU misbehaves,
 `./scripts/gui.sh rviz_rendering:=software` falls back to Mesa's software
 renderer, which is slower and flickers under Wayland. Physical experiment
@@ -219,7 +232,7 @@ operation still needs validation at the lab.
 ## The AgileX app
 
 ```bash
-./scripts/app.sh
+./launch.sh
 ```
 
 The same panel and session as the [GUI](#the-agilex-gui), beside a fast
@@ -236,6 +249,24 @@ Disengage and Stop, the feedback watchdog, recording and logs.
 - **View.** While idle the whole map is shown; a session starts with the view
   following the vehicle, about 14 m across. **Fit map** and **Center** switch
   between the two, and the layer chips hide or show each layer.
+- **Sensors and mapping** (Robot only), with no session running:
+  1. **Check sensors** runs the hardware check (`./scripts/test_hardware.sh all`).
+     Each chip turns green once its sensor sends data, red if it stays silent,
+     and **Logs** opens the drivers' output.
+  2. **Record rosbag** starts the LiDAR, IMU and CAN (receive-only) and records
+     them, as `./scripts/launch_terminals.sh mapping` does. Recording starts
+     once all three send data. The view then shows the live LiDAR around the
+     vehicle, since there is no map yet. Drive with the RC remote, then press **Stop** to save the
+     bag to `rosbags/mapping_<time>/`.
+  3. **Make map** makes `maps/generated/<recording>/` from the recording chosen
+     beside it, as `./scripts/map.sh create` does (with `--trailer` when
+     **Trailer** is on). It takes a few minutes, then selects the new map under
+     **Map** and draws it. Recordings made in a terminal are listed too.
+
+  During a robot session the chips show the sensors live.
+
+If CAN is down, **Start**, **Check sensors** and **Record rosbag** bring it up at
+500 kbit/s and ask for your password in a dialog.
 
 It needs Qt for Python (PySide6, or PyQt5 on Ubuntu 22.04), which
 `./scripts/install_deps.sh sim` installs. Closing the window or Ctrl+C in the
@@ -380,7 +411,7 @@ an incompatible trailer/controller combination is rejected before startup.
 Only the selected controller launches. For example:
 
 ```bash
-./launch.sh sim trailer:=false controller:=truck_mpc planner:=straight_line_planner
+./scripts/launch_terminals.sh sim trailer:=false controller:=truck_mpc planner:=straight_line_planner
 ```
 
 

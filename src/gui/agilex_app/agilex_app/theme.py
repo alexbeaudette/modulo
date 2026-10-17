@@ -40,6 +40,11 @@ STYLESHEET = """
 QMainWindow, QSplitter { background: #16181d; }
 QToolTip { background: #1f232b; color: #e6e9ef; border: 1px solid #323844; padding: 4px; }
 #AgilexPanel { background: #16181d; }
+#panelScroll QScrollBar:vertical { background: #16181d; width: 8px; margin: 0; }
+#panelScroll QScrollBar::handle:vertical { background: #323844; border-radius: 4px; min-height: 32px; }
+#panelScroll QScrollBar::handle:vertical:hover { background: #4a5262; }
+#panelScroll QScrollBar::add-line:vertical, #panelScroll QScrollBar::sub-line:vertical { height: 0; }
+#panelScroll QScrollBar::add-page:vertical, #panelScroll QScrollBar::sub-page:vertical { background: none; }
 #AgilexPanel QLabel { color: #e6e9ef; background: transparent; }
 #AgilexPanel QLabel#muted { color: #8b93a3; }
 #AgilexPanel QLabel#title { font-size: 13pt; font-weight: 700; }
@@ -83,7 +88,8 @@ QToolTip { background: #1f232b; color: #e6e9ef; border: 1px solid #323844; paddi
 #AgilexPanel QPushButton#danger:disabled { color: #5d6573; border-color: #2b303a; }
 #AgilexPanel QPushButton#record, #AgilexPanel QPushButton#small { padding: 2px 8px; font-size: 8pt;
   border-radius: 9px; min-height: 14px; }
-#AgilexPanel QPushButton#record:checked { color: #f04f5f; border-color: #6a2a33; background: rgba(240, 79, 95, 0.12); }
+#AgilexPanel QPushButton#record:checked, #AgilexPanel QPushButton#recordSensors:checked {
+  color: #f04f5f; border-color: #6a2a33; background: rgba(240, 79, 95, 0.12); }
 
 #AgilexPanel QFrame#segmented { background: #282d37; border: 1px solid #353b47; border-radius: 8px; }
 #AgilexPanel QFrame#segmented QPushButton { background: transparent; border: none; border-radius: 6px;

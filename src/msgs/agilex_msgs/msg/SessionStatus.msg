@@ -5,6 +5,9 @@ uint8 STARTING = 1
 uint8 OBSERVING = 2   # vehicle or simulator, localization and display; motion disabled
 uint8 ENGAGED = 3     # planner and controller running
 uint8 STOPPING = 4
+uint8 CHECKING = 5    # checking the robot's sensors (scripts/test_hardware.sh)
+uint8 RECORDING = 6   # recording the robot's sensors (as ./launch.sh mapping); motion disabled
+uint8 MAPPING = 7     # making a map from a recording (scripts/map.sh create)
 
 builtin_interfaces/Time stamp
 uint8 state
@@ -34,3 +37,12 @@ bool ready
 bool recording
 string recording_path
 string log_dir
+
+# The robot's sensors: live while they run, otherwise the last check
+uint8 SENSOR_UNKNOWN = 0
+uint8 SENSOR_WAITING = 1      # being checked, or started and not heard from yet
+uint8 SENSOR_OK = 2
+uint8 SENSOR_FAILED = 3
+string[] sensors              # LiDAR, IMU, CAN
+uint8[] sensor_states
+string[] bags                 # recordings under rosbags/ a map can be made from, newest first

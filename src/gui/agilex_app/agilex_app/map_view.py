@@ -18,6 +18,7 @@ from .qt import QtCore, QtGui, QtWidgets, Signal, event_position
 LAYERS = ("Map", "LiDAR", "Vehicle", "Goal", "Paths", "MPC", "Debug")
 RASTER = 0.05            # [m] map cloud cell
 FRAME_WIDTH = 14.0       # [m] across the view when framing the vehicle
+SCAN_WIDTH = 30.0        # [m] across the live scan while recording
 DEBUG_TOPICS = ("/planner/markers", "/planning/hybrid_astar/markers")
 
 
@@ -108,6 +109,7 @@ class MapView(QtWidgets.QWidget):
         self.trailer = True
         self.show_vehicle = True
         self.show_goal = False
+        self.frame = "map"               # base_link while recording: the scan around the vehicle, no map yet
         self.layers = dict.fromkeys(LAYERS, True)
         self.tool = ""
         self._anchor = self._cursor = None
@@ -140,6 +142,17 @@ class MapView(QtWidgets.QWidget):
         self.setCursor(QtCore.Qt.CrossCursor if self.tool else QtCore.Qt.ArrowCursor)
         self.toolChanged.emit(self.tool)
         self.setFocus()
+        self.update()
+
+    def set_frame(self, frame):
+        """Draw the map ("map"), or only the live LiDAR around the vehicle ("base_link")."""
+        if frame == self.frame:
+            return
+        self.frame = frame
+        self.set_follow(False)
+        if frame == "base_link":
+            self.center = np.array([0.4, 0.0])
+            self.scale = max(self.width(), 400) / SCAN_WIDTH
         self.update()
 
     def frame_vehicle(self):
@@ -226,6 +239,18 @@ class MapView(QtWidgets.QWidget):
         painter.setTransform(self.world_transform())
         low, high = self.visible_rect()
         self._grid(painter, low, high)
+        if self.frame != "map":
+            if self.layers["LiDAR"]:
+                self._lidar(painter)
+            self._vehicle_marker(painter)
+        else:
+            self._map_layers(painter)
+        self._tool_arrow(painter)
+        painter.resetTransform()
+        self._overlay(painter)
+        painter.end()
+
+    def _map_layers(self, painter):
         if self.layers["Map"]:
             self._lanelets(painter, areas=True)
             if self._map_image is not None:
@@ -247,10 +272,6 @@ class MapView(QtWidgets.QWidget):
             self._markers(painter, ("/viz/vehicle",))
         if self.layers["MPC"]:
             self._path(painter, "prediction", theme.PREDICTION, 4.0)
-        self._tool_arrow(painter)
-        painter.resetTransform()
-        self._overlay(painter)
-        painter.end()
 
     def _grid(self, painter, low, high):
         step = 1.0 if self.scale >= 18 else 5.0
@@ -288,12 +309,19 @@ class MapView(QtWidgets.QWidget):
         if not self.bridge.lidar.fresh(1.0):
             return
         frame, points = self.bridge.lidar.value
-        transform = self.bridge.transform("map", frame)
+        transform = self.bridge.transform(self.frame, frame)
         if transform is None or not len(points):
             return
         xy = points @ transform[:2, :3].T + transform[:2, 3]
         painter.setPen(pen("#ffffff", 2.0, 140))
         painter.drawPoints(polygon(xy))
+
+    def _vehicle_marker(self, painter):
+        """The truck's rear axle (base_link) and heading, where the live scan is centred."""
+        painter.setPen(pen(theme.ACCENT, 2.0))
+        painter.setBrush(theme.color(theme.ACCENT, 70))
+        painter.drawPolygon(polygon([(1.0, 0.0), (-0.15, 0.37), (0.1, 0.0), (-0.15, -0.37)]))
+        painter.setBrush(QtCore.Qt.NoBrush)
 
     def _model(self, painter, role, prefix, alpha):
         entry = self._models.get(role)
@@ -385,9 +413,18 @@ class MapView(QtWidgets.QWidget):
                 ": press at the position, drag towards the heading. Esc cancels."
             painter.setPen(theme.color(theme.TEXT))
             painter.drawText(QtCore.QRectF(0, 12, self.width(), 24), QtCore.Qt.AlignHCenter, text)
-        if self._map_image is None and not self._ways:
+        hint = ""
+        if self.frame != "map":
             painter.setPen(theme.color(theme.MUTED))
-            painter.drawText(self.rect(), QtCore.Qt.AlignCenter, "Choose a setup and press Start to load the map.")
+            painter.drawText(QtCore.QRectF(0, 12, self.width(), 24), QtCore.Qt.AlignHCenter,
+                             "Live LiDAR around the vehicle. The map is made from the recording afterwards.")
+            if not self.bridge.lidar.fresh(1.0):
+                hint = "Waiting for the LiDAR…"
+        elif self._map_image is None and not self._ways:
+            hint = "Choose a setup and press Start to load the map."
+        if hint:
+            painter.setPen(theme.color(theme.MUTED))
+            painter.drawText(self.rect(), QtCore.Qt.AlignCenter, hint)
 
     # ------------------------------------------------------------ mouse
 

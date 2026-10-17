@@ -11,11 +11,11 @@ From the workspace root; these scripts source ROS and the workspace:
 
 ```bash
 ./scripts/build.sh controller
-./launch.sh sim trailer:=true controller:=truck_trailer_mpc
+./scripts/launch_terminals.sh sim trailer:=true controller:=truck_trailer_mpc
 ./scripts/test_software.sh controller
 ```
 
-For the robot, use `./launch.sh robot trailer:=true`. To run only the controller
+For the robot, use `./scripts/launch_terminals.sh robot trailer:=true`. To run only the controller
 with its inputs supplied by other processes:
 
 ```bash

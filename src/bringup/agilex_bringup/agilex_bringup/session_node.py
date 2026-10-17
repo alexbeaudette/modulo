@@ -1,7 +1,7 @@
 """GUI session manager: owns one simulation or robot session and its window.
 
     ./scripts/gui.sh [--headless] [rviz_rendering:=auto|hardware|software]   RViz with the AgileX panel
-    ./scripts/app.sh                                                          the AgileX app (no RViz)
+    ./launch.sh                                                          the AgileX app (no RViz)
 
 The AgileX panel (in RViz or in the app) is the client:
     /agilex/session/command  agilex_msgs/srv/SessionCommand
@@ -11,6 +11,11 @@ The manager also runs the motion watchdog. While engaged it requires fresh pose
 and steering feedback, plus the hitch angle with a trailer and LiDAR/IMU on the
 robot; when any goes stale, or a session process exits, it commands zero speed
 and stops the planner and controller. Closing RViz or Ctrl+C stops the session.
+
+With no session running it also checks the robot's sensors (scripts/test_hardware.sh),
+records them (as ./scripts/launch_terminals.sh mapping, with scripts/record_bag.sh) and makes a map from
+a recording (scripts/map.sh create). While engaged it reports each goal and the planner's
+status in its message, so either panel shows that planning has started.
 """
 from copy import deepcopy
 import math
@@ -25,13 +30,16 @@ import time
 import rclpy
 from rclpy.node import Node
 
-from .session import CONTROLLERS, DEFAULT_MAP, PLANNERS, Session, SessionConfig, controller_options, \
-    map_names, planner_options, terminate
+from .session import CONTROLLERS, DEFAULT_MAP, PLANNERS, SENSORS, MapMaker, SensorCheck, Session, \
+    SessionConfig, controller_options, map_names, mapping_bags, planner_options, terminate
 
 STATUS_PERIOD_S = 0.25
 STALE_AFTER_S = 0.5
 ENGAGE_GRACE_S = 2.0
-# Nodes of a session this manager did not start (another GUI or ./launch.sh).
+FILES_PERIOD_S = 5.0   # rescan maps/ and rosbags/
+GRAPH_SETTLE_S = 5.0   # stopped nodes can stay in the ROS graph this long
+PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status")
+# Nodes of a session this manager did not start (another GUI or ./scripts/launch_terminals.sh).
 FOREIGN_NODES = {"hunter_can", "agilex_sim", "planner", "localization", "truck_mpc",
                  "truck_trailer_mpc", "agilex_viz"}
 
@@ -39,15 +47,19 @@ FOREIGN_NODES = {"hunter_can", "agilex_sim", "planner", "localization", "truck_m
 class SessionManager(Node):
     def __init__(self, root, session=None):
         super().__init__("agilex_session")
-        from agilex_msgs.msg import Control, SessionStatus, SteeringReport, TrailerState
+        from agilex_msgs.msg import Control, SessionStatus, SteeringReport, TrailerState, VelocityReport
         from agilex_msgs.srv import SessionCommand
+        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
         from nav_msgs.msg import Odometry
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import Imu, PointCloud2
+        from std_msgs.msg import String
 
         self.root = Path(root)
         self.session = session or Session(root)
         self.maps = map_names(self.root)
+        self.bags = mapping_bags(self.root)
+        self._files_s = time.monotonic()
         self.config = SessionConfig(map_name=DEFAULT_MAP if DEFAULT_MAP in self.maps or not self.maps
                                     else self.maps[0])
         self.busy = self.stopping = False
@@ -55,6 +67,9 @@ class SessionManager(Node):
         self.seen = {}
         self._worker = None
         self._saver = None  # flushes a finished recording without blocking other commands
+        self.check = None   # the running or last sensor check, until a session starts
+        self.task = None    # the running or last sensor check or map creation
+        self._tasker = None
         self._last_status = None
         self._last_status_s = -math.inf
         self.Status, self.Command, self.Control = SessionStatus, SessionCommand, Control
@@ -74,6 +89,13 @@ class SessionManager(Node):
         self.create_subscription(PointCloud2, "/rslidar_points",
                                  lambda msg: self._seen("LiDAR", msg.width * msg.height > 0),
                                  qos_profile_sensor_data)
+        self.create_subscription(VelocityReport, "/vehicle/status/velocity_status",
+                                 lambda msg: self._seen("CAN", math.isfinite(msg.longitudinal_velocity)),
+                                 qos_profile_sensor_data)
+        self.create_subscription(PoseStamped, "/planning/mission_planning/goal", self._goal, 1)
+        self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self._initial_pose, 1)
+        for topic in PLANNER_STATUS:
+            self.create_subscription(String, topic, self._planner_status, latched)
         self.create_timer(0.05, self._tick)
 
     # ------------------------------------------------------------ feedback
@@ -88,6 +110,25 @@ class SessionManager(Node):
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         values = (p.x, p.y, q.z, q.w, msg.twist.twist.linear.x)
         self._seen("Pose", msg.header.frame_id == "map" and all(map(math.isfinite, values)))
+
+    def _observing(self):
+        return bool(self.session.processes) and not self.session.sensor_recording and not self.busy
+
+    def _goal(self, msg):
+        if not self._observing():
+            return
+        where = f"({msg.pose.position.x:.1f}, {msg.pose.position.y:.1f})"
+        self.message = f"Goal {where} received: planning…" if self.session.motion else \
+            f"Goal {where} not planned: the planner starts with Engage. Engage, then set the goal again."
+
+    def _initial_pose(self, msg):
+        if self._observing():
+            self.message = "Initial pose set: localization is matching the LiDAR to the map…" \
+                if self.session.config.mode == "robot" else "Initial pose set."
+
+    def _planner_status(self, msg):
+        if self._observing() and self.session.motion and msg.data:
+            self.message = "Planner: " + msg.data
 
     def fresh(self, name):
         return time.monotonic() - self.seen.get(name, -math.inf) < STALE_AFTER_S
@@ -126,26 +167,57 @@ class SessionManager(Node):
         active = bool(self.session.processes)
         if self.busy:
             raise RuntimeError("Busy; wait for the current step to finish")
+        if self._task_running():
+            checking = isinstance(self.task, SensorCheck)
+            if request.command != C.STOP:
+                raise RuntimeError(("Checking the sensors" if checking else "Making a map") +
+                                   "; wait for the result or press Stop")
+            threading.Thread(target=self.task.stop).start()  # its processes take a few seconds to stop
+            return "Stopping…"
         if request.command == C.CONFIGURE:
             if active:
                 raise RuntimeError("Stop the session before changing the setup")
             self.config = self.config.updated(
                 mode=request.mode, trailer=request.trailer, map_name=request.map, planner=request.planner,
                 controller=request.controller, can_interface=request.can_interface, imu_port=request.imu_port)
+            self._refresh_files()
             self.message = "Ready to start." if self.config.map_name in self.maps else \
                 f"Map {self.config.map_name} not found under maps/."
             return self.message
         if request.command == C.START:
-            if active:
-                raise RuntimeError("A session is already running")
-            conflicts = FOREIGN_NODES & set(self.get_node_names())
-            if conflicts:
-                raise RuntimeError("Stop the other session first: " + ", ".join(sorted(conflicts)))
+            self._check_idle()
             self.seen.clear()
+            self.check = None
             config = self.config
-            return self._work(lambda: self.session.start(config), "Observing: set the initial pose, then Engage.")
+            return self._work(lambda: self._wait_for_others() or self.session.start(config),
+                              "Observing: set the initial pose, then Engage.")
+        if request.command == C.CHECK_SENSORS:
+            self._check_idle(robot=True)
+            self.check = SensorCheck(self.root, self.config)
+            return self._start_task(self.check, "Checking the LiDAR, IMU and CAN…", before=self._wait_for_others)
+        if request.command == C.MAKE_MAP:
+            self._check_idle()
+            self._refresh_files()
+            if request.bag not in self.bags:
+                raise RuntimeError(f"No recording {request.bag!r} with LiDAR under rosbags/")
+            maker = MapMaker(self.root, request.bag, self.config.trailer)
+            if (self.root / "maps" / maker.map_name).exists():
+                raise RuntimeError(f"{maker.map_name} already exists; choose it under Map")
+
+            def done():
+                self._refresh_files()
+                if maker.created:
+                    self.config = self.config.updated(map_name=maker.map_name)
+            return self._start_task(maker, f"Making the map from {request.bag}; this takes a few minutes…", done)
+        if request.command == C.RECORD_SENSORS:
+            self._check_idle(robot=True)
+            self.seen.clear()
+            self.check = None
+            config = self.config
+            return self._work(lambda: self._wait_for_others() or self.session.record_sensors(config),
+                              "Starting the sensors; recording begins once all three send data.")
         if request.command == C.ENGAGE:
-            if not active or self.session.motion:
+            if not active or self.session.motion or self.session.sensor_recording:
                 raise RuntimeError("Start a session first")
             if not self.ready():
                 raise RuntimeError("Waiting for feedback: " + ", ".join(self._missing()))
@@ -157,6 +229,8 @@ class SessionManager(Node):
         if request.command == C.STOP:
             if not active:
                 raise RuntimeError("No session is running")
+            if self.session.sensor_recording:
+                return self._stop_sensor_recording()
             return self._work(self.session.stop, "Stopped.", stopping=True)
         if request.command == C.RECORD:
             if self._saving():
@@ -167,6 +241,8 @@ class SessionManager(Node):
         if request.command == C.STOP_RECORDING:
             if self.session.recorder is None or self._saving():
                 raise RuntimeError("Not recording")
+            if self.session.sensor_recording:
+                return self._stop_sensor_recording()
             path = self._short(self.session.recording_path)
 
             def save():
@@ -178,8 +254,60 @@ class SessionManager(Node):
             return self.message
         raise RuntimeError(f"Unknown command {request.command}")
 
+    def _check_idle(self, robot=False):
+        if self.session.processes:
+            raise RuntimeError("Stop the session first")
+        if robot and self.config.mode != "robot":
+            raise RuntimeError("Choose Robot first")
+
+    def _wait_for_others(self):
+        """Raise if another session runs. Nodes this manager just stopped can linger in the graph a while."""
+        deadline = time.monotonic() + GRAPH_SETTLE_S
+        while conflicts := FOREIGN_NODES & set(self.get_node_names()):
+            if time.monotonic() > deadline:
+                raise RuntimeError("Stop the other session first: " + ", ".join(sorted(conflicts)))
+            time.sleep(0.5)
+
+    def _stop_sensor_recording(self):
+        """Flush the bag, then stop the sensors."""
+        path = self.session.recording_path
+
+        def stop():
+            self.session.stop()
+            self._refresh_files()
+            if not (path / "metadata.yaml").exists():
+                raise RuntimeError(f"Stopped; no bag was saved ({self.session.recording_problem()})")
+        return self._work(stop, f"Saved {self._short(path)}. Press Make map to make a map from it.",
+                          stopping=True)
+
     def _saving(self):
         return self._saver is not None and self._saver.is_alive()
+
+    def _task_running(self):
+        return self._tasker is not None and self._tasker.is_alive()
+
+    def _start_task(self, task, message, done=lambda: None, before=lambda: None):
+        """Run a sensor check or map creation in the background; its summary becomes the message."""
+        self.task = task
+        self.session.log_dir = task.log_dir
+
+        def run():
+            try:
+                before()
+                self.message = task.run()
+            except Exception as error:
+                self.message = str(error)
+                if task is self.check:
+                    self.check = None  # no results to show
+            done()
+        self._tasker = threading.Thread(target=run)
+        self._tasker.start()
+        self.message = message
+        return message
+
+    def _refresh_files(self):
+        self.maps, self.bags = map_names(self.root), mapping_bags(self.root)
+        self._files_s = time.monotonic()
 
     def _short(self, path):
         path = Path(path)
@@ -221,19 +349,44 @@ class SessionManager(Node):
             self.stop_command()
             stale = "Motion stopped: stale feedback (" + ", ".join(self._missing()) + ")"
             self._work(session.stop_motion, stale, stopping=True)
-        if (session.recorder is not None and session.recorder.poll() is not None
-                and not self.busy and not self._saving()):
-            session.recorder = None
-            self.message = f"Recording stopped unexpectedly; see {session.log_dir / 'record.log'}"
+        if session.recorder is not None and not self.busy and not self._saving():
+            if session.recorder.poll() is not None:
+                if session.sensor_recording:
+                    # Nothing left to record for: stop the sensors too.
+                    self._work(session.stop, f"Recording stopped: {session.recording_problem()}", stopping=True)
+                else:
+                    session.recorder = None
+                    self.message = f"Recording stopped unexpectedly; see {session.log_dir / 'record.log'}"
+            elif session.poll_recording():
+                self.message = (f"Recording to {self._short(session.recording_path)}. "
+                                "Drive with the RC remote, then press Stop.")
+        if isinstance(self.task, MapMaker) and self._task_running() and self.task.progress:
+            self.message = f"Making the map from {self.task.bag.name}: {self.task.progress}"
+        if time.monotonic() - self._files_s > FILES_PERIOD_S and not self.busy:
+            self._refresh_files()
         self.publish_status()
 
     def state(self):
         S = self.Status
         if self.busy:
             return S.STOPPING if self.stopping else S.STARTING
+        if self._task_running():
+            return S.CHECKING if isinstance(self.task, SensorCheck) else S.MAPPING
         if self.session.processes:
+            if self.session.sensor_recording:
+                return S.RECORDING
             return S.ENGAGED if self.session.motion else S.OBSERVING
         return S.IDLE
+
+    def sensor_states(self):
+        """Live while the robot's sensors run, otherwise the last check."""
+        S = self.Status
+        codes = {"": S.SENSOR_UNKNOWN, "waiting": S.SENSOR_WAITING, "ok": S.SENSOR_OK, "failed": S.SENSOR_FAILED}
+        if self.session.processes and self.session.config.mode == "robot":
+            return [S.SENSOR_OK if self.fresh(name) else S.SENSOR_FAILED if name in self.seen else S.SENSOR_WAITING
+                    for name in SENSORS.values()]
+        results = self.check.results if self.check is not None else {}
+        return [codes[results.get(name, "")] for name in SENSORS.values()]
 
     def publish_status(self, force=False):
         config = self.session.config if self.session.processes else self.config
@@ -250,9 +403,12 @@ class SessionManager(Node):
         msg.feedback = self.required_feedback(config)
         msg.feedback_fresh = [self.fresh(name) for name in msg.feedback]
         msg.ready = all(msg.feedback_fresh)
-        msg.recording = self.session.recorder is not None
+        msg.recording = self.session.recording
         msg.recording_path = str(self.session.recording_path or "")
         msg.log_dir = str(self.session.log_dir or "")
+        msg.sensors = list(SENSORS.values())
+        msg.sensor_states = self.sensor_states()
+        msg.bags = self.bags
         now = time.monotonic()
         if force or msg != self._last_status or now - self._last_status_s >= STATUS_PERIOD_S:
             self._last_status, self._last_status_s = msg, now
@@ -262,7 +418,9 @@ class SessionManager(Node):
 
     def shutdown(self):
         """Finish any step in progress, then stop everything this manager started."""
-        for thread in (self._worker, self._saver):
+        if self._task_running():
+            self.task.stop()
+        for thread in (self._worker, self._saver, self._tasker):
             if thread is not None:
                 thread.join()
         if self.session.processes or self.session.recorder:

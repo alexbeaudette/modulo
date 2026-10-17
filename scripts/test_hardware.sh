@@ -2,23 +2,20 @@
 # Start only the requested driver(s), collect bounded samples, then stop.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
-target=${1:-all}
-[[ $# -eq 0 ]] || shift
-case "$target" in
-  all) components=(can imu lidar) ;;
-  lidar|imu|can) components=("$target") ;;
-  --help|-h) echo "Usage: $0 [all|lidar|imu|can] [imu_port:=... can_interface:=...]"; exit 0 ;;
-  *) echo "Unknown check: $target" >&2; exit 2 ;;
-esac
 imu=${IMU_PORT:-/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0}
 can=${CAN_INTERFACE:-can0}
+components=()
 for arg in "$@"; do
   case "$arg" in
+    all) components+=(can imu lidar) ;;
+    lidar|imu|can) components+=("$arg") ;;
     imu_port:=*) imu=${arg#*:=} ;;
     can_interface:=*) can=${arg#*:=} ;;
+    --help|-h) echo "Usage: $0 [all | lidar imu can ...] [imu_port:=... can_interface:=...]"; exit 0 ;;
     *) echo "Unsupported check argument: $arg" >&2; exit 2 ;;
   esac
 done
+[[ ${#components[@]} -gt 0 ]] || components=(can imu lidar)
 source_stack
 pids=()
 cleanup() {

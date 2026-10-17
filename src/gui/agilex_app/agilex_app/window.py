@@ -1,6 +1,6 @@
 """The AgileX app window: the AgileX panel beside a top-down map, without RViz.
 
-Start it with ./scripts/app.sh, which runs the GUI session manager and this
+Start it with ./launch.sh, which runs the GUI session manager and this
 window; closing the window stops the session, as closing RViz does for
 ./scripts/gui.sh. Run alone (python3 -m agilex_app), it shows the vehicle and
 dashboard of a session started elsewhere.
@@ -12,7 +12,7 @@ import rclpy
 
 from . import theme
 from .map_view import MapView
-from .panel import Panel
+from .panel import RECORDING, Panel
 from .qt import BINDING, QtCore, QtWidgets
 from .ros import RosBridge
 
@@ -42,6 +42,8 @@ class Window(QtWidgets.QMainWindow):
 
     def _refresh_panel(self):
         self.panel.refresh()
+        # A sensor recording has no map or localization yet: show the scan around the vehicle.
+        self.view.set_frame("base_link" if self.panel.connected and self.panel.state == RECORDING else "map")
         # Frame the vehicle whenever a session starts, as the RViz panel does.
         if self.panel.connected and self.panel.state == 2 and self._previous_state <= 1:
             self.view.frame_vehicle()

@@ -135,7 +135,7 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     assert panel.state_chip.text() == "Offline"
     assert not panel.setup.isVisible() and not panel.actions.isVisible()
     assert panel.speed.text() == "0.30" and panel.direction.text() == "Reverse"
-    assert "./scripts/app.sh" in panel.message.text() + panel.message.toolTip()
+    assert "./launch.sh" in panel.message.text() + panel.message.toolTip()
     panel.bridge.status.set(SimpleNamespace(
         state=0, ready=False, message="Ready to start.", mode="simulation", trailer=False,
         map="lab", planner="truck_hybrid_astar", controller="truck_mpc", can_interface="can0",
@@ -148,3 +148,73 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     assert panel.planner_box.currentData() == "truck_hybrid_astar" and not panel.hitch_row.isVisible()
     panel.primary.click()
     assert bridge.sent[-1][0] == "START"
+
+
+def test_sensors_card_checks_and_records_the_robot_sensors(app):
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    status = SimpleNamespace(
+        state=0, ready=False, message="", mode="robot", trailer=False, map="lab", planner="truck_hybrid_astar",
+        controller="truck_mpc", can_interface="can0", imu_port="/dev/ttyUSB0", maps=["lab"],
+        planners=["truck_hybrid_astar"], planner_labels=["Truck parking (Hybrid A*)"], controllers=["truck_mpc"],
+        controller_labels=["Truck MPC"], feedback=["Pose", "Steering", "LiDAR", "IMU"],
+        feedback_fresh=[False] * 4, recording=False, log_dir="", sensors=["LiDAR", "IMU", "CAN"],
+        sensor_states=[2, 3, 0], bags=[])
+    bridge.status.set(status)
+    panel.refresh()
+    assert panel.sensors_card.isVisible()
+    assert (panel.check_sensors.text(), panel.record_sensors.text()) == ("Check sensors", "●  Record rosbag")
+    assert not panel.make_map.isEnabled() and panel.bag_box.currentText() == "No recordings yet"
+    assert [(chip.text(), chip.property("tone")) for chip in panel.sensor_chips] == \
+        [("LiDAR", "good"), ("IMU", "bad"), ("CAN", "")]
+    panel.check_sensors.click()
+    assert bridge.sent[-1][0] == "CHECK_SENSORS"
+    bridge.status.set(SimpleNamespace(**{**vars(status), "state": 5}))
+    panel.refresh()
+    assert panel.state_chip.text() == "Checking…" and panel.check_sensors.text() == "Checking…"
+    assert not panel.check_sensors.isEnabled() and not panel.record_sensors.isEnabled() and panel.stop.isEnabled()
+    bridge.status.set(SimpleNamespace(**{**vars(status), "state": 0}))
+    panel.refresh()
+    panel.record_sensors.click()
+    assert bridge.sent[-1][0] == "RECORD_SENSORS"
+    bridge.status.set(SimpleNamespace(**{**vars(status), "state": 6, "recording": True}))
+    panel.refresh()
+    assert panel.record_sensors.text().startswith("■  Stop  00:0") and not panel.primary.isEnabled()
+    panel.record_sensors.click()
+    assert bridge.sent[-1][0] == "STOP"
+    bridge.status.set(SimpleNamespace(**{**vars(status), "bags": ["mapping_2", "mapping_1"]}))
+    panel.refresh()
+    assert panel.bag_box.currentData() == "mapping_2" and panel.make_map.isEnabled()
+    bridge.status.set(SimpleNamespace(**{**vars(status), "bags": ["mapping_20261017_184211", "lab_run"]}))
+    panel.refresh()
+    assert [panel.bag_box.itemText(i) for i in range(2)] == ["Oct 17  18:42:11", "lab_run"]
+    bridge.status.set(SimpleNamespace(**{**vars(status), "bags": ["mapping_2", "mapping_1"]}))
+    panel.refresh()
+    panel.make_map.click()
+    assert bridge.sent[-1] == ("MAKE_MAP", {"bag": "mapping_2"})
+    bridge.status.set(SimpleNamespace(**{**vars(status), "state": 7, "bags": ["mapping_2", "mapping_1"]}))
+    panel.refresh()
+    assert panel.make_map.text() == "Making…" and not panel.make_map.isEnabled() and panel.stop.isEnabled()
+    bridge.status.set(SimpleNamespace(**{**vars(status), "mode": "simulation"}))
+    panel.refresh()
+    assert not panel.sensors_card.isVisible()
+
+
+def test_recording_shows_the_live_scan_around_the_vehicle(app):
+    bridge = FakeBridge()
+    asked = []
+    bridge.transform = lambda target, source: asked.append((target, source)) or np.eye(4)
+    bridge.lidar.set(("lidar", np.array([[5.0, 0.0, 0.0]], dtype=np.float32)))
+    view = MapView(bridge)
+    view.resize(600, 400)
+    view.set_frame("base_link")
+    assert view.scale == pytest.approx(600 / 30.0) and not view.follow
+    view.grab()
+    assert ("base_link", "lidar") in asked
+    view.set_frame("map")
+    asked.clear()
+    view.grab()
+    assert ("map", "lidar") in asked

@@ -62,7 +62,7 @@ run without a planner/controller producing autonomous commands.
 
 ## Plug the laptop into the robot
 
-These are optional independent diagnostics. Once `./setup.sh mapping` has
+These are optional independent diagnostics. Once `./scripts/setup.sh mapping` has
 completed, `./scripts/map.sh record <name>` runs the normal recording/mapping
 workflow; it already checks for incoming samples from all three sensors.
 
@@ -108,9 +108,9 @@ All are ordinary foreground commands; Ctrl+C stops the selected component.
 Sensors, hitch, control and simulator can launch without loading a map or
 resolving an unrelated package's configuration. These commands don't supply
 their upstream inputs automatically. For planning/control tests, use
-`./launch.sh sim` to supply localization, trailer state, map and trajectories,
+`./scripts/launch_terminals.sh sim` to supply localization, trailer state, map and trajectories,
 then choose goals with RViz. Truck-only simulation uses
-`./launch.sh sim trailer:=false planner:=straight_line_planner`; the existing
+`./scripts/launch_terminals.sh sim trailer:=false planner:=straight_line_planner`; the existing
 truck-only MPC now tracks the truck rear-axle reference and stops at its end.
 
 ## Software regression checks, without hardware
@@ -181,8 +181,8 @@ desktop's font settings.
 
 
 ```bash
-./launch.sh sim trailer:=false rviz_rendering:=software
-./launch.sh sim trailer:=false rviz_rendering:=hardware
+./scripts/launch_terminals.sh sim trailer:=false rviz_rendering:=software
+./scripts/launch_terminals.sh sim trailer:=false rviz_rendering:=hardware
 ```
 
 The vehicle model's joint states (steering, wheel spin, hitch) are published
@@ -192,11 +192,11 @@ the same cadence as TF.
 The GUI (`./scripts/gui.sh`) was exercised on the Jetson (Humble, Qt 5) in a
 virtual X display: trailer and truck-only simulation runs from Start through
 Engage, goal and arrival, recording, the 3D camera, layer toggles, robot-mode
-preflight without CAN, and RViz from `./launch.sh` without the session manager.
+preflight without CAN, and RViz from `./scripts/launch_terminals.sh` without the session manager.
 `tests/test_gui_session.py` covers the session manager's configuration rules,
 feedback gating and watchdog without ROS hardware.
 
-The app (`./scripts/app.sh`) was exercised the same way with PyQt5 (system) and
+The app (`./launch.sh`) was exercised the same way with PyQt5 (system) and
 PySide6 6.8 (in a virtual environment): idle map preview, Start, the pose tool,
 Engage and a V5 run with steering wheels and trailer articulation in view.
 `tests/test_app.py` runs without a display (Qt `offscreen`) and covers the

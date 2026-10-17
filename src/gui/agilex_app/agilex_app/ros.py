@@ -184,7 +184,7 @@ class RosBridge:
     def send(self, command, **fields):
         request = self.Command.Request(command=getattr(self.Command.Request, command), **fields)
         if not self._client.service_is_ready():
-            self.reply = (False, "Session manager not running. Start the app with ./scripts/app.sh.")
+            self.reply = (False, "Session manager not running. Start the app with ./launch.sh.")
             return
 
         def done(future):

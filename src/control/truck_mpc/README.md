@@ -11,7 +11,7 @@ Build and run from the workspace root:
 
 ```bash
 ./scripts/build.sh sim
-./launch.sh sim trailer:=false
+./scripts/launch_terminals.sh sim trailer:=false
 ./scripts/test_software.sh controller
 ```
 
