@@ -195,3 +195,10 @@ Engage, goal and arrival, recording, the 3D camera, layer toggles, robot-mode
 preflight without CAN, and RViz from `./launch.sh` without the session manager.
 `tests/test_gui_session.py` covers the session manager's configuration rules,
 feedback gating and watchdog without ROS hardware.
+
+The app (`./scripts/app.sh`) was exercised the same way with PyQt5 (system) and
+PySide6 6.8 (in a virtual environment): idle map preview, Start, the pose tool,
+Engage and a V5 run with steering wheels and trailer articulation in view.
+`tests/test_app.py` runs without a display (Qt `offscreen`) and covers the
+model outlines, lanelet and map-cloud layers, pixel-to-metre mapping, the goal
+tool and the panel's offline and idle states.

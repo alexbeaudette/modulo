@@ -24,6 +24,10 @@ esac
 sudo apt-get update
 sudo apt-get install -y "${packages[@]}"
 if [[ $profile == sim || $profile == all ]]; then
+  # Qt for Python for ./scripts/app.sh: PySide6 where packaged (Ubuntu 24.04+), else PyQt5.
+  sudo apt-get install -y python3-pyside6.qtwidgets 2>/dev/null || sudo apt-get install -y python3-pyqt5
+fi
+if [[ $profile == sim || $profile == all ]]; then
   if ! python3 -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then
     sudo apt-get install -y python3-osqp 2>/dev/null || true
     if ! python3 -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then

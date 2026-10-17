@@ -1,0 +1,84 @@
+"""The AgileX app window: the AgileX panel beside a top-down map, without RViz.
+
+Start it with ./scripts/app.sh, which runs the GUI session manager and this
+window; closing the window stops the session, as closing RViz does for
+./scripts/gui.sh. Run alone (python3 -m agilex_app), it shows the vehicle and
+dashboard of a session started elsewhere.
+"""
+import signal
+import sys
+
+import rclpy
+
+from . import theme
+from .map_view import MapView
+from .panel import Panel
+from .qt import BINDING, QtCore, QtWidgets
+from .ros import RosBridge
+
+
+class Window(QtWidgets.QMainWindow):
+    def __init__(self, bridge):
+        super().__init__()
+        self.bridge = bridge
+        self.setWindowTitle("AgileX")
+        self.resize(1500, 960)
+        self.view = MapView(bridge)
+        self.panel = Panel(bridge, self.view)
+        splitter = QtWidgets.QSplitter()
+        splitter.addWidget(self.panel)
+        splitter.addWidget(self.view)
+        splitter.setStretchFactor(1, 1)
+        splitter.setHandleWidth(1)
+        self.setCentralWidget(splitter)
+        self._previous_state = 0
+        self._panel_timer = QtCore.QTimer(self)
+        self._panel_timer.timeout.connect(self._refresh_panel)
+        self._panel_timer.start(100)
+        self._map_timer = QtCore.QTimer(self)
+        self._map_timer.timeout.connect(self._refresh_map)
+        self._map_timer.start(33)
+        self.view.poseChosen.connect(lambda tool, x, y, yaw: bridge.publish_pose(tool == "goal", x, y, yaw))
+
+    def _refresh_panel(self):
+        self.panel.refresh()
+        # Frame the vehicle whenever a session starts, as the RViz panel does.
+        if self.panel.connected and self.panel.state == 2 and self._previous_state <= 1:
+            self.view.frame_vehicle()
+        elif self.panel.connected and self.panel.state == 0 and self._previous_state != 0:
+            self.view.fit_map()  # session over: back to the whole map
+        self._previous_state = self.panel.state
+
+    def _refresh_map(self):
+        status = self.bridge.status.value
+        self.view.refresh(status.map if status is not None and self.bridge.connected() else None)
+
+
+def main():
+    from rclpy.signals import SignalHandlerOptions
+
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)  # Ctrl+C closes the window instead
+    print(f"AgileX app: {BINDING} {QtCore.qVersion()}", flush=True)
+    app = QtWidgets.QApplication(sys.argv[:1])
+    app.setApplicationName("AgileX")
+    theme.apply(app)
+    bridge = RosBridge()
+    bridge.start()
+    window = Window(bridge)
+    window.show()
+    # Let Python see SIGINT/SIGTERM (the session manager stops this process with SIGINT).
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: app.quit())
+    pulse = QtCore.QTimer()
+    pulse.timeout.connect(lambda: None)
+    pulse.start(200)
+    try:
+        app.exec()
+    finally:
+        bridge.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

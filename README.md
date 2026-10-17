@@ -8,7 +8,8 @@ are defined locally and it needs no other driving framework or workspace.
 
 For the simple laptop-to-robot procedure, see [RUN_SEQUENCE.md](RUN_SEQUENCE.md).
 To drive the simulator or the robot from one window, run `./scripts/gui.sh`
-(see [The AgileX GUI](#the-agilex-gui)).
+(see [The AgileX GUI](#the-agilex-gui)), or `./scripts/app.sh` for the same
+controls in a lightweight window without RViz ([The AgileX app](#the-agilex-app)).
 Optional PS4/Xbox input checks and manual driving use
 `./scripts/gamepad.sh check` and `./scripts/gamepad.sh drive`.
 
@@ -48,6 +49,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `src/msgs/agilex_msgs` | `agilex_msgs` | Local command, trajectory and vehicle-state interfaces; dependencies are standard ROS interfaces only. |
 | `src/bringup/agilex_bringup` | `agilex_bringup` | `agilex.launch.py`, sensor transforms, lidar config, RViz config, the GUI session manager and the vehicle-model driver. |
 | `src/gui/agilex_rviz` | `agilex_rviz` | The AgileX RViz panel: session controls, vehicle dashboard, goal tools, cameras and layers. |
+| `src/gui/agilex_app` | `agilex_app` | The AgileX app: the same panel beside a top-down map, in Python without RViz. |
 | `src/vehicle/agilex_description` | `agilex_description` | Hunter 2.0 and trailer model (URDF, meshes) shown in RViz. |
 | `maps/` | | `tractor_trailer_rl_lab_parking_map` (default, made for V5), `tractor_trailer_rl_lab_map`, `tractor_trailer_rl_3d_map`. |
 | `docs/interfaces.md` | | Every topic, frame and convention. Read this before swapping in your own nodes. |
@@ -213,6 +215,31 @@ RViz uses the computer's own graphics driver. If a machine's GPU misbehaves,
 `./scripts/gui.sh rviz_rendering:=software` falls back to Mesa's software
 renderer, which is slower and flickers under Wayland. Physical experiment
 operation still needs validation at the lab.
+
+## The AgileX app
+
+```bash
+./scripts/app.sh
+```
+
+The same panel and session as the [GUI](#the-agilex-gui), beside a fast
+top-down map instead of RViz: the lanelet map and map cloud, the Hunter and
+trailer drawn from the same model (wheels steer, the trailer swings on the
+hitch), the planned paths, the MPC prediction, a translucent goal preview,
+planner debug markers and, on the robot, the LiDAR. It works for the simulator
+and the robot, and the session behaves exactly as in the GUI: Start, Engage,
+Disengage and Stop, the feedback watchdog, recording and logs.
+
+- **Map.** Mouse wheel zooms, dragging pans. **Set pose** and **Set goal** work
+  like RViz's tools: press at the position, drag towards the heading, release.
+  Esc or a right click cancels.
+- **View.** While idle the whole map is shown; a session starts with the view
+  following the vehicle, about 14 m across. **Fit map** and **Center** switch
+  between the two, and the layer chips hide or show each layer.
+
+It needs Qt for Python (PySide6, or PyQt5 on Ubuntu 22.04), which
+`./scripts/install_deps.sh sim` installs. Closing the window or Ctrl+C in the
+terminal stops the session. Logs are in `log/gui_app.log` and `log/gui_<id>/`.
 
 ## Run in the simulator
 
@@ -417,6 +444,6 @@ above. A folder alone is not discovered and launched automatically.
 | `~/agileX/agilex` | rslidar_sdk, rslidar_msg |
 | `~/Electrans_project` | sensor mounting (sensors_calibration.yaml), measured actuator delays |
 | `~/Ben/rl_sim_to_real` | the Hunter meshes in agilex_description (originally from a `hunter_description` package) |
-| new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, agilex_bringup, agilex_rviz, agilex_description |
+| new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, agilex_bringup, agilex_rviz, agilex_app, agilex_description |
 
 Changes made to copied code are marked `agilex_stack:` in comments.

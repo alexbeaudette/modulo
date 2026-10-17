@@ -1,0 +1,439 @@
+"""Top-down map: lanelet areas and lines, the map cloud, paths, planner markers,
+LiDAR, the vehicle model and its goal preview.
+
+The mouse wheel zooms, dragging pans, and the pose and goal tools work like
+RViz's: press at the position, drag towards the heading, release to send.
+"""
+import math
+import os
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+import numpy as np
+
+from . import theme
+from .model import VehicleModel
+from .qt import QtCore, QtGui, QtWidgets, Signal, event_position
+
+LAYERS = ("Map", "LiDAR", "Vehicle", "Goal", "Paths", "MPC", "Debug")
+RASTER = 0.05            # [m] map cloud cell
+FRAME_WIDTH = 14.0       # [m] across the view when framing the vehicle
+DEBUG_TOPICS = ("/planner/markers", "/planning/hybrid_astar/markers")
+
+
+def lanelet_ways(path):
+    """[(Nx2 points, kind)] of a lanelet2 .osm with local_x/local_y nodes; kind: area, obstacle or line."""
+    root = ET.parse(path).getroot()
+    nodes = {}
+    for node in root.findall("node"):
+        tags = {tag.get("k"): tag.get("v") for tag in node.findall("tag")}
+        if "local_x" in tags and "local_y" in tags:
+            nodes[node.get("id")] = (float(tags["local_x"]), float(tags["local_y"]))
+    ways = []
+    for way in root.findall("way"):
+        tags = {tag.get("k"): tag.get("v") for tag in way.findall("tag")}
+        points = [nodes[nd.get("ref")] for nd in way.findall("nd") if nd.get("ref") in nodes]
+        if len(points) >= 2:
+            kind = "obstacle" if tags.get("type") == "obstacle" else "area" if tags.get("area") == "yes" else "line"
+            ways.append((np.array(points), kind))
+    return ways
+
+
+def raster(points, resolution=RASTER):
+    """The map cloud seen from above as an RGBA image and its world rectangle (x, y, w, h).
+
+    Brightness follows the highest point in each cell, so walls stand out from the floor."""
+    xy, z = points[:, :2], points[:, 2]
+    low = xy.min(axis=0) - resolution
+    size = np.ceil((xy.max(axis=0) + resolution - low) / resolution).astype(int) + 1
+    columns, rows = ((xy - low) / resolution).astype(int).T
+    top = np.full((size[1], size[0]), -np.inf, dtype=np.float32)
+    np.maximum.at(top, (rows, columns), z)
+    seen = np.isfinite(top)
+    span = max(float(np.ptp(z)), 1e-3)
+    level = np.where(seen, np.clip((top - z.min()) / span, 0.0, 1.0), 0.0)
+    image = np.zeros((size[1], size[0], 4), dtype=np.uint8)
+    for channel, (dim, bright) in enumerate(((84, 200), (96, 208), (122, 222))):
+        image[..., channel] = (dim + (bright - dim) * level).astype(np.uint8)
+    image[..., 3] = np.where(seen, 150 + 105 * level, 0).astype(np.uint8)
+    return image, (float(low[0]), float(low[1]), size[0] * resolution, size[1] * resolution)
+
+
+def qimage(rgba):
+    height, width = rgba.shape[:2]
+    return QtGui.QImage(np.ascontiguousarray(rgba).tobytes(), width, height, 4 * width,
+                        QtGui.QImage.Format_RGBA8888).copy()
+
+
+def polygon(points):
+    return QtGui.QPolygonF([QtCore.QPointF(float(x), float(y)) for x, y in points])
+
+
+def pen(color, width=1.0, alpha=255, style=None):
+    result = QtGui.QPen(theme.color(color, alpha) if isinstance(color, str) else color, width)
+    result.setCosmetic(True)  # width in screen pixels at any zoom
+    result.setCapStyle(QtCore.Qt.RoundCap)
+    result.setJoinStyle(QtCore.Qt.RoundJoin)
+    if style is not None:
+        result.setStyle(style)
+    return result
+
+
+def rgba(color, alpha=1.0):
+    return QtGui.QColor.fromRgbF(color[0], color[1], color[2], color[3] * alpha)
+
+
+def pose_matrix(pose):
+    q, p = pose.orientation, pose.position
+    x, y, z, w = q.x, q.y, q.z, q.w
+    if x == y == z == w == 0.0:
+        w = 1.0
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), p.x],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), p.y],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), p.z],
+                     [0.0, 0.0, 0.0, 1.0]])
+
+
+class MapView(QtWidgets.QWidget):
+    followChanged = Signal(bool)
+    toolChanged = Signal(str)            # "pose", "goal" or "" when none
+    poseChosen = Signal(str, float, float, float)
+
+    def __init__(self, bridge, parent=None):
+        super().__init__(parent)
+        self.bridge = bridge
+        self.center = np.array([0.0, 0.0])
+        self.scale = 60.0                # [px/m]
+        self.follow = False
+        self.trailer = True
+        self.show_vehicle = True
+        self.show_goal = False
+        self.layers = dict.fromkeys(LAYERS, True)
+        self.tool = ""
+        self._anchor = self._cursor = None
+        self._pan = None
+        self._models = {}                # role -> (urdf, VehicleModel)
+        self._map_version = -1
+        self._map_image = self._map_rect = None
+        self._lanelet_name = None
+        self._ways = []
+        self._framed = False
+        self.setMouseTracking(True)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setMinimumSize(400, 300)
+
+    # ------------------------------------------------------------ public
+
+    def set_layer(self, name, on):
+        self.layers[name] = on
+        self.update()
+
+    def set_follow(self, on):
+        if on != self.follow:
+            self.follow = on
+            self.followChanged.emit(on)
+        self.update()
+
+    def set_tool(self, tool):
+        self.tool = tool or ""
+        self._anchor = None
+        self.setCursor(QtCore.Qt.CrossCursor if self.tool else QtCore.Qt.ArrowCursor)
+        self.toolChanged.emit(self.tool)
+        self.setFocus()
+        self.update()
+
+    def frame_vehicle(self):
+        """Follow the vehicle with about FRAME_WIDTH metres across the view."""
+        self.scale = max(self.width(), 400) / FRAME_WIDTH
+        self.set_follow(True)
+
+    def fit_map(self):
+        rects = []
+        if self._map_rect is not None:
+            rects.append(self._map_rect)
+        for points, _ in self._ways:
+            low, high = points.min(axis=0), points.max(axis=0)
+            rects.append((low[0], low[1], high[0] - low[0], high[1] - low[1]))
+        if not rects:
+            return
+        x0 = min(r[0] for r in rects)
+        y0 = min(r[1] for r in rects)
+        x1 = max(r[0] + r[2] for r in rects)
+        y1 = max(r[1] + r[3] for r in rects)
+        self.set_follow(False)
+        self.center = np.array([(x0 + x1) / 2.0, (y0 + y1) / 2.0])
+        self.scale = 0.92 * min(self.width() / max(x1 - x0, 1.0), self.height() / max(y1 - y0, 1.0))
+        self.update()
+
+    def refresh(self, map_name=None):
+        """Pick up new map data and models, move with the vehicle, and repaint."""
+        bridge = self.bridge
+        if bridge.map_version != self._map_version and bridge.map_cloud is not None:
+            self._map_version = bridge.map_version
+            image, self._map_rect = raster(bridge.map_cloud[1])
+            self._map_image = qimage(image)
+        if map_name and map_name != self._lanelet_name:
+            self._lanelet_name = map_name
+            self._framed = False  # fit the newly chosen map
+            self._ways = []
+            maps = Path(os.environ.get("AGILEX_MAPS") or Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")
+            path = (Path(map_name) if Path(map_name).is_absolute() else maps / map_name) / "lanelet2_map.osm"
+            if path.is_file():
+                try:
+                    self._ways = lanelet_ways(path)
+                except (ET.ParseError, KeyError, ValueError):
+                    self._ways = []
+        for role, urdf in bridge.descriptions.items():
+            if urdf and (role not in self._models or self._models[role][0] != urdf):
+                try:
+                    self._models[role] = (urdf, VehicleModel(urdf))
+                except Exception:  # a malformed description must not stop the window
+                    self._models.pop(role, None)
+        if not self._framed and (self._ways or self._map_image is not None) and self.width() > 200:
+            if bridge.transform("map", "base_link") is None:
+                self.fit_map()  # no vehicle yet: show the whole map
+            self._framed = True
+        if self.follow:
+            base = bridge.transform("map", "base_link")
+            if base is not None:
+                ahead = -1.2 if self.trailer else 0.4  # centre of the whole vehicle
+                self.center = base[:2, 3] + ahead * base[:2, 0]
+        self.update()
+
+    # ------------------------------------------------------------ coordinates
+
+    def world_transform(self):
+        transform = QtGui.QTransform()
+        transform.translate(self.width() / 2.0, self.height() / 2.0)
+        transform.scale(self.scale, -self.scale)
+        transform.translate(-self.center[0], -self.center[1])
+        return transform
+
+    def to_world(self, point):
+        mapped = self.world_transform().inverted()[0].map(QtCore.QPointF(point))
+        return np.array([mapped.x(), mapped.y()])
+
+    def visible_rect(self):
+        corners = np.array([self.to_world(QtCore.QPointF(x, y)) for x in (0, self.width()) for y in (0, self.height())])
+        return corners.min(axis=0), corners.max(axis=0)
+
+    # ------------------------------------------------------------ painting
+
+    def paintEvent(self, _event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.fillRect(self.rect(), theme.color(theme.WINDOW))
+        painter.setTransform(self.world_transform())
+        low, high = self.visible_rect()
+        self._grid(painter, low, high)
+        if self.layers["Map"]:
+            self._lanelets(painter, areas=True)
+            if self._map_image is not None:
+                x, y, w, h = self._map_rect
+                painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+                painter.drawImage(QtCore.QRectF(x, y, w, h), self._map_image)
+            self._lanelets(painter, areas=False)
+        if self.layers["Paths"]:
+            self._path(painter, "trailer", theme.TRAILER, 3.0)
+            self._path(painter, "planned", theme.ACCENT, 3.0)
+        if self.layers["Debug"]:
+            self._markers(painter, DEBUG_TOPICS)
+        if self.layers["LiDAR"]:
+            self._lidar(painter)
+        if self.layers["Goal"] and self.show_goal:
+            self._model(painter, "goal", "goal/", alpha=0.35)
+        if self.layers["Vehicle"] and self.show_vehicle:
+            self._model(painter, "vehicle", "", alpha=1.0)
+            self._markers(painter, ("/viz/vehicle",))
+        if self.layers["MPC"]:
+            self._path(painter, "prediction", theme.PREDICTION, 4.0)
+        self._tool_arrow(painter)
+        painter.resetTransform()
+        self._overlay(painter)
+        painter.end()
+
+    def _grid(self, painter, low, high):
+        step = 1.0 if self.scale >= 18 else 5.0
+        for major in (False, True):
+            spacing = 5.0 * step if major else step
+            painter.setPen(pen("#2c313b" if major else "#22262e", 1.0))
+            for x in np.arange(math.floor(low[0] / spacing) * spacing, high[0] + spacing, spacing):
+                painter.drawLine(QtCore.QPointF(x, low[1]), QtCore.QPointF(x, high[1]))
+            for y in np.arange(math.floor(low[1] / spacing) * spacing, high[1] + spacing, spacing):
+                painter.drawLine(QtCore.QPointF(low[0], y), QtCore.QPointF(high[0], y))
+
+    def _lanelets(self, painter, areas):
+        for points, kind in self._ways:
+            if areas and kind == "area":
+                painter.setPen(pen("#3a4150", 1.5))
+                painter.setBrush(theme.color("#1d222b"))
+                painter.drawPolygon(polygon(points))
+            elif areas and kind == "obstacle":
+                painter.setPen(pen("#6a2a33", 1.5))
+                painter.setBrush(theme.color(theme.BAD, 28))
+                painter.drawPolygon(polygon(points))
+            elif not areas and kind == "line":
+                painter.setPen(pen("#5d6678", 1.5))
+                painter.drawPolyline(polygon(points))
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+    def _path(self, painter, name, color, width):
+        latest = self.bridge.paths[name]
+        if latest.value is None or len(latest.value) < 2:
+            return
+        painter.setPen(pen(color, width, 235))
+        painter.drawPolyline(polygon(latest.value))
+
+    def _lidar(self, painter):
+        if not self.bridge.lidar.fresh(1.0):
+            return
+        frame, points = self.bridge.lidar.value
+        transform = self.bridge.transform("map", frame)
+        if transform is None or not len(points):
+            return
+        xy = points @ transform[:2, :3].T + transform[:2, 3]
+        painter.setPen(pen("#ffffff", 2.0, 140))
+        painter.drawPoints(polygon(xy))
+
+    def _model(self, painter, role, prefix, alpha):
+        entry = self._models.get(role)
+        if entry is None:
+            return
+        model = entry[1]
+        transforms = {link: self.bridge.transform("map", prefix + link) for link in model.links}
+        outlines = model.outlines(transforms)
+        for _, outline, color in outlines:
+            fill = rgba(color, alpha)
+            painter.setBrush(fill)
+            painter.setPen(pen(fill.darker(160), 1.0))
+            painter.drawPolygon(polygon(outline))
+        # From above the body hides the wheels: show them through it, so steering is visible.
+        for link, outline, color in outlines:
+            if "wheel" in link:
+                painter.setBrush(rgba(color, 0.55 * alpha))
+                painter.setPen(pen(rgba(color, alpha), 1.0))
+                painter.drawPolygon(polygon(outline))
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+    def _markers(self, painter, topics):
+        for (topic, _, _), marker in list(self.bridge.markers.items()):
+            if topic not in topics:
+                continue
+            frame = marker.header.frame_id or "map"
+            transform = np.eye(4) if frame == "map" else self.bridge.transform("map", frame)
+            if transform is None:
+                continue
+            transform = transform @ pose_matrix(marker.pose)
+            color = QtGui.QColor.fromRgbF(marker.color.r, marker.color.g, marker.color.b, marker.color.a or 1.0)
+            points = np.array([(p.x, p.y, p.z, 1.0) for p in marker.points]).reshape(-1, 4)
+            xy = (points @ transform.T)[:, :2] if len(points) else points[:, :2]
+            width = max(marker.scale.x * self.scale, 1.5)
+            if marker.type == marker.LINE_STRIP and len(xy) >= 2:
+                painter.setPen(pen(color, width))
+                painter.drawPolyline(polygon(xy))
+            elif marker.type == marker.LINE_LIST:
+                painter.setPen(pen(color, width))
+                for start, end in zip(xy[0::2], xy[1::2]):
+                    painter.drawLine(QtCore.QPointF(*start), QtCore.QPointF(*end))
+            elif marker.type in (marker.POINTS, marker.SPHERE_LIST, marker.CUBE_LIST):
+                painter.setPen(pen(color, max(width, 3.0)))
+                painter.drawPoints(polygon(xy))
+            elif marker.type in (marker.CUBE, marker.CYLINDER, marker.SPHERE):
+                sx, sy = marker.scale.x / 2.0, marker.scale.y / 2.0
+                corners = np.array([[-sx, -sy, 0, 1], [sx, -sy, 0, 1], [sx, sy, 0, 1], [-sx, sy, 0, 1]]) @ transform.T
+                painter.setPen(pen(color, 1.0))
+                painter.setBrush(color)
+                if marker.type == marker.CUBE:
+                    painter.drawPolygon(polygon(corners[:, :2]))
+                else:
+                    painter.drawEllipse(QtCore.QPointF(*transform[:2, 3]), sx, sy)
+                painter.setBrush(QtCore.Qt.NoBrush)
+
+    def _tool_arrow(self, painter):
+        if not (self.tool and self._anchor is not None and self._cursor is not None):
+            return
+        heading = self._cursor - self._anchor
+        if np.hypot(*heading) < 1e-6:
+            heading = np.array([1.0, 0.0])
+        direction = heading / np.hypot(*heading)
+        length = max(np.hypot(*(self._cursor - self._anchor)), 1.0)
+        tip = self._anchor + direction * length
+        normal = np.array([-direction[1], direction[0]])
+        color = theme.GOOD if self.tool == "pose" else theme.ACCENT
+        painter.setPen(pen(color, 3.0))
+        painter.drawLine(QtCore.QPointF(*self._anchor), QtCore.QPointF(*tip))
+        head = 0.25 * min(length, 2.0)
+        painter.setBrush(theme.color(color))
+        painter.drawPolygon(polygon([tip, tip - direction * head + normal * head * 0.5,
+                                     tip - direction * head - normal * head * 0.5]))
+        painter.drawEllipse(QtCore.QPointF(*self._anchor), 0.06, 0.06)
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+    def _overlay(self, painter):
+        """Scale bar, tool hint, and a hint when there is nothing to show yet."""
+        nice = [0.5, 1, 2, 5, 10, 20, 50]
+        metres = next((m for m in nice if m * self.scale >= 70), nice[-1])
+        x, y = 16.0, self.height() - 18.0
+        bar = metres * self.scale
+        painter.setPen(pen(theme.MUTED, 2.0))
+        painter.drawLine(QtCore.QPointF(x, y), QtCore.QPointF(x + bar, y))
+        for end in (x, x + bar):
+            painter.drawLine(QtCore.QPointF(end, y - 4), QtCore.QPointF(end, y + 4))
+        painter.drawText(QtCore.QPointF(x + bar + 8, y + 4), f"{metres:g} m")
+        if self.tool:
+            text = ("Initial pose" if self.tool == "pose" else "Goal") + \
+                ": press at the position, drag towards the heading. Esc cancels."
+            painter.setPen(theme.color(theme.TEXT))
+            painter.drawText(QtCore.QRectF(0, 12, self.width(), 24), QtCore.Qt.AlignHCenter, text)
+        if self._map_image is None and not self._ways:
+            painter.setPen(theme.color(theme.MUTED))
+            painter.drawText(self.rect(), QtCore.Qt.AlignCenter, "Choose a setup and press Start to load the map.")
+
+    # ------------------------------------------------------------ mouse
+
+    def wheelEvent(self, event):
+        factor = 1.0015 ** event.angleDelta().y()
+        position = event.position()
+        before = self.to_world(position)
+        self.scale = float(np.clip(self.scale * factor, 2.0, 2000.0))
+        if not self.follow:  # keep the point under the cursor in place
+            self.center += before - self.to_world(position)
+        self.update()
+
+    def mousePressEvent(self, event):
+        position = event_position(event)
+        if event.button() == QtCore.Qt.RightButton and self.tool:
+            self.set_tool("")
+        elif event.button() == QtCore.Qt.LeftButton and self.tool:
+            self._anchor = self._cursor = self.to_world(position)
+        elif event.button() in (QtCore.Qt.LeftButton, QtCore.Qt.MiddleButton):
+            self._pan = position
+            self.setCursor(QtCore.Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        position = event_position(event)
+        if self.tool and self._anchor is not None:
+            self._cursor = self.to_world(position)
+            self.update()
+        elif self._pan is not None:
+            delta = position - self._pan
+            self._pan = position
+            self.set_follow(False)
+            self.center -= np.array([delta.x(), -delta.y()]) / self.scale
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self.tool and self._anchor is not None and event.button() == QtCore.Qt.LeftButton:
+            heading = self.to_world(event_position(event)) - self._anchor
+            yaw = math.atan2(heading[1], heading[0]) if np.hypot(*heading) > 1e-6 else 0.0
+            self.poseChosen.emit(self.tool, float(self._anchor[0]), float(self._anchor[1]), yaw)
+            self.set_tool("")
+        elif self._pan is not None:
+            self._pan = None
+            self.setCursor(QtCore.Qt.CrossCursor if self.tool else QtCore.Qt.ArrowCursor)
+
+    def keyPressEvent(self, event):
+        if event.key() == QtCore.Qt.Key_Escape and self.tool:
+            self.set_tool("")
+        else:
+            super().keyPressEvent(event)

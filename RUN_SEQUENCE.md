@@ -3,7 +3,8 @@
 Run these commands from the `agilex_stack` folder.
 Mapping uses the robot's existing RC remote.
 
-To drive the simulator or the robot from one window, run `./scripts/gui.sh`.
+To drive the simulator or the robot from one window, run `./scripts/gui.sh`
+(or `./scripts/app.sh` for the lightweight version without RViz).
 See [The AgileX GUI](README.md#the-agilex-gui) for trailer selection, initial
 pose, goals, and the Start / Engage / Disengage / Stop sequence.
 

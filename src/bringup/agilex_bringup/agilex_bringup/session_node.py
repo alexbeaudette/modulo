@@ -1,8 +1,9 @@
-"""GUI session manager: owns one simulation or robot session and the RViz window.
+"""GUI session manager: owns one simulation or robot session and its window.
 
-    ./scripts/gui.sh [--headless] [rviz_rendering:=auto|hardware|software]
+    ./scripts/gui.sh [--headless] [rviz_rendering:=auto|hardware|software]   RViz with the AgileX panel
+    ./scripts/app.sh                                                          the AgileX app (no RViz)
 
-The AgileX panel in RViz is the client:
+The AgileX panel (in RViz or in the app) is the client:
     /agilex/session/command  agilex_msgs/srv/SessionCommand
     /agilex/session/status   agilex_msgs/msg/SessionStatus (latched; 4 Hz and on change)
 
@@ -277,7 +278,7 @@ def main(argv=None):
     root = os.environ.get("AGILEX_STACK_ROOT")
     if not root:
         raise SystemExit("Start with ./scripts/gui.sh from the workspace")
-    headless = "--headless" in argv
+    headless, app = "--headless" in argv, "--app" in argv
     rviz_arguments = [argument for argument in argv if ":=" in argument]
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.signals import SignalHandlerOptions
@@ -290,22 +291,23 @@ def main(argv=None):
     manager = SessionManager(root)
     executor = SingleThreadedExecutor()
     executor.add_node(manager)
-    rviz = None
+    window = None
     if not headless:
         log = (Path(root) / "log").resolve()
         log.mkdir(exist_ok=True)
-        with (log / "gui_rviz.log").open("w") as output:
-            rviz = subprocess.Popen(["ros2", "launch", "agilex_bringup", "agilex.launch.py", "component:=rviz",
-                                     *rviz_arguments],
-                                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-    print("AgileX GUI running. Close RViz or press Ctrl+C here to stop the session.", flush=True)
+        command = [sys.executable, "-m", "agilex_app"] if app else \
+            ["ros2", "launch", "agilex_bringup", "agilex.launch.py", "component:=rviz", *rviz_arguments]
+        with (log / ("gui_app.log" if app else "gui_rviz.log")).open("w") as output:
+            window = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+    print(f"AgileX {'app' if app else 'GUI'} running. Close its window or press Ctrl+C here to stop the session.",
+          flush=True)
     try:
-        while not done.is_set() and (rviz is None or rviz.poll() is None):
+        while not done.is_set() and (window is None or window.poll() is None):
             executor.spin_once(timeout_sec=0.1)
     finally:
         manager.shutdown()
-        if rviz is not None:
-            terminate(rviz)
+        if window is not None:
+            terminate(window)
         manager.destroy_node()
         rclpy.shutdown()
 

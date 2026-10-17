@@ -103,7 +103,7 @@ QString panelStyleSheet()
 #AgilexPanel QPushButton#layer:checked { color: #e6e9ef; background: rgba(76, 154, 255, 0.18);
   border-color: rgba(76, 154, 255, 0.55); }
 
-#AgilexPanel QLabel#chip { border-radius: 9px; padding: 2px 8px; font-size: 8pt; font-weight: 600;
+#AgilexPanel QLabel#chip { border-radius: 7px; padding: 2px 8px; font-size: 8pt; font-weight: 600;
   color: #8b93a3; background: #282d37; }
 #AgilexPanel QLabel#chip[tone="good"] { color: #3ecf8e; background: rgba(62, 207, 142, 0.14); }
 #AgilexPanel QLabel#chip[tone="warn"] { color: #f5a524; background: rgba(245, 165, 36, 0.14); }
