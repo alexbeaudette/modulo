@@ -332,12 +332,19 @@ def test_wayland_simulation_uses_software_rendering_and_honors_explicit_choices(
     monkeypatch.setenv('DISPLAY', ':0')
     monkeypatch.delenv('QT_QPA_PLATFORM', raising=False)
     monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE', raising=False)
-    assert module._rviz_environment(sim=True) == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1'}
+    monkeypatch.delenv('__GLX_VENDOR_LIBRARY_NAME', raising=False)
+    # Software rendering also selects Mesa's GLX: NVIDIA's ignores LIBGL_ALWAYS_SOFTWARE.
+    assert module._rviz_environment(sim=True) == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1',
+                                                  '__GLX_VENDOR_LIBRARY_NAME': 'mesa'}
     assert module._rviz_environment(sim=False) == {'QT_QPA_PLATFORM': 'xcb'}
-    assert module._rviz_environment('hardware', sim=True)['LIBGL_ALWAYS_SOFTWARE'] == '0'
+    assert module._rviz_environment('hardware', sim=True) == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '0'}
     monkeypatch.setenv('LIBGL_ALWAYS_SOFTWARE', '0')
     assert 'LIBGL_ALWAYS_SOFTWARE' not in module._rviz_environment(sim=True)
     assert module._rviz_environment('software', sim=True)['LIBGL_ALWAYS_SOFTWARE'] == '1'
+    monkeypatch.setenv('LIBGL_ALWAYS_SOFTWARE', '1')
+    assert module._rviz_environment(sim=False)['__GLX_VENDOR_LIBRARY_NAME'] == 'mesa'
+    monkeypatch.setenv('__GLX_VENDOR_LIBRARY_NAME', 'nvidia')
+    assert '__GLX_VENDOR_LIBRARY_NAME' not in module._rviz_environment(sim=True)
     monkeypatch.setenv('XDG_SESSION_TYPE', 'x11')
     monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
     monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE')

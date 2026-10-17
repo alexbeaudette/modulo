@@ -164,7 +164,10 @@ transparent/depth layers. On Wayland with an X display available, RViz defaults
 to Qt's `xcb` backend (XWayland); an explicit `QT_QPA_PLATFORM` is preserved.
 Simulation on Wayland also defaults to Mesa software rendering to avoid the
 GPU/XWayland flicker seen while the truck was stationary. This applies only
-to the RViz process. `LIBGL_ALWAYS_SOFTWARE` is honored in auto mode. Override
+to the RViz process. `LIBGL_ALWAYS_SOFTWARE` is honored in auto mode. Software
+rendering also sets `__GLX_VENDOR_LIBRARY_NAME=mesa`: GLVND otherwise hands GLX
+to NVIDIA's driver, which ignores `LIBGL_ALWAYS_SOFTWARE` (checked on the
+Jetson: the renderer stayed `NVIDIA Tegra Orin` until Mesa was selected). Override
 the launch choice with `rviz_rendering:=hardware` or `rviz_rendering:=software`:
 
 

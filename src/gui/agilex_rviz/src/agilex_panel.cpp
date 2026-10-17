@@ -27,6 +27,7 @@
 #include <rviz_common/display_context.hpp>
 #include <rviz_common/display_group.hpp>
 #include <rviz_common/properties/property.hpp>
+#include <rviz_common/render_panel.hpp>
 #include <rviz_common/ros_integration/ros_node_abstraction_iface.hpp>
 #include <rviz_common/tool.hpp>
 #include <rviz_common/tool_manager.hpp>
@@ -45,6 +46,7 @@ constexpr double kDegrees = 180.0 / M_PI;
 constexpr double kFeedbackTimeout = 0.5;  // [s]
 constexpr double kManagerTimeout = 2.0;   // [s] status arrives at 4 Hz
 constexpr double kMovingSpeed = 0.02;     // [m/s]
+constexpr double kViewWidth = 14.0;       // [m] across the top view when framing the vehicle
 const QString kFixedFrame = QStringLiteral("<Fixed Frame>");
 const QString kFollowFrame = QStringLiteral("base_link");
 const QString kTopView = QStringLiteral("rviz_default_plugins/TopDownOrtho");
@@ -601,12 +603,32 @@ void AgilexPanel::setFollow(bool follow)
   }
   view->subProp("Target Frame")->setValue(follow ? kFollowFrame : kFixedFrame);
   if (follow) {
-    // Centre on the vehicle: offsets are relative to the target frame.
-    view->subProp("X")->setValue(0.5);
+    // Centre on the whole vehicle: offsets are relative to base_link (the truck rear axle).
+    const bool trailer = shown_ ? shown_->trailer : trailer_->isChecked();
+    const double centre = trailer ? -1.2 : 0.4;
+    view->subProp("X")->setValue(centre);
     view->subProp("Y")->setValue(0.0);
     for (const char * axis : {"X", "Y", "Z"}) {
-      view->subProp("Focal Point")->subProp(axis)->setValue(axis[0] == 'X' ? 0.5 : 0.0);
+      view->subProp("Focal Point")->subProp(axis)->setValue(axis[0] == 'X' ? centre : 0.0);
     }
+  }
+}
+
+void AgilexPanel::frameVehicle()
+{
+  rviz_common::ViewManager * views = getDisplayContext()->getViewManager();
+  rviz_common::ViewController * view = views->getCurrent();
+  if (view == nullptr) {
+    return;
+  }
+  follow_->setChecked(true);
+  setFollow(true);
+  if (view->getClassId() == kTopView) {
+    // Scale is render pixels per metre: derive it from the view's real size so the
+    // same kViewWidth metres fit on any screen resolution or HiDPI setting.
+    const QWidget * render = views->getRenderPanel();
+    const double pixels = render != nullptr ? render->width() * render->devicePixelRatioF() : 0.0;
+    view->subProp("Scale")->setValue(std::max(pixels, 600.0) / kViewWidth);
   }
 }
 
@@ -619,10 +641,12 @@ void AgilexPanel::setCamera(bool three_d)
     view->subProp("Distance")->setValue(8.0);
     view->subProp("Pitch")->setValue(0.6);
     view->subProp("Yaw")->setValue(2.6);
-  } else if (view != nullptr) {
-    view->subProp("Scale")->setValue(60.0);  // [px/m]
   }
-  setFollow(follow_->isChecked());
+  if (three_d) {
+    setFollow(follow_->isChecked());
+  } else {
+    frameVehicle();
+  }
 }
 
 void AgilexPanel::setLayer(Layer & layer, bool on)
@@ -683,6 +707,15 @@ void AgilexPanel::refresh()
   }
   connected_ = live.status.fresh(kManagerTimeout);
   showSession(live, connected_);
+  // Frame the vehicle once the view has its size, and again whenever a session starts.
+  const QWidget * render = getDisplayContext()->getViewManager()->getRenderPanel();
+  if ((!framed_ && render != nullptr && render->width() > 200) ||
+    (state_ == SessionStatus::OBSERVING && previous_state_ <= SessionStatus::STARTING))
+  {
+    frameVehicle();
+    framed_ = true;
+  }
+  previous_state_ = state_;
   showVehicle(live, connected_ ? live.status.value.trailer : live.hitch.fresh(kFeedbackTimeout));
   syncView();
   // RViz draws a model at its last pose (the origin, before any TF) while its frames
@@ -842,10 +875,12 @@ void AgilexPanel::showVehicle(const Live & live, bool trailer)
   setChip(mode_, mode, tone);
 
   const bool commanded = live.command.fresh(kFeedbackTimeout);
-  steering_->setValue(live.steering.value * kDegrees, live.steering.fresh(kFeedbackTimeout));
-  steering_->setTarget(live.command.value.second * kDegrees, commanded);
+  // Rounded to the displayed 0.1°, so measurement noise doesn't repaint the panel.
+  const auto tenths = [](double radians) {return std::round(radians * kDegrees * 10.0) / 10.0;};
+  steering_->setValue(tenths(live.steering.value), live.steering.fresh(kFeedbackTimeout));
+  steering_->setTarget(tenths(live.command.value.second), commanded);
   hitch_row_->setVisible(trailer);
-  hitch_->setValue(live.hitch.value * kDegrees, live.hitch.fresh(kFeedbackTimeout));
+  hitch_->setValue(tenths(live.hitch.value), live.hitch.fresh(kFeedbackTimeout));
   command_->setText(commanded ?
     QString::asprintf("%+.2f m/s   %+.1f°", live.command.value.first, live.command.value.second * kDegrees) :
     QStringLiteral("—"));

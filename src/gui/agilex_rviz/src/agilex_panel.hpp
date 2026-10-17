@@ -106,6 +106,7 @@ private:
   void activateTool(const QString & class_id);
   void setFollow(bool follow);
   void setCamera(bool three_d);
+  void frameVehicle();
   void setLayer(Layer & layer, bool on);
   void publishPose(bool goal);
 
@@ -119,6 +120,8 @@ private:
   Live live_;
 
   uint8_t state_ = SessionStatus::IDLE;
+  uint8_t previous_state_ = SessionStatus::IDLE;
+  bool framed_ = false;
   bool connected_ = false;
   // State shown last, so widgets only change when the session does.
   std::optional<SessionStatus> shown_;

@@ -125,9 +125,17 @@ def _rviz_environment(rendering="auto", sim=False):
     # The native GPU/XWayland path can flicker even while the vehicle is still.
     # Small simulation scenes use Mesa's software renderer on Wayland by default.
     if rendering != "auto":
-        environment["LIBGL_ALWAYS_SOFTWARE"] = "1" if rendering == "software" else "0"
+        software = rendering == "software"
+        environment["LIBGL_ALWAYS_SOFTWARE"] = "1" if software else "0"
     elif sim and wayland and "LIBGL_ALWAYS_SOFTWARE" not in os.environ:
+        software = True
         environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    else:
+        software = os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1"
+    # GLVND hands GLX to the GPU vendor's library, and NVIDIA's ignores
+    # LIBGL_ALWAYS_SOFTWARE: select Mesa too, or "software" still renders on the GPU.
+    if software and "__GLX_VENDOR_LIBRARY_NAME" not in os.environ:
+        environment["__GLX_VENDOR_LIBRARY_NAME"] = "mesa"
     return environment
 
 

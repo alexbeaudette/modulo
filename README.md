@@ -192,8 +192,10 @@ The **Vehicle** card shows speed, direction, the chassis control mode,
 steering (the white tick is the command), the hitch angle (amber from 50°,
 red at V5's 68.75° limit; 80° is a jackknife), the planner's status and the
 controller's command. **View** switches between the **Top** and **3D**
-cameras, follows the vehicle, and toggles layers. The full RViz display list
-is under **Panels → Displays**.
+cameras, follows the vehicle, and toggles layers. The view follows the vehicle
+by default and frames it (about 14 m across, on any screen) when a session
+starts or **Top** is pressed; zoom with the mouse wheel. The full RViz display
+list is under **Panels → Displays**.
 
 **Rec** records the run to `rosbags/run_<time>_<mode>_<planner>/` (MCAP, every
 planning, control and vehicle topic, but not raw LiDAR). **Logs** opens the
@@ -207,8 +209,9 @@ stops the session. Change the setup only while stopped.
 Do not run `./launch.sh` alongside a GUI session. Robot mode expects CAN to be
 up (`./scripts/can_up.sh can0`) and the IMU port to be accessible. RViz started
 by `./launch.sh` shows the same model and dashboard but no session controls.
-On Wayland the GUI renders in software by default; use
-`./scripts/gui.sh rviz_rendering:=hardware` for the GPU. Physical experiment
+On Wayland the GUI renders in software (Mesa) by default, also on NVIDIA
+machines, to avoid XWayland flicker; use `./scripts/gui.sh rviz_rendering:=hardware`
+for the GPU. Physical experiment
 operation still needs validation at the lab.
 
 ## Run in the simulator

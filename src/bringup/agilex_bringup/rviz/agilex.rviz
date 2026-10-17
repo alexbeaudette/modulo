@@ -284,7 +284,7 @@ Visualization Manager:
     Current:
       Class: rviz_default_plugins/TopDownOrtho
       Name: Current View
-      Target Frame: <Fixed Frame>
+      Target Frame: base_link
       Scale: 40
       X: 0
       Y: 0
