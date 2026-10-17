@@ -30,13 +30,21 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 for component in "${components[@]}"; do
-  case "$component" in can) check_can "$can" ;; imu) check_imu "$imu" ;; esac
   # Avoid competing drivers or falsely passing from someone else's topic.
   node=$component
   case "$component" in can) node=hunter_can ;; imu) node=wt905_imu ;; lidar) node=rslidar_sdk_node ;; esac
   if ros2 node list 2>/dev/null | grep -qx "/$node"; then
     echo "$node is already running. Stop that session before this isolated check." >&2; exit 1
   fi
+  case "$component" in
+    can)
+      if ! check_can "$can"; then
+        echo "Bringing up $can at 500 kbit/s (sudo may prompt)..."
+        "$STACK_ROOT/scripts/can_up.sh" "$can"
+        check_can "$can"
+      fi ;;
+    imu) check_imu "$imu" ;;
+  esac
   setsid "$STACK_ROOT/scripts/run_component.sh" "$component" receive_only:=true \
     "imu_port:=$imu" "can_interface:=$can" > "$ROS_LOG_DIR/check_$component.log" 2>&1 &
   pids+=("$!")
@@ -54,6 +62,7 @@ for component in "${components[@]}"; do
     echo "PASS $component: receiving $topic ($sample)"
   else
     echo "FAIL $component: no data; see $ROS_LOG_DIR/check_$component.log" >&2
+    tail -n 8 "$ROS_LOG_DIR/check_$component.log" >&2
     failed=1
   fi
 done

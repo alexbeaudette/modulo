@@ -21,7 +21,7 @@ case "${1:-}" in
     [[ -f $bag/metadata.yaml ]] || { echo "No completed recording found at $bag; no map created." >&2; exit 1; }
     exec "$STACK_ROOT/scripts/map.sh" create "$bag" "$name" "$@" ;;
   inspect|create)
-    source_ros
+    source_stack
     python=${MAPPING_PYTHON:-$STACK_ROOT/.venv-mapping/bin/python}
     [[ -x $python ]] || python=python3
     export MPLCONFIGDIR=${MPLCONFIGDIR:-$STACK_ROOT/log/matplotlib}

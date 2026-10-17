@@ -35,6 +35,10 @@ mandatory step on every recording. Sensor and recording profiles transmit no
 CAN commands, request no chassis control, and release no brakes. Stop any
 independent driving session before recording.
 
+The hardware test also brings up a down CAN interface at 500 kbit/s (sudo
+may prompt), so manual `ip link set` commands are unnecessary. It leaves an
+already-up interface alone and prints recent driver logs for failed sensors.
+
 ## Map an existing recording
 
 ```bash

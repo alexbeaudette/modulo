@@ -37,6 +37,6 @@ for pair in "${required[@]}"; do
     }
 done
 echo "Recording to $bag. Ctrl+C finishes and writes metadata."
-ros2 bag record -s mcap -o "$bag" "${topics[@]}" &
+ros2 bag record -s mcap -o "$bag" --topics "${topics[@]}" &
 recorder=$!
 wait "$recorder"

@@ -14,7 +14,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
-setsid "$@" &
+if [[ -n ${ROS_LOG_DIR:-} ]]; then
+  # Preserve pane output after the session closes, including recorder failures.
+  setsid "$@" > >(tee -a "$ROS_LOG_DIR/$name.log") 2>&1 &
+else
+  setsid "$@" &
+fi
 pid=$!
 printf '%s\n' "$pid" > "$session/$name.pid"
 wait "$pid"
