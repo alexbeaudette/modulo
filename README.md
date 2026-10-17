@@ -7,6 +7,8 @@ It needs a ROS 2 install plus a few Python packages; its message interfaces
 are defined locally and it needs no other driving framework or workspace.
 
 For the simple laptop-to-robot procedure, see [RUN_SEQUENCE.md](RUN_SEQUENCE.md).
+To drive the simulator or the robot from one window, run `./scripts/gui.sh`
+(see [The AgileX GUI](#the-agilex-gui)).
 Optional PS4/Xbox input checks and manual driving use
 `./scripts/gamepad.sh check` and `./scripts/gamepad.sh drive`.
 
@@ -44,7 +46,9 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `src/perception/lidar_hitch_angle` | `lidar_hitch_angle` | Hitch angle from the lidar → `/vehicle/trailer_state`. From `~/Alex`. |
 | `src/drivers/rslidar_sdk`, `rslidar_msg` | | RoboSense driver (v1.5.16), configured for the Helios. |
 | `src/msgs/agilex_msgs` | `agilex_msgs` | Local command, trajectory and vehicle-state interfaces; dependencies are standard ROS interfaces only. |
-| `src/bringup/agilex_bringup` | `agilex_bringup` | `agilex.launch.py`, sensor transforms, lidar config, RViz config, footprint visualization. |
+| `src/bringup/agilex_bringup` | `agilex_bringup` | `agilex.launch.py`, sensor transforms, lidar config, RViz config, the GUI session manager and the vehicle-model driver. |
+| `src/gui/agilex_rviz` | `agilex_rviz` | The AgileX RViz panel: session controls, vehicle dashboard, goal tools, cameras and layers. |
+| `src/vehicle/agilex_description` | `agilex_description` | Hunter 2.0 and trailer model (URDF, meshes) shown in RViz. |
 | `maps/` | | `tractor_trailer_rl_lab_parking_map` (default, made for V5), `tractor_trailer_rl_lab_map`, `tractor_trailer_rl_3d_map`. |
 | `docs/interfaces.md` | | Every topic, frame and convention. Read this before swapping in your own nodes. |
 
@@ -120,7 +124,7 @@ and [independent tests](docs/testing.md) for details and individual commands.
 
 ```bash
 ./scripts/install_deps.sh all
-./scripts/build.sh sim       # planner + controllers + simulator + map display
+./scripts/build.sh sim       # planner + controllers + simulator + GUI
 ./scripts/build.sh all       # every package, including perception and hardware
 source install/lyrical/local_setup.bash
 ```
@@ -148,46 +152,64 @@ The caller remains the supervisor: Ctrl+C there stops all managed processes.
 Each pane shows its own output and stays open after an error for inspection.
 Robot mode retains the existing CAN-control behaviour described below.
 
-## Shared simulation and experiment GUI
+## The AgileX GUI
 
 ```bash
 ./scripts/gui.sh
 ```
 
-The control panel opens RViz as its map window and works in **Simulation** and
-**Robot** mode. Select a map and toggle **With trailer** before starting:
+One window for the simulator and the robot: RViz with the AgileX panel, the
+Hunter model on the map and the planner and controller output.
 
-| Vehicle | Controller | Default planner |
-|---|---|---|
-| With trailer | `truck_trailer_mpc` | Trailer parking planner (V5) |
-| Truck only | `truck_mpc` | Truck parking planner (Hybrid A*) |
+![The AgileX GUI: V5 parks the trailer in simulation](docs/gui.png)
 
-1. **Start observation** starts visualization and state inputs. Robot mode uses
-   receive-only CAN; no planner/controller is started yet.
-2. Set the initial pose using the panel or RViz. On the robot, wait for
-   localization to align and for the feedback indicators to show receiving.
-3. **Run planner + controller** enables the selected pair. Then send a goal
-   from the panel or RViz. Trailer goals describe the trailer rear axle;
-   truck-only goals describe the truck rear axle.
-4. **Stop motion** stops planning/control while retaining observation. Robot
-   mode returns CAN to receive-only. **Stop session** closes all owned processes.
+*V5 on the lab parking map. The truck-trailer follows the planned truck path
+(blue) and trailer path (green: V5 forward segments) toward the translucent
+goal preview; the MPC's predicted horizon is pink.*
 
-Truck-only goals specify the truck rear axle; V5 goals specify the trailer rear
-axle. The truck controller pre-steers while stopped before each gear leg.
-Hybrid A* can reduce the collision margin from 0.10 m to 0.05 m in its final
-fallback and reports this on `/planning/hybrid_astar/status`; set
-`planner.fallback_margin_scale: 1.0` in the planner parameters to disable that tier.
+1. **Session.** Choose **Simulation** or **Robot**, switch **Trailer** on or
+   off, and pick the map, planner and controller. Only combinations that work
+   together are offered:
 
-Stop the session before changing environment, trailer, map or planner. This
-avoids exchanging controller geometry during motion. The straight-line smoke
-test is available in simulation and drives immediately when Run is pressed.
-The GUI stops motion if required feedback becomes stale. Its stop buttons
-are software controls; the robot's physical e-stop remains independent.
+   | Trailer | Controller | Default planner |
+   |---|---|---|
+   | on | Truck-trailer MPC | Trailer parking (V5) |
+   | off | Truck MPC | Truck parking (Hybrid A*) |
 
-Do not run the CLI driving stack alongside a GUI session. Robot mode expects
-CAN to be up (`./scripts/can_up.sh can0`) and the selected IMU port accessible.
-Session logs are under `log/gui_<id>/`. Physical experiment operation still
-needs validation at the lab.
+   Robot mode adds the CAN interface and IMU port.
+2. **Start** brings up the simulator or the robot's sensors and localization,
+   the map and the vehicle model. The robot's CAN stays receive-only. The chips
+   under the buttons show the feedback that **Engage** waits for.
+3. Set the initial pose with **Set pose** (drag on the map) if needed. On the
+   robot, wait for localization to settle.
+4. **Engage** starts the planner and controller. Then **Set goal**, or type a
+   pose under **Exact**. Trailer goals are the trailer's rear axle; truck-only
+   goals are the truck's rear axle. A translucent copy of the vehicle marks it.
+5. **Disengage** stops the planner and controller and keeps observing; on the
+   robot, CAN returns to receive-only. **Stop** ends the session.
+
+The **Vehicle** card shows speed, direction, the chassis control mode,
+steering (the white tick is the command), the hitch angle (amber from 50°,
+red at V5's 68.75° limit; 80° is a jackknife), the planner's status and the
+controller's command. **View** switches between the **Top** and **3D**
+cameras, follows the vehicle, and toggles layers. The full RViz display list
+is under **Panels → Displays**.
+
+**Rec** records the run to `rosbags/run_<time>_<mode>_<planner>/` (MCAP, every
+planning, control and vehicle topic, but not raw LiDAR). **Logs** opens the
+session's log folder, `log/gui_<id>/`.
+
+Motion stops on its own when required feedback goes stale or a session
+process exits. These stops are software controls; the robot's physical
+e-stop stays independent. Closing RViz or pressing Ctrl+C in the terminal
+stops the session. Change the setup only while stopped.
+
+Do not run `./launch.sh` alongside a GUI session. Robot mode expects CAN to be
+up (`./scripts/can_up.sh can0`) and the IMU port to be accessible. RViz started
+by `./launch.sh` shows the same model and dashboard but no session controls.
+On Wayland the GUI renders in software by default; use
+`./scripts/gui.sh rviz_rendering:=hardware` for the GPU. Physical experiment
+operation still needs validation at the lab.
 
 ## Run in the simulator
 
@@ -195,15 +217,10 @@ needs validation at the lab.
 ros2 launch agilex_bringup agilex.launch.py sim:=true
 ```
 
-RViz opens with the map. The simulated robot starts at the map origin.
-On Wayland, simulation uses software rendering for RViz by default to avoid
-scene flicker; use `rviz_rendering:=hardware` to explicitly select the GPU.
-
-![V5 planner and truck-trailer MPC in the simulator](docs/sim_v5_rviz.png)
-
-*V5 on the lab parking map, goal (3.5, 7.0) facing north. The truck (blue) and
-trailer (orange) follow the planned truck path (green) toward the goal
-footprint (yellow).*
+RViz opens with the map and the AgileX panel, as in the [GUI](#the-agilex-gui);
+the simulated robot starts at the map origin. On Wayland, simulation uses
+software rendering for RViz by default to avoid scene flicker; use
+`rviz_rendering:=hardware` to explicitly select the GPU.
 
 1. Optional: move it with **2D Pose Estimate**.
 2. Give a goal with **2D Goal Pose**. For `v5_planner`, the goal is the
@@ -398,6 +415,7 @@ above. A folder alone is not discovered and launched automatically.
 | `~/Alex` (working tree, 2026-10-07) | planner, planner_core, truck-trailer MPC, lidar_hitch_angle, maps, the calibrated canbridge's constants and encoding |
 | `~/agileX/agilex` | rslidar_sdk, rslidar_msg |
 | `~/Electrans_project` | sensor mounting (sensors_calibration.yaml), measured actuator delays |
-| new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, agilex_bringup |
+| `~/Ben/rl_sim_to_real` | the Hunter meshes in agilex_description (originally from a `hunter_description` package) |
+| new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, agilex_bringup, agilex_rviz, agilex_description |
 
 Changes made to copied code are marked `agilex_stack:` in comments.

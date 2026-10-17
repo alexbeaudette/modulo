@@ -27,6 +27,7 @@ The straight-line publisher is a smoke test without obstacle checking.
 | Input | `/localization/kinematic_state` | `Odometry`: rear-axle pose and measured signed longitudinal speed |
 | Input | `/vehicle/status/steering_status` | `SteeringReport`: measured front tire angle |
 | Output | `/control/command/control_cmd` | `Control`: signed velocity setpoint and front tire angle |
+| Output | `/control/predicted_path` | `Path`: the MPC's predicted rear-axle poses, for RViz; empty while not tracking |
 
 The config selects `reference_format: hybrid_astar`. Bringup selects the legacy
 `agilex` format and topic for `planner` and `straight_line_planner`. At each native

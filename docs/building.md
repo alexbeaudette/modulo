@@ -17,7 +17,7 @@ your installed distribution). Run commands from `agilex_stack/`.
 | LiDAR only | `./scripts/install_deps.sh sensors` | `./scripts/build.sh lidar` |
 | All sensors / recording | `./scripts/install_deps.sh sensors` | `./scripts/build.sh sensors` |
 | Localization / map display | `./scripts/install_deps.sh localization` | `./scripts/build.sh localization` |
-| Planner and controllers in simulation | `./scripts/install_deps.sh sim` | `./scripts/build.sh sim` |
+| Planner and controllers in simulation, the GUI | `./scripts/install_deps.sh sim` | `./scripts/build.sh sim` |
 | Full robot stack | `./scripts/install_deps.sh all` | `./scripts/build.sh all` |
 | Offline map creation | sensor dependencies, then `./scripts/install_mapping_deps.sh` | No workspace build needed to process an existing bag |
 

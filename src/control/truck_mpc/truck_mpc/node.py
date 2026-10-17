@@ -33,6 +33,7 @@ class TruckMpcNode(Node):
             "current_odometry_topic": "/localization/kinematic_state",
             "current_steering_topic": "/vehicle/status/steering_status",
             "output_control_cmd_topic": "/control/command/control_cmd",
+            "predicted_path_topic": "/control/predicted_path",
             "control_period_s": 0.05,
             "input_timeout_s": 0.5,
             "wheel_base": 0.70,
@@ -90,7 +91,7 @@ class TruckMpcNode(Node):
         else:
             from agilex_msgs.msg import Trajectory
         from agilex_msgs.msg import SteeringReport
-        from nav_msgs.msg import Odometry
+        from nav_msgs.msg import Odometry, Path
         from rclpy.qos import DurabilityPolicy, QoSProfile
 
         self._control_type = Control
@@ -104,6 +105,8 @@ class TruckMpcNode(Node):
             SteeringReport, str(p("current_steering_topic")), self._on_steering, 1
         )
         self._control_pub = self.create_publisher(Control, str(p("output_control_cmd_topic")), 1)
+        self._path_type = Path
+        self._prediction_pub = self.create_publisher(Path, str(p("predicted_path_topic")), 1)
         self.create_timer(float(p("control_period_s")), self._on_timer)
         self.get_logger().info("truck_mpc up: signed velocity + tire steering output")
 
@@ -211,6 +214,22 @@ class TruckMpcNode(Node):
                 self.get_logger().info("tracking")
             self._last_reason = reason
         self._publish(command)
+        self._publish_prediction(self.follower.prediction if command is not None else None)
+
+    def _publish_prediction(self, states) -> None:
+        """The MPC horizon as a Path for RViz; empty while not tracking."""
+        from geometry_msgs.msg import PoseStamped
+
+        path = self._path_type()
+        path.header.stamp = self.get_clock().now().to_msg()
+        path.header.frame_id = self.odometry.header.frame_id if self.odometry is not None else "map"
+        for x, y, yaw, _ in states if states is not None else ():
+            pose = PoseStamped()
+            pose.header = path.header
+            pose.pose.position.x, pose.pose.position.y = float(x), float(y)
+            pose.pose.orientation.z, pose.pose.orientation.w = float(np.sin(yaw / 2)), float(np.cos(yaw / 2))
+            path.poses.append(pose)
+        self._prediction_pub.publish(path)
 
     def _publish(self, command: tuple[float, float] | None) -> None:
         msg = self._control_type()

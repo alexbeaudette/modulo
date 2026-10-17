@@ -156,8 +156,9 @@ Layout parsing was checked against the installed Terminator, and shutdown was
 checked with a mocked terminal backend. Desktop appearance still needs a live
 check.
 
-RViz starts with a map-fixed top-down camera. Select **Move Camera**, put the
-pointer over the map and use the mouse wheel to zoom. The map and vehicle
+RViz starts with a map-fixed top-down camera. Use the panel's **Top**/**3D**
+and **Follow vehicle** controls, or select **Move Camera**, put the pointer over
+the map and use the mouse wheel to zoom. The map and vehicle
 are opaque, and the grid is slightly below the path plane to avoid overlapping
 transparent/depth layers. On Wayland with an X display available, RViz defaults
 to Qt's `xcb` backend (XWayland); an explicit `QT_QPA_PLATFORM` is preserved.
@@ -172,7 +173,14 @@ the launch choice with `rviz_rendering:=hardware` or `rviz_rendering:=software`:
 ./launch.sh sim trailer:=false rviz_rendering:=hardware
 ```
 
-Vehicle footprint markers are published once per odometry sample, with the
-odometry timestamp, so the vehicle display follows the same cadence as TF.
-The software renderer was verified as llvmpipe on the desktop; visible flicker
-still needs confirmation in the user's session.
+The vehicle model's joint states (steering, wheel spin, hitch) are published
+once per odometry sample, with the odometry timestamp, so the model follows
+the same cadence as TF. The software renderer was verified as llvmpipe on the
+desktop; visible flicker still needs confirmation in the user's session.
+
+The GUI (`./scripts/gui.sh`) was exercised on the Jetson (Humble, Qt 5) in a
+virtual X display: trailer and truck-only simulation runs from Start through
+Engage, goal and arrival, recording, the 3D camera, layer toggles, robot-mode
+preflight without CAN, and RViz from `./launch.sh` without the session manager.
+`tests/test_gui_session.py` covers the session manager's configuration rules,
+feedback gating and watchdog without ROS hardware.

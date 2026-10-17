@@ -3,9 +3,9 @@
 Run these commands from the `agilex_stack` folder.
 Mapping uses the robot's existing RC remote.
 
-For the shared simulation/experiment control panel, run `./scripts/gui.sh`.
-See the [GUI sequence](README.md#shared-simulation-and-experiment-gui) for
-trailer selection, initial pose, goals, and observation/motion controls.
+To drive the simulator or the robot from one window, run `./scripts/gui.sh`.
+See [The AgileX GUI](README.md#the-agilex-gui) for trailer selection, initial
+pose, goals, and the Start / Engage / Disengage / Stop sequence.
 
 ## 1. Connect the laptop
 

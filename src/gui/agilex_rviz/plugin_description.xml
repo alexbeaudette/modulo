@@ -1,0 +1,5 @@
+<library path="agilex_rviz">
+  <class name="agilex_rviz/AgileX" type="agilex_rviz::AgilexPanel" base_class_type="rviz_common::Panel">
+    <description>AgileX session controls, vehicle dashboard, layers and view tools.</description>
+  </class>
+</library>

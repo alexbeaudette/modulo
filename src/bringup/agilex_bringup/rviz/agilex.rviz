@@ -1,16 +1,12 @@
 Panels:
+  - Class: agilex_rviz/AgileX
+    Name: AgileX
   - Class: rviz_common/Displays
     Name: Displays
     Property Tree Widget:
       Expanded: ~
       Splitter Ratio: 0.55
     Tree Height: 600
-  - Class: rviz_common/Tool Properties
-    Name: Tool Properties
-    Expanded: ~
-  - Class: rviz_common/Views
-    Name: Views
-    Expanded: ~
 Visualization Manager:
   Class: ""
   Displays:
@@ -18,13 +14,18 @@ Visualization Manager:
       Name: Grid
       Enabled: true
       Cell Size: 1
-      Plane Cell Count: 40
-      Color: 160; 160; 164
-      Alpha: 0.3
+      Plane Cell Count: 60
+      Color: 72; 78; 92
+      Alpha: 0.5
+      Line Style:
+        Line Width: 0.03
+        Value: Lines
       Offset:
         X: 0
         Y: 0
         Z: -0.02
+      Normal Cell Count: 0
+      Plane: XY
       Reference Frame: <Fixed Frame>
       Value: true
     - Class: rviz_default_plugins/PointCloud2
@@ -41,13 +42,13 @@ Visualization Manager:
       Color Transformer: AxisColor
       Axis: Z
       Use rainbow: true
-      Alpha: 1
+      Alpha: 0.9
       Decay Time: 0
       Queue Size: 10
       Selectable: false
       Value: true
     - Class: rviz_default_plugins/Map
-      Name: V5 occupancy grid
+      Name: Occupancy grid
       Enabled: false
       Topic:
         Value: /planner/occupancy_grid
@@ -60,7 +61,7 @@ Visualization Manager:
       Draw Behind: true
       Value: false
     - Class: rviz_default_plugins/PointCloud2
-      Name: Lidar
+      Name: LiDAR
       Enabled: true
       Topic:
         Value: /rslidar_points
@@ -89,14 +90,120 @@ Visualization Manager:
       Style: Points
       Size (Pixels): 4
       Color Transformer: FlatColor
-      Color: 0; 255; 0
+      Color: 62; 207; 142
       Alpha: 1
       Decay Time: 0
       Queue Size: 10
       Selectable: false
       Value: true
-    - Class: rviz_default_plugins/MarkerArray
+    - Class: rviz_default_plugins/Path
+      Name: Planned path
+      Enabled: true
+      Topic:
+        Value: /viz/truck_reference
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Line Style: Billboards
+      Line Width: 0.04
+      Color: 76; 154; 255
+      Alpha: 0.9
+      Buffer Length: 1
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0.01
+      Pose Style: None
+      Value: true
+    - Class: rviz_default_plugins/Path
+      Name: Trailer path
+      Enabled: true
+      Topic:
+        Value: /planning/planner/trailer_path
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Line Style: Billboards
+      Line Width: 0.04
+      Color: 242; 140; 40
+      Alpha: 0.9
+      Buffer Length: 1
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0.01
+      Pose Style: None
+      Value: true
+    - Class: rviz_default_plugins/Path
+      Name: MPC prediction
+      Enabled: true
+      Topic:
+        Value: /control/predicted_path
+        Depth: 1
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Line Style: Billboards
+      Line Width: 0.06
+      Color: 236; 92; 214
+      Alpha: 1
+      Buffer Length: 1
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0.52
+      Pose Style: None
+      Value: true
+    - Class: rviz_default_plugins/RobotModel
+      Name: Goal
+      Enabled: true
+      Alpha: 0.35
+      Collision Enabled: false
+      Description File: ""
+      Description Source: Topic
+      Description Topic:
+        Value: /goal/robot_description
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Links:
+        All Links Enabled: true
+        Expand Joint Details: false
+        Expand Link Details: false
+        Expand Tree: false
+        Link Tree Style: Links in Alphabetic Order
+      TF Prefix: goal
+      Update Interval: 0
+      Visual Enabled: true
+      Value: true
+    - Class: rviz_default_plugins/RobotModel
       Name: Vehicle
+      Enabled: true
+      Alpha: 1
+      Collision Enabled: false
+      Description File: ""
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Links:
+        All Links Enabled: true
+        Expand Joint Details: false
+        Expand Link Details: false
+        Expand Tree: false
+        Link Tree Style: Links in Alphabetic Order
+      TF Prefix: ""
+      Update Interval: 0
+      Visual Enabled: true
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Trailer state
       Enabled: true
       Topic:
         Value: /viz/vehicle
@@ -107,38 +214,8 @@ Visualization Manager:
       Namespaces:
         {}
       Value: true
-    - Class: rviz_default_plugins/Path
-      Name: Truck reference
-      Enabled: true
-      Topic:
-        Value: /viz/truck_reference
-        Depth: 1
-        Durability Policy: Transient Local
-        History Policy: Keep Last
-        Reliability Policy: Reliable
-      Line Style: Lines
-      Color: 25; 200; 25
-      Alpha: 1
-      Buffer Length: 1
-      Pose Style: None
-      Value: true
-    - Class: rviz_default_plugins/Path
-      Name: Trailer reference
-      Enabled: true
-      Topic:
-        Value: /planning/planner/trailer_path
-        Depth: 1
-        Durability Policy: Transient Local
-        History Policy: Keep Last
-        Reliability Policy: Reliable
-      Line Style: Lines
-      Color: 255; 150; 0
-      Alpha: 1
-      Buffer Length: 1
-      Pose Style: None
-      Value: true
     - Class: rviz_default_plugins/MarkerArray
-      Name: V5 planner markers
+      Name: Planner debug
       Enabled: true
       Topic:
         Value: /planner/markers
@@ -149,18 +226,30 @@ Visualization Manager:
       Namespaces:
         {}
       Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Hybrid A* debug
+      Enabled: true
+      Topic:
+        Value: /planning/hybrid_astar/markers
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Namespaces:
+        {}
+      Value: true
     - Class: rviz_default_plugins/TF
       Name: TF
-      Enabled: true
+      Enabled: false
       Show Names: false
       Show Axes: true
       Show Arrows: false
       Marker Scale: 0.5
       Update Interval: 0
-      Value: true
+      Value: false
   Enabled: true
   Global Options:
-    Background Color: 40; 40; 44
+    Background Color: 22; 24; 29
     Fixed Frame: map
     Frame Rate: 30
   Name: root
@@ -168,10 +257,8 @@ Visualization Manager:
     - Class: rviz_default_plugins/Interact
       Hide Inactive Objects: true
     - Class: rviz_default_plugins/MoveCamera
-    - Class: rviz_default_plugins/Select
-    - Class: rviz_default_plugins/FocusCamera
     - Class: rviz_default_plugins/Measure
-      Line color: 128; 128; 0
+      Line color: 76; 154; 255
     - Class: rviz_default_plugins/SetInitialPose
       Covariance x: 0.25
       Covariance y: 0.25
@@ -205,13 +292,14 @@ Visualization Manager:
       Value: TopDownOrtho (rviz_default_plugins)
     Saved: ~
 Window Geometry:
-  Height: 900
+  Height: 960
   Width: 1500
-  X: 60
-  Y: 60
+  X: 40
+  Y: 40
+  Hide Left Dock: false
+  Hide Right Dock: false
+  QMainWindow State: 000000ff00000000fd00000002000000000000015e00000398fc0200000001fb0000000c004100670069006c006500580100000000000003980000001300ffffff000000010000012c00000398fc0200000001fb000000100044006900730070006c0061007900730000000000000003980000001300ffffff000004780000039800000004000000040000000800000008fc00000000
+  AgileX:
+    collapsed: false
   Displays:
-    collapsed: false
-  Tool Properties:
-    collapsed: false
-  Views:
     collapsed: false

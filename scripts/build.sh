@@ -7,9 +7,9 @@ case "$profile" in
   sensors) packages=(agilex_vehicle rslidar_sdk agilex_bringup) ;;
   vehicle) packages=(agilex_vehicle) ;;
   lidar) packages=(rslidar_sdk agilex_bringup) ;;
-  localization) packages=(agilex_vehicle rslidar_sdk agilex_localization agilex_bringup) ;;
+  localization) packages=(agilex_vehicle rslidar_sdk agilex_localization agilex_bringup agilex_description agilex_rviz) ;;
   controller) packages=(truck_trailer_mpc truck_mpc agilex_bringup) ;;
-  sim) packages=(agilex_sim agilex_localization planner truck_trailer_mpc truck_mpc agilex_bringup) ;;
+  sim) packages=(agilex_sim agilex_localization planner truck_trailer_mpc truck_mpc agilex_bringup agilex_description agilex_rviz) ;;
   all) packages=() ;;
   -h|--help) echo "Usage: $0 [sensors|vehicle|lidar|localization|controller|sim|all] [colcon build options]"; exit 0 ;;
   *) echo "Unknown build profile: $profile" >&2; exit 2 ;;

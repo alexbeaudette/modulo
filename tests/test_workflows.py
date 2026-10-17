@@ -283,9 +283,20 @@ def test_vehicle_geometry_matches_planner_and_mpc():
     tree = ast.parse((ROOT / "src/bringup/agilex_bringup/agilex_bringup/viz_node.py").read_text())
     defaults = next(ast.literal_eval(node.value) for node in ast.walk(tree)
                     if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "defaults" for t in node.targets))
-    assert defaults["truck_length"] == planner["l1"] + planner["truck_front_overhang"] + planner["truck_rear_overhang"]
-    assert defaults["truck_width"] == planner["truck_width"]
-    assert defaults["truck_rear_overhang"] == planner["truck_rear_overhang"]
+    import xml.etree.ElementTree as ET
+    xacro = ET.parse(ROOT / "src/vehicle/agilex_description/urdf/agilex.urdf.xacro").getroot()
+    measured = ("wheelbase", "hitch_offset", "trailer_wheelbase", "trailer_front_overhang",
+                "trailer_rear_overhang", "trailer_width")
+    model = {element.get("name"): float(element.get("value")) for element in xacro
+             if element.tag.endswith("property") and element.get("name") in measured}
+    assert sorted(model) == sorted(measured)
+    for source in (defaults, model):
+        assert source["wheelbase"] == planner["l1"]
+        assert source["hitch_offset"] == planner["l1c"]
+        assert source["trailer_wheelbase"] == planner["l2"]
+        assert source["trailer_front_overhang"] == planner["trailer_front_overhang"]
+        assert source["trailer_rear_overhang"] == planner["trailer_rear_overhang"]
+        assert source["trailer_width"] == planner["trailer_width"]
 
 
 @pytest.mark.parametrize('trailer,package', [(False, 'truck_hybrid_astar'), (True, 'planner')])

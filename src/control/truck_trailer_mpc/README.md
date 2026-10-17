@@ -32,6 +32,7 @@ with its inputs supplied by other processes:
 | Input | `/vehicle/trailer_state` | Trailer pose or measured hitch angle |
 | Input | `/vehicle/status/steering_status` | Measured front steering angle |
 | Output | `/control/command/control_cmd` | Front steering and signed speed |
+| Output | `/control/predicted_path` | Truck rear-axle poses over the MPC horizon (planned inputs rolled through the plant model), for RViz |
 
 Planner references must have identical frames, timestamps, and point counts.
 Both reference topics use transient-local durability. The adapter keeps the

@@ -23,6 +23,8 @@ class PathFollower:
         self.index = 0
         self.station = None
         self.finished = False
+        # Predicted [x, y, yaw, v] of the last MPC solve; None while not tracking.
+        self.prediction = None
 
     def reset(self):
         """Reset solver/projection after lost inputs or a localization discontinuity."""
@@ -57,6 +59,7 @@ class PathFollower:
             raise ValueError("measured speed exceeds configured limits")
         if abs(measured_steering) > self.config.max_steering + 1e-6:
             raise ValueError("measured steering exceeds configured limits")
+        self.prediction = None
         if self.finished or not self.segments:
             return 0.0, measured_steering
         segment = self.segments[self.index]
@@ -89,6 +92,7 @@ class PathFollower:
         if not result.success:
             self.reset()
             raise RuntimeError(f"MPC solve failed: {result.status}")
+        self.prediction = result.predicted_states
         # The chassis accepts speed, not an independent acceleration request.
         # Invert one step of the stack's first-order speed loop. Sending the
         # next predicted speed directly realizes only a fraction of the MPC's

@@ -142,3 +142,16 @@ def test_native_planner_message_presteers_and_empty_message_stops(ros):
     assert node._missing_input() == 'missing reference'
     assert not node.follower.segments
     node.destroy_node()
+
+
+def test_mpc_horizon_is_published_as_a_path(ros):
+    from nav_msgs.msg import Path
+
+    node = TruckMpcNode()
+    paths = []
+    node.create_subscription(Path, "/control/predicted_path", paths.append, 10)
+    feed_inputs(node)
+    run(node, 0.3)
+    assert paths and paths[-1].header.frame_id == "map"
+    assert len(paths[-1].poses) == node.get_parameter("horizon").value + 1
+    node.destroy_node()

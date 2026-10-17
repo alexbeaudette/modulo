@@ -138,3 +138,14 @@ def test_invalid_planner_controls_cancel_old_path(config, steering, direction):
     with pytest.raises(ValueError):
         follower.set_path([[0, 0, 0, .2, steering, direction], [1, 0, 0, 0, .2, 1]])
     assert follower.step([0, 0, 0, 0], 0)[0] == 0
+
+
+def test_prediction_exists_only_while_the_mpc_tracks(config):
+    follower = PathFollower(config)
+    assert follower.prediction is None
+    follower.set_path(path())
+    follower.step([0.0, 0.0, 0.0, 0.0], 0.0)
+    assert follower.prediction.shape == (config.horizon + 1, 4)
+    np.testing.assert_allclose(follower.prediction[0], [0.0, 0.0, 0.0, 0.0], atol=1e-9)
+    follower.step([0.0, 0.0, 0.0, -0.2], 0.0)  # rolling backwards on a forward leg: safe stop
+    assert follower.prediction is None

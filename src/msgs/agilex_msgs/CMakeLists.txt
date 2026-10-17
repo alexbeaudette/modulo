@@ -17,6 +17,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SteeringReport.msg"
   "msg/ControlModeReport.msg"
   "msg/TrailerState.msg"
+  "msg/SessionStatus.msg"
+  "srv/SessionCommand.srv"
   DEPENDENCIES builtin_interfaces geometry_msgs std_msgs)
 
 ament_export_dependencies(rosidl_default_runtime)

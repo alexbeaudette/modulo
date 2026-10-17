@@ -1,0 +1,199 @@
+<?xml version="1.0"?>
+<!--
+  AgileX Hunter 2.0 and the optional trailer, for display in RViz.
+
+  base_link is the truck rear-axle centre on the ground, x forward (the stack's
+  convention). The geometry below must match the planner, MPC and simulator
+  configuration; tests/test_workflows.py checks it.
+
+  Joints moved by agilex_bringup's viz node on /joint_states:
+    front_left_steer, front_right_steer  Ackermann tire angles [rad], +left
+    <wheel>_spin                         wheel rotation [rad], + rolling forward
+    hitch                                TrailerState.hitch_angle [rad]
+                                         (truck yaw - trailer yaw)
+
+  Arguments:
+    trailer:=true|false  add the trailer behind the hitch
+    static:=true         every joint fixed (straight wheels, straight trailer);
+                         used for the translucent goal preview
+-->
+<robot xmlns:xacro="http://ros.org/wiki/xacro" name="agilex_hunter">
+  <xacro:arg name="trailer" default="false"/>
+  <xacro:arg name="static" default="false"/>
+
+  <!-- Stack geometry -->
+  <xacro:property name="wheelbase" value="0.70"/>
+  <xacro:property name="hitch_offset" value="0.20"/>            <!-- rear axle to hitch, behind -->
+  <xacro:property name="trailer_front_overhang" value="0.39"/>  <!-- hitch to trailer front -->
+  <xacro:property name="trailer_wheelbase" value="2.75"/>       <!-- hitch to trailer axle -->
+  <xacro:property name="trailer_rear_overhang" value="0.51"/>
+  <xacro:property name="trailer_width" value="0.62"/>
+
+  <!-- Hunter mesh geometry (meshes/hunter, from hunter_description). The chassis
+       mesh is stretched lengthwise about the rear axle so its wheel arches sit
+       on the stack's wheelbase instead of the stock 0.651 m. -->
+  <xacro:property name="mesh_wheelbase" value="0.65142"/>
+  <xacro:property name="stretch" value="${wheelbase / mesh_wheelbase}"/>
+  <xacro:property name="chassis_x" value="0.28"/>       <!-- mesh origin ahead of the rear axle -->
+  <xacro:property name="chassis_z" value="0.37"/>
+  <xacro:property name="track_half" value="0.2925"/>
+  <xacro:property name="wheel_z" value="${chassis_z - 0.19558}"/>
+
+  <xacro:if value="$(arg static)">
+    <xacro:property name="steer_type" value="fixed"/>
+    <xacro:property name="spin_type" value="fixed"/>
+  </xacro:if>
+  <xacro:unless value="$(arg static)">
+    <xacro:property name="steer_type" value="revolute"/>
+    <xacro:property name="spin_type" value="continuous"/>
+  </xacro:unless>
+  <xacro:property name="trailer_length" value="${trailer_front_overhang + trailer_wheelbase + trailer_rear_overhang}"/>
+  <xacro:property name="trailer_centre" value="${trailer_front_overhang - trailer_length / 2}"/>
+  <xacro:property name="trailer_rear" value="${-trailer_wheelbase - trailer_rear_overhang}"/>
+  <xacro:property name="deck_z" value="0.45"/>
+  <xacro:property name="trailer_wheel_radius" value="0.13"/>
+
+  <material name="body"><color rgba="0.80 0.82 0.85 1"/></material>
+  <material name="rubber"><color rgba="0.10 0.10 0.11 1"/></material>
+  <material name="deck"><color rgba="0.86 0.87 0.89 1"/></material>
+  <material name="accent"><color rgba="0.95 0.55 0.16 1"/></material>
+  <material name="frame"><color rgba="0.22 0.23 0.26 1"/></material>
+  <material name="lamp"><color rgba="0.90 0.12 0.10 1"/></material>
+
+  <link name="base_link"/>
+
+  <joint name="chassis" type="fixed">
+    <parent link="base_link"/>
+    <child link="chassis"/>
+    <origin xyz="${chassis_x * stretch} 0 ${chassis_z}"/>
+  </joint>
+  <link name="chassis">
+    <visual>
+      <geometry>
+        <mesh filename="package://agilex_description/meshes/hunter/chassis.dae" scale="${stretch} 1 1"/>
+      </geometry>
+      <material name="body"/>
+    </visual>
+  </link>
+
+  <!-- A wheel mesh's axle is its z axis; the roll lays it along -y, so rolling
+       forward turns the wheel about -z. -->
+  <xacro:macro name="wheel" params="name parent x y">
+    <joint name="${name}_spin" type="${spin_type}">
+      <parent link="${parent}"/>
+      <child link="${name}"/>
+      <origin xyz="${x} ${y} 0" rpy="${pi/2} 0 0"/>
+      <axis xyz="0 0 -1"/>
+    </joint>
+    <link name="${name}">
+      <visual>
+        <geometry>
+          <mesh filename="package://agilex_description/meshes/hunter/${name}.dae"/>
+        </geometry>
+        <material name="rubber"/>
+      </visual>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="steered_wheel" params="side y">
+    <joint name="front_${side}_steer" type="${steer_type}">
+      <parent link="base_link"/>
+      <child link="front_${side}_knuckle"/>
+      <origin xyz="${wheelbase} ${y} ${wheel_z}"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="-0.7" upper="0.7" effort="0" velocity="10"/>
+    </joint>
+    <link name="front_${side}_knuckle"/>
+    <xacro:wheel name="front_${side}_wheel" parent="front_${side}_knuckle" x="0" y="0"/>
+  </xacro:macro>
+
+  <link name="rear_axle"/>
+  <joint name="rear_axle" type="fixed">
+    <parent link="base_link"/>
+    <child link="rear_axle"/>
+    <origin xyz="0 0 ${wheel_z}"/>
+  </joint>
+  <xacro:wheel name="rear_left_wheel" parent="rear_axle" x="0" y="${track_half}"/>
+  <xacro:wheel name="rear_right_wheel" parent="rear_axle" x="0" y="${-track_half}"/>
+  <xacro:steered_wheel side="left" y="${track_half}"/>
+  <xacro:steered_wheel side="right" y="${-track_half}"/>
+
+  <!-- RViz colours each link by its first visual, so every trailer part is its own link. -->
+  <xacro:macro name="trailer_part" params="name material *origin *geometry">
+    <joint name="${name}" type="fixed">
+      <parent link="trailer"/>
+      <child link="${name}"/>
+      <xacro:insert_block name="origin"/>
+    </joint>
+    <link name="${name}">
+      <visual>
+        <xacro:insert_block name="geometry"/>
+        <material name="${material}"/>
+      </visual>
+    </link>
+  </xacro:macro>
+
+  <xacro:if value="$(arg trailer)">
+    <joint name="hitch" type="${steer_type}">
+      <parent link="base_link"/>
+      <child link="trailer"/>
+      <origin xyz="${-hitch_offset} 0 0"/>
+      <axis xyz="0 0 -1"/>
+      <limit lower="-1.4" upper="1.4" effort="0" velocity="10"/>
+    </joint>
+    <!-- Trailer frame: at the hitch on the ground, x toward the trailer front. -->
+    <link name="trailer">
+      <visual>  <!-- deck -->
+        <origin xyz="${trailer_centre} 0 ${deck_z}"/>
+        <geometry><box size="${trailer_length} ${trailer_width} 0.05"/></geometry>
+        <material name="deck"/>
+      </visual>
+    </link>
+    <!-- Edge rails and bumpers on the deck, visible from above. -->
+    <xacro:trailer_part name="trailer_rail_left" material="accent">
+      <origin xyz="${trailer_centre} ${trailer_width / 2 - 0.02} ${deck_z + 0.037}"/>
+      <geometry><box size="${trailer_length} 0.04 0.02"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_rail_right" material="accent">
+      <origin xyz="${trailer_centre} ${-(trailer_width / 2 - 0.02)} ${deck_z + 0.037}"/>
+      <geometry><box size="${trailer_length} 0.04 0.02"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_bumper_front" material="frame">
+      <origin xyz="${trailer_front_overhang - 0.015} 0 ${deck_z + 0.037}"/>
+      <geometry><box size="0.03 ${trailer_width - 0.08} 0.02"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_bumper_rear" material="frame">
+      <origin xyz="${trailer_rear + 0.015} 0 ${deck_z + 0.037}"/>
+      <geometry><box size="0.03 ${trailer_width - 0.08} 0.02"/></geometry>
+    </xacro:trailer_part>
+    <!-- Running gear under the deck. -->
+    <xacro:trailer_part name="trailer_spine" material="frame">
+      <origin xyz="${-trailer_wheelbase / 2} 0 ${deck_z - 0.052}"/>
+      <geometry><box size="${trailer_wheelbase} 0.10 0.05"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_kingpin" material="frame">
+      <origin xyz="0 0 ${deck_z - 0.042}"/>
+      <geometry><cylinder radius="0.08" length="0.03"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_axle" material="frame">
+      <origin xyz="${-trailer_wheelbase} 0 ${trailer_wheel_radius}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="0.02" length="${trailer_width - 0.04}"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_wheel_left" material="rubber">
+      <origin xyz="${-trailer_wheelbase} ${trailer_width / 2 - 0.05} ${trailer_wheel_radius}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${trailer_wheel_radius}" length="0.06"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_wheel_right" material="rubber">
+      <origin xyz="${-trailer_wheelbase} ${-(trailer_width / 2 - 0.05)} ${trailer_wheel_radius}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${trailer_wheel_radius}" length="0.06"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_lamp_left" material="lamp">
+      <origin xyz="${trailer_rear - 0.01} 0.22 ${deck_z}"/>
+      <geometry><box size="0.02 0.08 0.04"/></geometry>
+    </xacro:trailer_part>
+    <xacro:trailer_part name="trailer_lamp_right" material="lamp">
+      <origin xyz="${trailer_rear - 0.01} -0.22 ${deck_z}"/>
+      <geometry><box size="0.02 0.08 0.04"/></geometry>
+    </xacro:trailer_part>
+  </xacro:if>
+</robot>

@@ -199,3 +199,11 @@ def propagate_state(X, delta: float, V1: float, config: TruckTrailerMpcConfig):
     X_next[2] = wrap_to_pi_float(float(X_next[2]))
     X_next[3] = wrap_to_pi_float(float(X_next[3]))
     return X_next
+
+
+def predict_states(X, u_plan, config: TruckTrailerMpcConfig):
+    """Roll the nonlinear plant through a planned ``[delta; V1]`` input sequence."""
+    states = [np.asarray(X, dtype=float).reshape(4)]
+    for delta, V1 in np.asarray(u_plan, dtype=float).T:
+        states.append(propagate_state(states[-1], float(delta), float(V1), config))
+    return np.array(states)

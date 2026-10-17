@@ -22,6 +22,7 @@ Arguments (all optional):
     use_sim_time  false | true      replaying a bag with `ros2 bag play --clock`
     component     all | tf | can | imu | lidar | localization | planning | control |
                   hitch | visualization | sim | joy    one subsystem at a time
+                  rviz: only the RViz window (the GUI keeps it open across sessions)
     receive_only  false | true      true: CAN telemetry only, including shutdown
 
 Every node gets single-threaded BLAS: multithreaded OpenBLAS made the MPC's
@@ -101,7 +102,16 @@ LOCALIZATION_PROFILES = {
 
 
 COMPONENTS = ("all", "tf", "can", "imu", "lidar", "localization", "planning",
-              "control", "hitch", "visualization", "sim", "joy")
+              "control", "hitch", "visualization", "sim", "joy", "rviz")
+
+
+def _robot_description(trailer: bool, static: bool = False) -> str:
+    """agilex_description's model; static fixes every joint (goal preview)."""
+    import xacro
+
+    path = _share("agilex_description", "urdf", "agilex.urdf.xacro")
+    mappings = {"trailer": str(trailer).lower(), "static": str(static).lower()}
+    return xacro.process_file(path, mappings=mappings).toxml()
 
 
 def _rviz_environment(rendering="auto", sim=False):
@@ -193,10 +203,18 @@ def _setup(context) -> list:
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
         actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz", parameters=[{"trailer": trailer}]))
-        if flag("rviz"):
-            actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
-                                additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto"), sim),
-                                arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
+        actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
+                            name="robot_state_publisher",
+                            parameters=[{"robot_description": _robot_description(trailer)}]))
+        # A static copy under goal/: viz_node places goal/base_link at the goal.
+        actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
+                            name="goal_state_publisher", namespace="goal",
+                            parameters=[{"robot_description": _robot_description(trailer, static=True),
+                                         "frame_prefix": "goal/"}]))
+    if component == "rviz" or (selected("visualization") and flag("rviz")):
+        actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
+                            additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto"), sim),
+                            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
             actions.append(Node(package="agilex_sim", executable="sim", name="agilex_sim", output="screen",

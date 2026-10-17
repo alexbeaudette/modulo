@@ -23,6 +23,11 @@ separate conversion before replay into this stack.
 `agilex_sim` in simulation. The static transforms are published by
 `agilex_bringup`. There is no `odom` frame in the TF tree.
 
+For display only, `robot_state_publisher` adds the vehicle model's links below
+`base_link` (`chassis`, wheels, `trailer` on the `hitch` joint), and a static
+copy of the model under `goal/` that the viz node places at the goal
+(`map → goal/base_link`).
+
 ## Topics
 
 | Topic | Type | Publisher | Main subscribers |
@@ -45,10 +50,20 @@ separate conversion before replay into this stack.
 | `/localization/scan_matching/aligned_cloud` | `sensor_msgs/PointCloud2`, frame `map` | localization | RViz |
 | `/localization/scan_matching/score` | `std_msgs/Float32MultiArray` `[inlier_ratio, rmse_m, iterations, time_ms, accepted]` | localization | (monitoring) |
 | `/map/pointcloud` | `sensor_msgs/PointCloud2`, frame `map`, latched, downsampled | map cloud publisher | RViz |
+| `/control/predicted_path` | `nav_msgs/Path`, frame `map`; truck rear axle over the MPC horizon, empty while stopped | `truck_mpc`, `truck_trailer_mpc` | RViz |
+| `/joint_states` | `sensor_msgs/JointState`: Ackermann steering, wheel spin, hitch | viz | `robot_state_publisher` |
+| `/robot_description`, `/goal/robot_description` | `std_msgs/String` (latched): model URDF, and its static goal copy | `robot_state_publisher` | RViz |
+| `/viz/truck_reference` | `nav_msgs/Path` (latched) | viz | RViz |
+| `/viz/vehicle` | `visualization_msgs/MarkerArray`: red trailer box while the hitch angle is stale | viz | RViz |
+| `/agilex/session/status` | `agilex_msgs/SessionStatus` (latched) | GUI session manager | AgileX RViz panel |
 | `/joy` | `sensor_msgs/Joy` | `joy_node` (optional) | vehicle node |
 
 Service: `/vehicle/engage` (`std_srvs/Trigger`) asks the chassis for CAN
 control again after an e-stop or RC takeover.
+
+Service: `/agilex/session/command` (`agilex_msgs/SessionCommand`) configures,
+starts, engages, disengages and stops the GUI's session, and starts or stops
+its recording. Commands return at once; progress appears on the status topic.
 
 Latched = `TRANSIENT_LOCAL` durability. A subscriber to a latched topic must
 also use `TRANSIENT_LOCAL`, or it silently never connects.
@@ -70,10 +85,10 @@ also use `TRANSIENT_LOCAL`, or it silently never connects.
 | Quantity | Value | Used by |
 |---|---|---|
 | Truck wheelbase | 0.70 m | CAN interface, simulator, `truck_mpc`, trailer MPC `L1`, planner `l1` |
-| Truck body | length 1.15 m, width 0.74 m; front/rear overhang 0.30/0.15 m | planner collision checking, RViz |
+| Truck body | length 1.15 m, width 0.74 m; front/rear overhang 0.30/0.15 m | planner collision checking |
 | Rear axle → hitch (hitch is behind) | 0.20 m | MPC `L1c`, planner `l1c`, sim |
 | Hitch → trailer rear axle | 2.75 m | MPC `L2`, planner `l2`, sim |
-| Trailer body | front overhang 0.39 m, rear overhang 0.51 m, width 0.62 m | hitch-angle filter, localization, viz |
+| Trailer body | front overhang 0.39 m, rear overhang 0.51 m, width 0.62 m | hitch-angle filter, localization, viz, vehicle model |
 
 The original CAN steering calibration uses a 0.65 m reference bicycle solely
 to preserve the measured curvature: model steering = atan((0.70 / 0.65) ×

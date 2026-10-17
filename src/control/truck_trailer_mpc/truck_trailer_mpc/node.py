@@ -18,6 +18,8 @@ from .path_conversion import (
     planned_hitch_angles,
     remaining_distance_to_path_end,
 )
+from .core.geometry import measurement_from_state
+from .core.models import predict_states
 from .state_conversion import PlanarPose, explicit_state_from_full_poses, explicit_state_from_hitch_angle
 
 
@@ -186,6 +188,7 @@ class TruckTrailerMpcNode:
             "current_steering_topic": "/vehicle/status/steering_status",
             "output_control_cmd_topic": "/control/command/control_cmd",
             "diagnostic_data_topic": "/control/truck_trailer_mpc/diagnostic_data",
+            "predicted_path_topic": "/control/predicted_path",
             "trajectory_tracking_point": "trailer_rear_axle",
             "allow_hitch_angle_reconstruction": True,
             "publish_safe_command_on_stale_input": True,
@@ -273,6 +276,12 @@ class TruckTrailerMpcNode:
         self._control_pub = self._node.create_publisher(
             Control,
             str(self._node.get_parameter("output_control_cmd_topic").value),
+            qos_depth,
+        )
+        self._path_msg_type = Path
+        self._prediction_pub = self._node.create_publisher(
+            Path,
+            str(self._node.get_parameter("predicted_path_topic").value),
             qos_depth,
         )
         self._diagnostic_msg_type = Float64MultiArray
@@ -395,6 +404,7 @@ class TruckTrailerMpcNode:
             if self._at_path_end(path_reference, plant_state, active_idx):
                 self._previous_v1_command = 0.0
                 self._publish_control(current_steering, 0.0)
+                self._publish_prediction(None)
                 return
             V1_reference = nearest_velocity_reference(truck_trajectory_points, active_idx)
             measured_v1 = float(self._latest_odometry.message.twist.twist.linear.x)
@@ -423,6 +433,7 @@ class TruckTrailerMpcNode:
             )
             self._publish_diagnostic_data(plant_state, output)
             self._publish_control(output.command.delta, output.command.V1)
+            self._publish_prediction(predict_states(plant_state, output.debug["u_plan"], self._controller.config))
         except Exception as exc:
             # Diagnostics and ROS-message adaptation must never terminate the
             # control process after a successful MPC solve.
@@ -582,7 +593,26 @@ class TruckTrailerMpcNode:
         else:
             self._node.get_logger().info(message)
 
+    def _publish_prediction(self, states) -> None:
+        """The MPC horizon at the truck rear axle as a Path; empty while not tracking."""
+        from geometry_msgs.msg import PoseStamped
+
+        path = self._path_msg_type()
+        path.header.stamp = self._node.get_clock().now().to_msg()
+        odometry = self._latest_odometry.message
+        path.header.frame_id = odometry.header.frame_id if odometry is not None else "map"
+        for X in states if states is not None else ():
+            truck = measurement_from_state(X, 0.0, self._controller.config.geom)
+            pose = PoseStamped()
+            pose.header = path.header
+            pose.pose.position.x, pose.pose.position.y = truck.x1, truck.y1
+            pose.pose.orientation.z = float(np.sin(truck.psi1 / 2.0))
+            pose.pose.orientation.w = float(np.cos(truck.psi1 / 2.0))
+            path.poses.append(pose)
+        self._prediction_pub.publish(path)
+
     def _publish_safe_command(self, reason: str) -> None:
+        self._publish_prediction(None)
         if not bool(self._node.get_parameter("publish_safe_command_on_stale_input").value):
             self._log_safe_command(f"Not publishing control command: {reason}")
             return

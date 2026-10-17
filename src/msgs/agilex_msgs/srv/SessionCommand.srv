@@ -1,0 +1,22 @@
+# Request to the GUI session manager (/agilex/session/command).
+# Commands return at once; progress and errors appear on /agilex/session/status.
+
+uint8 CONFIGURE = 0       # apply the configuration below (only while IDLE)
+uint8 START = 1           # start observation: vehicle or simulator, localization, display
+uint8 ENGAGE = 2          # start the planner and controller
+uint8 DISENGAGE = 3       # stop the planner and controller, keep observing
+uint8 STOP = 4            # stop everything this session started
+uint8 RECORD = 5          # start recording a bag of the run
+uint8 STOP_RECORDING = 6
+
+uint8 command
+string mode               # CONFIGURE only: simulation | robot
+bool trailer
+string map
+string planner
+string controller
+string can_interface
+string imu_port
+---
+bool accepted
+string message
