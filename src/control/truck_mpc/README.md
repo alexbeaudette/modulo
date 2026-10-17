@@ -11,7 +11,7 @@ Build and run from the workspace root:
 
 ```bash
 ./scripts/build.sh sim
-./launch.sh sim trailer:=false controller:=truck_mpc planner:=straight_line_planner
+./launch.sh sim trailer:=false
 ./scripts/test_software.sh controller
 ```
 
@@ -23,10 +23,15 @@ The straight-line publisher is a smoke test without obstacle checking.
 
 | Direction | Topic | Meaning |
 |---|---|---|
-| Input | `/planning/planner/trajectory` | Latched `Trajectory`: rear-axle x/y, body yaw, signed velocity |
+| Input | `/planning/hybrid_astar/trajectory` | Latched `hybrid_astar_truck_planner/Trajectory`: rear-axle pose, signed speed, tire angle and gear |
 | Input | `/localization/kinematic_state` | `Odometry`: rear-axle pose and measured signed longitudinal speed |
 | Input | `/vehicle/status/steering_status` | `SteeringReport`: measured front tire angle |
 | Output | `/control/command/control_cmd` | `Control`: signed velocity setpoint and front tire angle |
+
+The config selects `reference_format: hybrid_astar`. Bringup selects the legacy
+`agilex` format and topic for `planner` and `straight_line_planner`. At each native
+trajectory leg, motion waits for a measured stop and steering within
+`presteer_tolerance_rad` (0.02 rad) of the first tire angle.
 
 Trajectory and odometry must share a nonempty frame, normally `map`.
 The adapter builds an `(N+1,4)` time-spaced horizon from the geometric path,

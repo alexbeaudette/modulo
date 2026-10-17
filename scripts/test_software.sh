@@ -19,9 +19,10 @@ source_stack
 if [[ $profile == controller || $profile == all ]]; then
   paths+=("$STACK_ROOT/tests/control")
 fi
+shopt -s globstar nullglob
 for package in "${packages[@]}"; do
   ros2 pkg prefix "$package" >/dev/null || { echo "Build $package first (see docs/building.md)." >&2; exit 1; }
-  for directory in "$STACK_ROOT/src"/*/"$package"; do
+  for directory in "$STACK_ROOT/src"/**/"$package"; do
     [[ ! -d $directory/test ]] || paths+=("$directory/test")
   done
 done

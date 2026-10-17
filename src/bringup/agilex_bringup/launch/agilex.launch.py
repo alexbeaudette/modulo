@@ -9,9 +9,11 @@ Arguments (all optional):
     trailer       true  | false     true: truck-trailer MPC + hitch-angle estimator
                                     false: truck_mpc (truck-only steering/acceleration MPC)
     controller    auto | truck_mpc | truck_trailer_mpc    must match trailer setting
-    planner       v5_planner | planner | straight_line_planner
+    planner       auto | hybrid_astar_truck_planner | v5_planner | planner | straight_line_planner
+                  auto: V5 with trailer, Hybrid A* without trailer
     map           map folder name under maps/, or an absolute path
     localization  scan_matching | dead_reckoning     (real robot only)
+    rviz_rendering auto | hardware | software   auto: software for Wayland simulation
     rviz          true | false
     joy           false | true      start joy_node for the vehicle node's joystick deadman
     can_interface can0              (real robot only)
@@ -40,7 +42,7 @@ from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
 
-PLANNERS = ("v5_planner", "planner", "straight_line_planner")
+PLANNERS = ("hybrid_astar_truck_planner", "v5_planner", "planner", "straight_line_planner")
 
 # Sensor mounting relative to base_link (truck rear-axle centre on the ground),
 # from the Electrans sensor-kit calibration.
@@ -102,12 +104,21 @@ COMPONENTS = ("all", "tf", "can", "imu", "lidar", "localization", "planning",
               "control", "hitch", "visualization", "sim", "joy")
 
 
-def _rviz_environment():
+def _rviz_environment(rendering="auto", sim=False):
     # Use XWayland when available; preserve an explicitly chosen Qt backend.
     wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")
+    if rendering not in ("auto", "hardware", "software"):
+        raise RuntimeError("rviz_rendering must be auto, hardware or software")
+    environment = {}
     if wayland and os.environ.get("DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
-        return {"QT_QPA_PLATFORM": "xcb"}
-    return {}
+        environment["QT_QPA_PLATFORM"] = "xcb"
+    # The native GPU/XWayland path can flicker even while the vehicle is still.
+    # Small simulation scenes use Mesa's software renderer on Wayland by default.
+    if rendering != "auto":
+        environment["LIBGL_ALWAYS_SOFTWARE"] = "1" if rendering == "software" else "0"
+    elif sim and wayland and "LIBGL_ALWAYS_SOFTWARE" not in os.environ:
+        environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    return environment
 
 
 def _supervise(actions):
@@ -138,21 +149,28 @@ def _setup(context) -> list:
                            "--pitch", str(pitch), "--yaw", str(yaw),
                            "--frame-id", "base_link", "--child-frame-id", child],
             ))
+    planner = context.launch_configurations.get("planner", "auto")
+    if planner == "auto":
+        planner = "v5_planner" if trailer else "hybrid_astar_truck_planner"
+    if planner not in PLANNERS:
+        raise RuntimeError(f"unknown planner {planner}")
+    if planner == "hybrid_astar_truck_planner" and trailer:
+        raise RuntimeError("hybrid_astar_truck_planner requires trailer:=false")
     if selected("planning"):
-        planner = arg("planner")
-        if planner not in PLANNERS:
-            raise RuntimeError(f"unknown planner {planner}")
         if planner == "v5_planner" and not trailer:
-            raise RuntimeError("v5_planner requires trailer:=true; use planner or straight_line_planner")
+            raise RuntimeError("v5_planner requires trailer:=true; use hybrid_astar_truck_planner or straight_line_planner")
         osm = map_dir / "lanelet2_map.osm"
-        if planner == "v5_planner" and not osm.is_file():
-            raise RuntimeError(f"V5 needs reviewed drivable geometry: missing {osm}")
+        if planner in ("v5_planner", "hybrid_astar_truck_planner") and not osm.is_file():
+            raise RuntimeError(f"{planner} needs reviewed drivable geometry: missing {osm}")
         map_specific = map_dir / f"{planner}.param.yaml"
+        package = "hybrid_astar_truck_planner" if planner == "hybrid_astar_truck_planner" else "planner"
         params = arg("planner_param_file") or (
-            str(map_specific) if map_specific.is_file() else _share("planner", "config", f"{planner}.param.yaml")
+            str(map_specific) if map_specific.is_file() else _share(package, "config", f"{planner}.param.yaml")
         )
-        actions.append(Node(package="planner", executable=planner, name="planner", output="screen",
-                            parameters=[params, {"lanelet2_map_path": str(osm)}]))
+        actions.append(Node(package=package,
+                            executable="hybrid_astar_truck_planner_node" if package != "planner" else planner,
+                            name="planner", output="screen",
+                            parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)}]))
     if selected("control"):
         controller = arg("controller")
         expected = "truck_trailer_mpc" if trailer else "truck_mpc"
@@ -168,14 +186,16 @@ def _setup(context) -> list:
             ))
         else:
             actions.append(Node(package="truck_mpc", executable="truck_mpc", name="truck_mpc",
-                                output="screen", parameters=[_share("truck_mpc", "config", "truck_mpc.param.yaml")]))
+                                output="screen", parameters=[_share("truck_mpc", "config", "truck_mpc.param.yaml"),
+                                    {"reference_format": "hybrid_astar" if planner == "hybrid_astar_truck_planner" else "agilex",
+                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "hybrid_astar_truck_planner" else "/planning/planner/trajectory"}]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
         actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz", parameters=[{"trailer": trailer}]))
         if flag("rviz"):
             actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
-                                additional_env=_rviz_environment(),
+                                additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto"), sim),
                                 arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
@@ -216,11 +236,12 @@ def generate_launch_description() -> LaunchDescription:
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
         "trailer": ("true", "true: trailer attached (truck-trailer MPC); false: truck only (truck_mpc)"),
-        "planner": ("v5_planner", "v5_planner | planner (your slot) | straight_line_planner"),
+        "planner": ("auto", "auto | hybrid_astar_truck_planner | v5_planner | planner | straight_line_planner"),
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc (must match trailer setting)"),
         "map": ("tractor_trailer_rl_lab_parking_map", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
         "rviz": ("true", "start RViz"),
+        "rviz_rendering": ("auto", "auto | hardware | software; auto uses software in Wayland simulation"),
         "joy": ("false", "start joy_node for the joystick deadman"),
         "can_interface": ("can0", "SocketCAN interface of the PCAN-USB adapter"),
         "imu_port": ("/dev/ttyUSB0", "WT905 serial port"),

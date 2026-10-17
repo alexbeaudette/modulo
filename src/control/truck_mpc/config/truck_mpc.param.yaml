@@ -1,6 +1,8 @@
 /**:
   ros__parameters:
-    reference_trajectory_topic: /planning/planner/trajectory
+    reference_format: hybrid_astar
+    reference_trajectory_topic: /planning/hybrid_astar/trajectory
+    presteer_tolerance_rad: 0.02  # measured tire angle must reach the leg start before driving
     current_odometry_topic: /localization/kinematic_state
     current_steering_topic: /vehicle/status/steering_status
     output_control_cmd_topic: /control/command/control_cmd

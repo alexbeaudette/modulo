@@ -88,7 +88,7 @@ def test_green_region_excludes_walls_and_unknown_and_v5_reads_it(tmp_path):
     assert region[middle[1], middle[0]]
     assert not region[0, 0]
     report = export_parking_map(tmp_path, floor, [[0, 0, 0]])
-    sys.path.insert(0, str(ROOT / "src/planning/planner"))
+    sys.path.insert(0, str(ROOT / "src/planning/truck_trailer_hybrid_astar/planner"))
     from planner.lanelet2_map import load_lanelet2_map, point_in_polygon
     yard = load_lanelet2_map(tmp_path / "lanelet2_map.osm")
     assert len(yard.drivable) == 1

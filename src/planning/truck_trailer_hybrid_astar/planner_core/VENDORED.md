@@ -13,8 +13,8 @@ steering limit (this robot: 25 deg). The Python modules that reference it are
 still here because V5 imports them.
 
 **Do not edit these files here.** Everything robot- or AgileX-specific lives
-in `src/planner/planner/v5_adapter.py` (geometry, scaling, limits) and
-`src/planner/planner/lanelet2_map.py` (map), so V5 itself stays identical to
+in `src/planning/truck_trailer_hybrid_astar/planner/planner/v5_adapter.py` (geometry, scaling, limits) and
+`src/planning/truck_trailer_hybrid_astar/planner/planner/lanelet2_map.py` (map), so V5 itself stays identical to
 the research version and can be re-synced by copying.
 
 ## What was copied
@@ -32,11 +32,11 @@ standalone planner) was not copied.
 ```bash
 SRC=~/Truck_Trailer_Planner_Controller/Truck_Trailer_Planner_Controller
 # every vendored file still exists upstream with the same relative path:
-cd ~/Alex/src/planner_core
+cd ~/Documents/agilex_stack/src/planning/truck_trailer_hybrid_astar/planner_core
 find planner_core -name '*.py' | while read f; do cp "$SRC/src/planner_core/$f" "$f"; done
 # if V5 starts importing a module that is not here yet, copy it as well
 # (the node fails at import with ModuleNotFoundError naming it).
 ```
 
 Then rebuild (`colcon build --symlink-install --packages-select planner_core planner`)
-and run `python3 -m pytest src/planner/test -q`.
+and run `python3 -m pytest src/planning/truck_trailer_hybrid_astar/planner/test -q`.

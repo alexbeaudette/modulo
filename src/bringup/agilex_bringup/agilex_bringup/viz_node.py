@@ -43,7 +43,6 @@ class VizNode(Node):
             "trailer_wheelbase": 2.75,
             "trailer_rear_overhang": 0.51,
             "trailer_width": 0.62,
-            "rate_hz": 20.0,
         }
         for name, value in defaults.items():
             self.declare_parameter(name, value)
@@ -62,16 +61,17 @@ class VizNode(Node):
         self.create_subscription(Trajectory, "/planning/planner/trajectory", self._on_trajectory, latched)
         self._marker_pub = self.create_publisher(MarkerArray, "/viz/vehicle", 1)
         self._path_pub = self.create_publisher(Path, "/viz/truck_reference", latched)
+        self.create_subscription(Path, "/planning/hybrid_astar/path", self._path_pub.publish, latched)
         self._odometry = None
         self._hitch: float | None = None
         self._hitch_s: float | None = None
-        self.create_timer(1.0 / float(self.p["rate_hz"]), self._publish_markers)
 
     def _now_s(self) -> float:
         return self.get_clock().now().nanoseconds * 1.0e-9
 
     def _on_odometry(self, msg) -> None:
         self._odometry = msg
+        self._publish_markers()
 
     def _on_trailer(self, msg) -> None:
         self._hitch = float(msg.hitch_angle)
@@ -93,7 +93,7 @@ class VizNode(Node):
              length: float, width: float, rgba: tuple[float, float, float, float]):
         m = self._Marker()
         m.header.frame_id = frame
-        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.stamp = self._odometry.header.stamp
         m.ns, m.id, m.type, m.action = "agilex", marker_id, self._Marker.CUBE, self._Marker.ADD
         m.pose.position.x, m.pose.position.y, m.pose.position.z = x, y, 0.25
         m.pose.orientation = _quaternion(yaw)

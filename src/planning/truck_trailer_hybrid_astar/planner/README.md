@@ -151,8 +151,8 @@ ros2 run truck_trailer_mpc truck_trailer_mpc_debug_plotter
 
 The V5 yard planner from `Truck_Trailer_Planner_Controller`, running on the
 AgileX lanelet2 map and publishing the reference pair above. V5 itself is
-vendored **unchanged** in `src/planner_core` (see
-`src/planner_core/VENDORED.md`); everything robot- and AgileX-specific is in
+vendored **unchanged** in `src/planning/truck_trailer_hybrid_astar/planner_core` (see
+`src/planning/truck_trailer_hybrid_astar/planner_core/VENDORED.md`); everything robot- and AgileX-specific is in
 this package:
 
 | File | Role |
@@ -267,7 +267,7 @@ OPENBLAS_NUM_THREADS=1 ros2 run planner v5_plan_offline --map ~/Alex/maps/<map> 
 
 Verified off-robot on the Jetson (2026-10-06):
 
-- `python3 -m pytest src/planner/test -q`: 14 passed (map reading, rear-hitch
+- `python3 -m pytest src/planning/truck_trailer_hybrid_astar/planner/test -q`: 14 passed (map reading, rear-hitch
   kinematics, scaling, segment splitting, end-to-end reverse bay and
   parallel bay plans, segment-end/goal/replan decisions, replan from inside
   the goal region).

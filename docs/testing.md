@@ -161,10 +161,18 @@ pointer over the map and use the mouse wheel to zoom. The map and vehicle
 are opaque, and the grid is slightly below the path plane to avoid overlapping
 transparent/depth layers. On Wayland with an X display available, RViz defaults
 to Qt's `xcb` backend (XWayland); an explicit `QT_QPA_PLATFORM` is preserved.
-If scene flicker persists, try software rendering for one run:
+Simulation on Wayland also defaults to Mesa software rendering to avoid the
+GPU/XWayland flicker seen while the truck was stationary. This applies only
+to the RViz process. `LIBGL_ALWAYS_SOFTWARE` is honored in auto mode. Override
+the launch choice with `rviz_rendering:=hardware` or `rviz_rendering:=software`:
+
 
 ```bash
-LIBGL_ALWAYS_SOFTWARE=1 ./launch.sh sim trailer:=false planner:=straight_line_planner
+./launch.sh sim trailer:=false rviz_rendering:=software
+./launch.sh sim trailer:=false rviz_rendering:=hardware
 ```
 
-These rendering changes still need confirmation on the physical desktop.
+Vehicle footprint markers are published once per odometry sample, with the
+odometry timestamp, so the vehicle display follows the same cadence as TF.
+The software renderer was verified as llvmpipe on the desktop; visible flicker
+still needs confirmation in the user's session.

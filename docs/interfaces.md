@@ -29,6 +29,9 @@ separate conversion before replay into this stack.
 |---|---|---|---|
 | `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | RViz "2D Goal Pose" | planner |
 | `/initialpose` | `geometry_msgs/PoseWithCovarianceStamped` | RViz "2D Pose Estimate" | localization, sim |
+| `/planning/hybrid_astar/trajectory` | `hybrid_astar_truck_planner/Trajectory` (latched) | truck Hybrid A* | `truck_mpc` |
+| `/planning/hybrid_astar/path` | `nav_msgs/Path` (latched) | truck Hybrid A* | viz (relays to `/viz/truck_reference`) |
+| `/planning/hybrid_astar/status` | `std_msgs/String` (latched) | truck Hybrid A* | monitoring, including reduced-margin fallback |
 | `/planning/planner/trajectory` | `agilex_msgs/Trajectory` (latched) | planner | `truck_trailer_mpc`, `truck_mpc`, viz |
 | `/planning/planner/trailer_path` | `nav_msgs/Path` (latched) | planner | truck-trailer MPC, viz |
 | `/control/command/control_cmd` | `agilex_msgs/Control` | `truck_trailer_mpc` (`trailer:=true`) or `truck_mpc` (`trailer:=false`) | vehicle node, sim |
@@ -52,6 +55,7 @@ also use `TRANSIENT_LOCAL`, or it silently never connects.
 
 ## Conventions
 
+- **Goals.** Hybrid A* goals are truck rear-axle poses; V5 goals are trailer rear-axle poses.
 - **Speed is signed.** Negative `longitudinal.velocity` or
   `longitudinal_velocity_mps` means reverse. There are no gear commands.
 - **Steering** is the front tire angle in radians, positive to the left.

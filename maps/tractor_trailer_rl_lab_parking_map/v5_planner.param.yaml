@@ -14,7 +14,7 @@
     # The AgileX lanelet2 map. The launch files fill this in from map_path +
     # lanelet2_map_file, so the planner reads the same map AgileX loads.
     # Free space = lanelets + parking_lot polygons + parking_space bays;
-    # everything else is an obstacle (see src/planner/README.md, "V5 planner").
+    # everything else is an obstacle (see src/planning/truck_trailer_hybrid_astar/planner/README.md, "V5 planner").
     lanelet2_map_path: ""
     grid_resolution_m: 0.05
     # Bays (parking_space way ids) holding a parked trailer: hard obstacles.

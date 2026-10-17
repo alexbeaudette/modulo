@@ -34,8 +34,8 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 
 | Path | Package | What it is |
 |---|---|---|
-| `src/planning/planner` | `planner` | Your planner slot (`planner_node.PlannerNode.plan()`), the V5 yard planner (`v5_planner`) and a straight-line smoke test. From `~/Alex/src/planner`. |
-| `src/planning/planner_core` | `planner_core` | V5 planner core, vendored unchanged (see its `VENDORED.md`). |
+| `src/planning/truck_trailer_hybrid_astar` | `planner`, `planner_core` | V5 truck-trailer planner: ROS adapters and unchanged vendored planning algorithms together. |
+| `src/planning/hybrid_astar_truck_planner` | `hybrid_astar_truck_planner` | Truck-only C++ Hybrid A* planner, native signed-speed trajectory and rear-axle goals. |
 | `src/control/truck_trailer_mpc` | `truck_trailer_mpc` | Truck-trailer MPC (OSQP), with its math in the internal `core` subpackage. |
 | `src/control/truck_mpc` | `truck_mpc` | Truck-only steering/acceleration MPC with a signed-velocity ROS adapter (`trailer:=false`), replacing the `truck_controller` placeholder. See its [integration notes](src/control/truck_mpc/README.md). |
 | `src/vehicle/agilex_vehicle` | `agilex_vehicle` | `hunter_can`: CAN vehicle interface. `wt905_imu`: IMU driver. |
@@ -139,7 +139,7 @@ Use `--symlink-install` (already set by the build helper) for Python/YAML edits.
 ./launch.sh mapping          # sensors + recorder
 ./launch.sh sim              # TF, simulator, planner, controller, visualization
 ./launch.sh robot            # full hardware driving stack
-./launch.sh sim trailer:=false planner:=straight_line_planner
+./launch.sh sim trailer:=false
 ./launch.sh robot joy:=true imu_port:=/dev/ttyUSB0
 ./launch.sh mapping --dry-run # print each command, start nothing
 ```
@@ -160,7 +160,7 @@ The control panel opens RViz as its map window and works in **Simulation** and
 | Vehicle | Controller | Default planner |
 |---|---|---|
 | With trailer | `truck_trailer_mpc` | Trailer parking planner (V5) |
-| Truck only | `truck_mpc` | Empty planner slot; holds still until a truck planner is added |
+| Truck only | `truck_mpc` | Truck parking planner (Hybrid A*) |
 
 1. **Start observation** starts visualization and state inputs. Robot mode uses
    receive-only CAN; no planner/controller is started yet.
@@ -171,6 +171,12 @@ The control panel opens RViz as its map window and works in **Simulation** and
    truck-only goals describe the truck rear axle.
 4. **Stop motion** stops planning/control while retaining observation. Robot
    mode returns CAN to receive-only. **Stop session** closes all owned processes.
+
+Truck-only goals specify the truck rear axle; V5 goals specify the trailer rear
+axle. The truck controller pre-steers while stopped before each gear leg.
+Hybrid A* can reduce the collision margin from 0.10 m to 0.05 m in its final
+fallback and reports this on `/planning/hybrid_astar/status`; set
+`planner.fallback_margin_scale: 1.0` in the planner parameters to disable that tier.
 
 Stop the session before changing environment, trailer, map or planner. This
 avoids exchanging controller geometry during motion. The straight-line smoke
@@ -190,6 +196,8 @@ ros2 launch agilex_bringup agilex.launch.py sim:=true
 ```
 
 RViz opens with the map. The simulated robot starts at the map origin.
+On Wayland, simulation uses software rendering for RViz by default to avoid
+scene flicker; use `rviz_rendering:=hardware` to explicitly select the GPU.
 
 ![V5 planner and truck-trailer MPC in the simulator](docs/sim_v5_rviz.png)
 
@@ -200,7 +208,7 @@ footprint (yellow).*
 1. Optional: move it with **2D Pose Estimate**.
 2. Give a goal with **2D Goal Pose**. For `v5_planner`, the goal is the
    *parked trailer's rear-axle pose*, not the truck's (see
-   `src/planning/planner/README.md`, "Goals").
+   `src/planning/truck_trailer_hybrid_astar/planner/README.md`, "Goals").
 
 Other combinations:
 
@@ -307,9 +315,9 @@ raw-CAN-to-status replay adapter is supplied.
 ## Plugging in your code
 
 - **Planner:** implement `plan()` in
-  `src/planning/planner/planner/planner_node.py` and launch with
+  `src/planning/truck_trailer_hybrid_astar/planner/planner/planner_node.py` and launch with
   `planner:=planner`. The contract (exact pair, signed speed, latched QoS,
-  ≤ 0.5 m/s) is in `src/planning/planner/README.md`. For a separate node,
+  ≤ 0.5 m/s) is in `src/planning/truck_trailer_hybrid_astar/planner/README.md`. For a separate node,
   subclass `PlannerNode` as `straight_line_planner.py` does, and add it to
   `PLANNERS` in `src/bringup/agilex_bringup/launch/agilex.launch.py`.
 - **Truck-only controller:** `truck_mpc` runs whenever `trailer:=false`.

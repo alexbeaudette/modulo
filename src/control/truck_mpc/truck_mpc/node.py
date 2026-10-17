@@ -23,10 +23,12 @@ def yaw_from_quaternion(q) -> float:
 
 
 class TruckMpcNode(Node):
-    def __init__(self) -> None:
-        super().__init__("truck_mpc")
+    def __init__(self, **kwargs) -> None:
+        super().__init__("truck_mpc", **kwargs)
 
         defaults = {
+            "reference_format": "agilex",
+            "presteer_tolerance_rad": 0.02,
             "reference_trajectory_topic": "/planning/planner/trajectory",
             "current_odometry_topic": "/localization/kinematic_state",
             "current_steering_topic": "/vehicle/status/steering_status",
@@ -51,6 +53,9 @@ class TruckMpcNode(Node):
             self.declare_parameter(name, value)
         p = lambda name: self.get_parameter(name).value  # noqa: E731
 
+        self.reference_format = str(p("reference_format"))
+        if self.reference_format not in ("agilex", "hybrid_astar"):
+            raise ValueError("reference_format must be agilex or hybrid_astar")
         self.wheel_base = float(p("wheel_base"))
         self.max_steer_rad = float(p("max_steer_rad"))
         self.max_speed_mps = float(p("max_speed_mps"))
@@ -65,7 +70,8 @@ class TruckMpcNode(Node):
             max_acceleration=float(p("max_acceleration_mps2")),
             max_steering=self.max_steer_rad, max_steering_rate=float(p("max_steer_rate_rad_s")),
         ), stop_distance=float(p("stop_distance_m")), stopped_speed=float(p("stopped_speed_mps")),
-           speed_time_constant=float(p("speed_time_constant_s")))
+           speed_time_constant=float(p("speed_time_constant_s")),
+           presteer_tolerance=float(p("presteer_tolerance_rad")))
         self._measured_acceleration = 0.0
         self._reference_error = None
         self._localization_jumped = False
@@ -79,7 +85,10 @@ class TruckMpcNode(Node):
         self._last_reason: str | None = None
 
         from agilex_msgs.msg import Control
-        from agilex_msgs.msg import Trajectory
+        if self.reference_format == "hybrid_astar":
+            from hybrid_astar_truck_planner.msg import Trajectory
+        else:
+            from agilex_msgs.msg import Trajectory
         from agilex_msgs.msg import SteeringReport
         from nav_msgs.msg import Odometry
         from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -110,8 +119,11 @@ class TruckMpcNode(Node):
     # -------------------------------------------------------------- helpers
 
     def reference_array(self) -> np.ndarray:
-        """The truck reference as an (N, 4) array of [x, y, yaw, v]."""
+        """Return [x,y,yaw,v], plus [steering,direction] for native plans."""
         points = self.trajectory.points if self.trajectory is not None else []
+        if self.reference_format == "hybrid_astar":
+            return np.array([(pt.x, pt.y, pt.yaw, pt.velocity, pt.steering, pt.direction)
+                             for pt in points], dtype=float).reshape(-1, 6)
         return np.array(
             [
                 (

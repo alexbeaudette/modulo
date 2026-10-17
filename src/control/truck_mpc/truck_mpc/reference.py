@@ -14,6 +14,7 @@ class Segment:
     station: np.ndarray
     speeds: np.ndarray
     direction: float
+    start_steering: float | None = None
 
     def sample(self, station):
         return np.array([np.interp(station, self.station, self.points[:, i])
@@ -37,12 +38,18 @@ class Segment:
 
 
 def split_path(points, max_speed, braking):
-    """Validate and split an (N,4) [x,y,body yaw,signed speed] path."""
+    """Split [x,y,body yaw,signed speed], optionally with [tire angle,gear]."""
     points = np.asarray(points, dtype=float).copy()
-    if points.ndim != 2 or points.shape[1] != 4 or len(points) < 2 or not np.isfinite(points).all():
+    if points.ndim != 2 or points.shape[1] not in (4, 6) or len(points) < 2 or not np.isfinite(points).all():
         raise ValueError("reference must contain at least two finite [x,y,yaw,v] points")
     if np.any(np.abs(points[:, 3]) > max_speed + 1e-6):
         raise ValueError("reference speed exceeds the configured vehicle limit")
+    if points.shape[1] == 6:
+        if not np.isin(points[:, 5], [-1, 1]).all():
+            raise ValueError("reference direction must be +1 or -1")
+        moving = points[:, 3] != 0
+        if np.any(np.sign(points[moving, 3]) != points[moving, 5]):
+            raise ValueError("reference velocity and direction disagree")
     signs = np.sign(points[:, 3])
     nonzero = np.flatnonzero(signs)
     if not len(nonzero):
@@ -58,7 +65,11 @@ def split_path(points, max_speed, braking):
             raise ValueError("direction changes require a zero-speed cusp")
         start = first - 1 if first > 0 else first
         end = last + 1 if last + 1 < len(points) and signs[last + 1] == 0 else last
-        part = points[start:end + 1].copy()
+        start_steering = None
+        if points.shape[1] == 6:
+            steering_index = start if points[start, 5] == signs[first] else first
+            start_steering = float(points[steering_index, 4])
+        part = points[start:end + 1, :4].copy()
         if previous_end is not None and np.linalg.norm(part[0, :2] - previous_end) > 1e-6:
             raise ValueError("stop segments must join at the same position")
         previous_end = part[-1, :2]
@@ -76,7 +87,7 @@ def split_path(points, max_speed, braking):
         for i in range(len(speeds) - 2, -1, -1):
             speeds[i] = min(speeds[i], np.sqrt(speeds[i + 1]**2 +
                                               2 * braking * (station[i + 1] - station[i])))
-        segments.append(Segment(part, station, speeds, float(signs[first])))
+        segments.append(Segment(part, station, speeds, float(signs[first]), start_steering))
     return segments
 
 

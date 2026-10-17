@@ -1,6 +1,6 @@
 """V5 planner adapter: lanelet2 map reading, robot geometry, scaling, references.
 
-ROS-independent; run with ``python3 -m pytest src/planner/test -q`` after
+ROS-independent; run with ``python3 -m pytest src/planning/truck_trailer_hybrid_astar/planner/test -q`` after
 sourcing the workspace (planner and planner_core installed).
 """
 

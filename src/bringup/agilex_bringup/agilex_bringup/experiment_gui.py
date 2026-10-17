@@ -201,6 +201,8 @@ class Window(QtWidgets.QMainWindow):
         self.planner.clear()
         if trailer:
             self.planner.addItem("Trailer parking planner (V5)", "v5_planner")
+        else:
+            self.planner.addItem("Truck parking planner (Hybrid A*)", "hybrid_astar_truck_planner")
         self.planner.addItem("Empty planner slot — holds still", "planner")
         if simulation:
             self.planner.addItem("Straight-line smoke test — drives immediately", "straight_line_planner")
@@ -278,7 +280,7 @@ class Window(QtWidgets.QMainWindow):
         trailer = self.session.config.trailer if active else self.trailer.isChecked()
         self.hint.setText("Set the initial pose here or in RViz. Run, then send a goal. " +
                          ("Goal is the trailer rear axle." if trailer else
-                          "Goal is the truck rear axle. The truck planner slot is currently empty."))
+                          "Goal is the truck rear axle. Hybrid A* plans forward and reverse parking."))
         names = ["Pose", "Steering"]
         if trailer:
             names.append("Hitch angle")

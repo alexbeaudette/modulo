@@ -1,0 +1,81 @@
+# hybrid_astar_truck_planner: every parameter, with its default.
+/**:
+  ros__parameters:
+    # --- Map: a file and/or an OccupancyGrid topic (the last one received wins)
+    map_file: ""                  # lanelet2 .osm (local_x/local_y) or map_server .yaml
+    map_resolution: 0.05          # [m] raster for .osm maps
+    map_topic: ""                 # e.g. /map (nav_msgs/OccupancyGrid, transient local); "" = off
+    unknown_is_occupied: true     # OccupancyGrid -1 cells
+    occupied_threshold: 50        # OccupancyGrid value counted as an obstacle
+    frame_id: map                 # odometry, goal and map must be in this frame
+
+    # --- Topics
+    odometry_topic: /localization/kinematic_state     # nav_msgs/Odometry, rear axle (base_link)
+    goal_topic: /planning/mission_planning/goal       # geometry_msgs/PoseStamped, truck rear-axle goal
+    trajectory_topic: /planning/hybrid_astar/trajectory   # hybrid_astar_truck_planner/Trajectory (latched)
+    path_topic: /planning/hybrid_astar/path               # nav_msgs/Path, whole plan (latched)
+    marker_topic: /planning/hybrid_astar/markers
+    status_topic: /planning/hybrid_astar/status           # std_msgs/String (latched)
+
+    # --- Execution
+    publish_mode: segment         # segment: one gear segment at a time | full: whole plan at once
+    plan_rate_hz: 10.0            # state-machine rate (not a publish rate: outputs are published on change)
+    stopped_speed: 0.02           # [m/s] |v| below this counts as stopped
+    stopped_time: 0.5             # [s] stopped this long before planning / handing out the next segment
+    odometry_timeout: 1.0         # [s]
+    segment_arrival_tolerance: 0.30   # [m] stopped this close to a segment end = segment done
+    goal_position_tolerance: 0.15     # [m] after the last segment
+    goal_yaw_tolerance_deg: 5.0
+    replan_on_goal_miss: true     # replan from where the truck stopped when the goal is missed or it stalls
+    max_replans: 3                # per goal
+    stall_replan_s: 10.0          # [s] stopped short of a segment end this long -> replan (<= 0: off)
+
+    # --- Vehicle (Hunter 2.0; rear axle = base_link)
+    vehicle:
+      wheelbase: 0.70             # [m] shared planner/MPC/simulator/CAN model
+      max_steer: 0.38             # [rad] planning limit, below the 0.42 rad lock to leave the controller room
+      length: 1.15                # [m]
+      width: 0.74                # [m]
+      rear_overhang: 0.15        # [m] rear axle -> rear bumper
+
+    # --- Search
+    planner:
+      collision_margin: 0.10      # [m] clearance kept on every side of the body
+      fallback_margin_scale: 0.5  # last fallback tier uses this * margin (1.0 disables that tier)
+      relaxed_margin_radius: 1.0  # [m] near a start/goal that only fits a smaller margin
+      xy_resolution: 0.10         # [m] closed-set cell
+      yaw_bins: 72                # closed-set heading bins (5 deg)
+      primitive_length: 0.0       # [m] arc per expansion; 0 = automatic (0.2 m here)
+      steer_samples: 5            # steering angles per gear (odd)
+      allow_reverse: true
+      reverse_penalty: 1.25       # cost multiplier on reverse...
+      reverse_cheap_length: 3.0   # [m] ...for this much of each reverse segment,
+      reverse_long_penalty: 2.5   # then this one: turn around rather than reverse a long way
+      switch_penalty: 2.0         # [m] per gear change
+      steer_penalty: 0.05         # [m per m] at full lock
+      steer_change_penalty: 0.25  # [m] per full-lock-to-straight change
+      clearance_weight: 0.4       # [m per m] when touching the margin...
+      clearance_preferred: 0.30   # [m] ...fading to 0 at this much clearance beyond it
+      min_segment_length: 0.25    # [m] shortest gear segment
+      heuristic_weight: 1.5
+      rs_radius_scales: [1.0, 1.6, 2.5]   # Reeds-Shepp shots at these multiples of the min turn radius
+      rs_check_candidates: 6      # Reeds-Shepp words collision-checked per shot (all of them from the start)
+      rs_shot_max_distance: 25.0  # [m]
+      bay_unlock_distance: 1.0    # [m] first tier stays out of empty parking bays except the goal's and these
+      arrival_direction: any      # any | forward | reverse (a lanelet2 bay's arrival_direction tag wins)
+      time_budget: 3.0            # [s] per plan
+      smooth: true                # Reeds-Shepp shortcutting of the result
+
+    # --- Speed profile
+    speed:
+      resolution: 0.05            # [m] point spacing
+      max_speed_forward: 0.30     # [m/s] (vehicle node caps at 0.5)
+      max_speed_reverse: 0.25     # [m/s]
+      min_speed: 0.08             # [m/s] floor except at each segment's end
+      max_accel: 0.25             # [m/s^2]
+      max_decel: 0.25             # [m/s^2]
+      max_lateral_accel: 0.35     # [m/s^2]
+      max_steer_rate: 0.8         # [rad/s] (measured actuator limit 1.18)
+      steer_window: 0.30          # [m] travel allowed for a tire-angle change
+      slow_clearance: 0.20        # [m] body clearance below which the speed ramps down...
+      slow_speed: 0.10            # [m/s] ...to this at zero clearance

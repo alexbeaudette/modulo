@@ -7,7 +7,9 @@ from .reference import split_path, timed_reference
 
 class PathFollower:
     def __init__(self, config, stop_distance=0.05, stopped_speed=0.03,
-                 speed_time_constant=0.1):
+                 speed_time_constant=0.1, presteer_tolerance=0.02):
+        self.presteer_tolerance = presteer_tolerance
+        self._presteer = True
         self.config = config
         self.controller = TruckMPC(config)
         self.stop_distance = stop_distance
@@ -26,6 +28,7 @@ class PathFollower:
         """Reset solver/projection after lost inputs or a localization discontinuity."""
         self.controller.reset()
         self.station = None
+        self._presteer = True
 
     def set_path(self, points):
         points = np.asarray(points, dtype=float)
@@ -38,6 +41,9 @@ class PathFollower:
         self.index = 0
         self.reset()
         braking = min(-self.config.min_acceleration, self.config.max_acceleration)
+        if points.ndim == 2 and points.shape[1] == 6 and np.any(
+                np.abs(points[:, 4]) > self.config.max_steering):
+            raise ValueError("reference steering exceeds configured limits")
         self.segments = split_path(points, self.config.max_speed, braking)
         self.path = points.copy()
 
@@ -60,6 +66,7 @@ class PathFollower:
         if near_end:
             self.controller.reset()
             if abs(state[3]) <= self.stopped_speed:
+                self._presteer = True
                 self.index += 1
                 self.station = None
                 self.finished = self.index == len(self.segments)
@@ -67,6 +74,14 @@ class PathFollower:
         if state[3] * segment.direction < -self.stopped_speed:
             self.reset()
             return 0.0, measured_steering
+        if self._presteer and segment.start_steering is not None:
+            target = segment.start_steering
+            self.controller.reset()
+            if abs(state[3]) > self.stopped_speed:
+                return 0.0, measured_steering
+            if abs(measured_steering - target) > self.presteer_tolerance:
+                return 0.0, target
+            self._presteer = False
         reference = timed_reference(segment, self.station, state[3], self.config)
         previous = [np.clip(measured_steering, -self.config.max_steering, self.config.max_steering),
                     np.clip(measured_acceleration, self.config.min_acceleration, self.config.max_acceleration)]

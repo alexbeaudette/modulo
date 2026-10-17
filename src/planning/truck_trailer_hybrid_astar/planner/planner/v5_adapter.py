@@ -1,6 +1,6 @@
 """Run the vendored V5 yard planner for this robot (ROS-independent).
 
-``planner_core.v5`` (vendored unchanged in ``src/planner_core``) is the
+``planner_core.v5`` (vendored unchanged in ``src/planning/truck_trailer_hybrid_astar/planner_core``) is the
 planner. This module only adapts this robot and an AgileX lanelet2 map to
 it, and turns the result into the reference the truck-trailer MPC tracks. Two
 differences from the research setup V5 was developed for are handled here:

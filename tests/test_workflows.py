@@ -263,11 +263,16 @@ def test_vehicle_geometry_matches_planner_and_mpc():
     import yaml
     def parameters(path):
         return yaml.safe_load((ROOT / path).read_text())["/**"]["ros__parameters"]
-    planner = parameters("src/planning/planner/config/v5_planner.param.yaml")
+    planner = parameters("src/planning/truck_trailer_hybrid_astar/planner/config/v5_planner.param.yaml")
     mpc = yaml.safe_load((ROOT / "src/control/truck_trailer_mpc/config/core/vehicle.yaml").read_text())["geom"]
     vehicle = parameters("src/vehicle/agilex_vehicle/config/hunter_can.param.yaml")
     sim = parameters("src/sim/agilex_sim/config/sim.param.yaml")
     truck = parameters("src/control/truck_mpc/config/truck_mpc.param.yaml")
+    hybrid = parameters("src/planning/hybrid_astar_truck_planner/config/hybrid_astar_truck_planner.param.yaml")["vehicle"]
+    assert hybrid["wheelbase"] == truck["wheel_base"]
+    assert hybrid["length"] == pytest.approx(planner["l1"] + planner["truck_front_overhang"] + planner["truck_rear_overhang"])
+    assert hybrid["width"] == planner["truck_width"]
+    assert hybrid["rear_overhang"] == planner["truck_rear_overhang"]
     assert vehicle["wheel_base"] == sim["wheel_base"] == truck["wheel_base"] == planner["l1"] == mpc["L1"]
     assert vehicle["max_speed_mps"] == sim["max_speed"] == truck["max_speed_mps"]
     assert truck["max_steer_rad"] == pytest.approx(sim["max_steer"])
@@ -281,3 +286,50 @@ def test_vehicle_geometry_matches_planner_and_mpc():
     assert defaults["truck_length"] == planner["l1"] + planner["truck_front_overhang"] + planner["truck_rear_overhang"]
     assert defaults["truck_width"] == planner["truck_width"]
     assert defaults["truck_rear_overhang"] == planner["truck_rear_overhang"]
+
+
+@pytest.mark.parametrize('trailer,package', [(False, 'hybrid_astar_truck_planner'), (True, 'planner')])
+def test_default_planner_matches_vehicle_and_native_controller_format(trailer, package, monkeypatch, tmp_path):
+    from launch import LaunchContext
+    from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
+    from launch_ros.actions import Node
+    module = load(ROOT / 'src/bringup/agilex_bringup/launch/agilex.launch.py', 'native_launch')
+    class ObservedNode(Node):
+        def __init__(self, **kwargs):
+            self.raw_parameters = kwargs.get('parameters', [])
+            super().__init__(**kwargs)
+    monkeypatch.setattr(module, 'Node', ObservedNode)
+    monkeypatch.setattr(module, '_share', lambda pkg, *parts: str(tmp_path / pkg / Path(*parts)))
+    monkeypatch.setattr(module, '_resolve_map', lambda _: tmp_path)
+    (tmp_path / 'lanelet2_map.osm').touch()
+    context = LaunchContext()
+    context.launch_configurations.update(component='planning', sim='true', trailer=str(trailer).lower(),
+                                         planner='auto', map='test', planner_param_file='')
+    nodes = [a for a in module._setup(context) if isinstance(a, Node)]
+    assert len(nodes) == 1
+    assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == package
+    context.launch_configurations.update(component='control', controller='auto')
+    nodes = [a for a in module._setup(context) if isinstance(a, Node)]
+    assert len(nodes) == 1
+    if not trailer:
+        assert any(p.get('reference_format') == 'hybrid_astar' for p in nodes[0].raw_parameters if isinstance(p, dict))
+
+
+def test_wayland_simulation_uses_software_rendering_and_honors_explicit_choices(monkeypatch):
+    module = load(ROOT / 'src/bringup/agilex_bringup/launch/agilex.launch.py', 'render_launch')
+    monkeypatch.setenv('XDG_SESSION_TYPE', 'wayland')
+    monkeypatch.setenv('DISPLAY', ':0')
+    monkeypatch.delenv('QT_QPA_PLATFORM', raising=False)
+    monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE', raising=False)
+    assert module._rviz_environment(sim=True) == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1'}
+    assert module._rviz_environment(sim=False) == {'QT_QPA_PLATFORM': 'xcb'}
+    assert module._rviz_environment('hardware', sim=True)['LIBGL_ALWAYS_SOFTWARE'] == '0'
+    monkeypatch.setenv('LIBGL_ALWAYS_SOFTWARE', '0')
+    assert 'LIBGL_ALWAYS_SOFTWARE' not in module._rviz_environment(sim=True)
+    assert module._rviz_environment('software', sim=True)['LIBGL_ALWAYS_SOFTWARE'] == '1'
+    monkeypatch.setenv('XDG_SESSION_TYPE', 'x11')
+    monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
+    monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE')
+    assert module._rviz_environment(sim=True) == {}
+    with pytest.raises(RuntimeError, match='rviz_rendering'):
+        module._rviz_environment('unknown')

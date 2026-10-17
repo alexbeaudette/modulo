@@ -100,3 +100,41 @@ def test_new_mission_resets_end_hold(config):
     follower.set_path(path(-1))
     assert not follower.finished
     assert follower.step([0, 0, 0, 0], 0)[0] < 0
+
+
+def test_presteer_waits_for_stop_and_feedback_at_each_leg(config):
+    # Full planner output: the cusp still has the preceding leg's gear/angle.
+    points = np.array([[0, 0, 0, .2, .3, 1], [1, 0, 0, 0, .3, 1],
+                       [.9, 0, 0, -.2, -.2, -1], [0, 0, 0, 0, -.2, -1]])
+    follower = PathFollower(config)
+    follower.set_path(points)
+    assert follower.step([0, 0, 0, .1], 0) == (0, 0)
+    assert follower.step([0, 0, 0, 0], 0) == (0, .3)
+    assert follower.step([0, 0, 0, 0], .3)[0] > 0
+    assert follower.step([1, 0, 0, .1], .3)[0] == 0
+    assert follower.index == 0
+    assert follower.step([1, 0, 0, 0], .3)[0] == 0
+    assert follower.index == 1
+    assert follower.step([1, 0, 0, 0], .3) == (0, -.2)
+    assert follower.step([1, 0, 0, 0], -.2)[0] < 0
+
+
+def test_new_segment_and_reset_require_presteering_again(config):
+    follower = PathFollower(config)
+    points = np.array([[0, 0, 0, .2, .3, 1], [1, 0, 0, 0, .3, 1]])
+    follower.set_path(points)
+    assert follower.step([0, 0, 0, 0], 0) == (0, .3)
+    assert follower.step([0, 0, 0, 0], .3)[0] > 0
+    follower.reset()
+    assert follower.step([0, 0, 0, 0], 0) == (0, .3)
+    follower.set_path(np.array([[1, 0, 0, -.2, -.2, -1], [0, 0, 0, 0, -.2, -1]]))
+    assert follower.step([1, 0, 0, 0], .3) == (0, -.2)
+
+
+@pytest.mark.parametrize('steering,direction', [(float('nan'), 1), (.5, 1), (.2, -1)])
+def test_invalid_planner_controls_cancel_old_path(config, steering, direction):
+    follower = PathFollower(config)
+    follower.set_path(path())
+    with pytest.raises(ValueError):
+        follower.set_path([[0, 0, 0, .2, steering, direction], [1, 0, 0, 0, .2, 1]])
+    assert follower.step([0, 0, 0, 0], 0)[0] == 0

@@ -116,3 +116,29 @@ def test_bad_inputs_and_failed_solve_publish_finite_stop(ros, monkeypatch, inval
     assert all(m.longitudinal.velocity == 0 for m in received)
     assert all(np.isfinite(m.lateral.steering_tire_angle) for m in received)
     node.destroy_node()
+
+
+def test_native_planner_message_presteers_and_empty_message_stops(ros):
+    from hybrid_astar_truck_planner.msg import Trajectory, TrajectoryPoint
+
+    from rclpy.parameter import Parameter
+    node = TruckMpcNode(parameter_overrides=[Parameter('reference_format', value='hybrid_astar')])
+    from nav_msgs.msg import Odometry
+    from agilex_msgs.msg import SteeringReport
+    odom = Odometry()
+    odom.header.frame_id = 'map'
+    odom.pose.pose.orientation.w = 1.0
+    node._on_odometry(odom)
+    node._on_steering(SteeringReport())
+    trajectory = Trajectory()
+    trajectory.header.frame_id = 'map'
+    trajectory.points = [TrajectoryPoint(velocity=.2, steering=.3, direction=1),
+                         TrajectoryPoint(x=1., steering=.3, direction=1)]
+    node._on_trajectory(trajectory)
+    assert node.compute() == (0., .3)
+    node._on_steering(SteeringReport(steering_tire_angle=.3))
+    assert node.compute()[0] > 0
+    node._on_trajectory(Trajectory())
+    assert node._missing_input() == 'missing reference'
+    assert not node.follower.segments
+    node.destroy_node()
