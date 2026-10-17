@@ -218,3 +218,30 @@ def test_recording_shows_the_live_scan_around_the_vehicle(app):
     asked.clear()
     view.grab()
     assert ("map", "lidar") in asked
+
+
+def test_terminals_button_follows_the_session_logs(app, monkeypatch):
+    from agilex_app import panel as panel_module
+
+    bridge = FakeBridge()
+    panel = panel_module.Panel(bridge, MapView(bridge))
+    panel.has_terminator = True
+    panel.show()
+    status = SimpleNamespace(
+        state=2, ready=False, message="", mode="simulation", trailer=False, map="lab", planner="truck_hybrid_astar",
+        controller="truck_mpc", can_interface="can0", imu_port="/dev/ttyUSB0", maps=["lab"],
+        planners=["truck_hybrid_astar"], planner_labels=["Truck parking (Hybrid A*)"], controllers=["truck_mpc"],
+        controller_labels=["Truck MPC"], feedback=["Pose", "Steering"], feedback_fresh=[True, True],
+        recording=False, log_dir="/stack/log/gui_1", sensors=["LiDAR", "IMU", "CAN"], sensor_states=[0, 0, 0],
+        bags=[])
+    bridge.status.set(status)
+    panel.refresh()
+    started = []
+    monkeypatch.setattr(panel_module.subprocess, "Popen", lambda command, **kwargs: started.append(command))
+    monkeypatch.setenv("AGILEX_STACK_ROOT", "/stack")
+    assert panel.terminals.isEnabled() and panel.state_chip.text() == "Observing"
+    panel.terminals.click()
+    assert started == [["/stack/scripts/watch_logs.sh", "/stack/log/gui_1", "planning", "control"]]
+    bridge.status.set(SimpleNamespace(**{**vars(status), "log_dir": ""}))
+    panel.refresh()
+    assert not panel.terminals.isEnabled()

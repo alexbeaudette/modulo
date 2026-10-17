@@ -4,7 +4,7 @@ For one-time mapping setup, run `./scripts/setup.sh mapping`. It installs depend
 builds the sensor/localization subset and installs the offline backend.
 `./scripts/setup.sh sensors`, `./scripts/setup.sh sim` and `./scripts/setup.sh all` cover other uses.
 Normal runs need no repeated setup: `./scripts/map.sh record <name>` records
-and creates a map, while `./scripts/launch_terminals.sh sim` starts simulation.
+and creates a map, while `./launch_terminals.sh sim` starts simulation.
 
 The table below is for selective builds and troubleshooting. Scripts source
 ROS and their overlay automatically. For direct `ros2` commands, source

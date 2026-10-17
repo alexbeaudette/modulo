@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Records already-running sensors. scripts/launch_terminals.sh mapping starts those for you.
+# Records already-running sensors. ./launch_terminals.sh mapping starts those for you.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 if [[ ${1:-} == --help ]]; then echo "Usage: $0 [new-bag-directory] (sensors must already run)"; exit 0; fi

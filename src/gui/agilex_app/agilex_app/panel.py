@@ -1,5 +1,9 @@
 """The AgileX panel, as in RViz (src/gui/agilex_rviz): session, sensors, vehicle, pose and goal, view."""
 import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import time
 
 from . import theme
@@ -176,7 +180,8 @@ class Panel(QtWidgets.QScrollArea):
     # ------------------------------------------------------------ layout
 
     @staticmethod
-    def _card(parent, title):
+    def _card(parent, title, extra=None):
+        """A card with its title, and `extra` at the right of the title."""
         frame = QtWidgets.QFrame()
         frame.setObjectName("card")
         body = QtWidgets.QVBoxLayout(frame)
@@ -184,7 +189,14 @@ class Panel(QtWidgets.QScrollArea):
         body.setSpacing(7)
         heading = QtWidgets.QLabel(title)
         heading.setObjectName("cardTitle")
-        body.addWidget(heading)
+        if extra is None:
+            body.addWidget(heading)
+        else:
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(heading)
+            row.addStretch()
+            row.addWidget(extra)
+            body.addLayout(row)
         parent.addWidget(frame)
         return body
 
@@ -242,13 +254,19 @@ class Panel(QtWidgets.QScrollArea):
         self.logs.setObjectName("small")
         self.logs.setToolTip("Open this session's log folder")
         self.logs.clicked.connect(self._open_logs)
-        self.state_chip = self._chip()
-        for widget in (title, None, self.record, self.logs, self.state_chip):
+        self.terminals = QtWidgets.QPushButton("Terminals")
+        self.terminals.setObjectName("small")
+        self.has_terminator = shutil.which("terminator") is not None
+        self.terminals.setToolTip("Follow each part's output live in Terminator panes; closing them stops nothing"
+                                  if self.has_terminator else "Install Terminator: sudo apt install terminator")
+        self.terminals.clicked.connect(self._open_terminals)
+        for widget in (title, None, self.record, self.logs, self.terminals):
             header.addStretch() if widget is None else header.addWidget(widget)
         layout.addLayout(header)
 
     def _session(self, layout):
-        session = self._card(layout, "SESSION")
+        self.state_chip = self._chip()
+        session = self._card(layout, "SESSION", self.state_chip)
         self.setup = QtWidgets.QWidget()
         setup = QtWidgets.QVBoxLayout(self.setup)
         setup.setContentsMargins(0, 0, 0, 0)
@@ -331,7 +349,7 @@ class Panel(QtWidgets.QScrollArea):
         self.record_sensors.setCheckable(True)
         self.record_sensors.setToolTip("Start the LiDAR, IMU and CAN (receive-only) and record them to "
                                        "rosbags/mapping_<time>/ while you drive with the RC remote, "
-                                       "as ./scripts/launch_terminals.sh mapping does")
+                                       "as ./launch_terminals.sh mapping does")
         self.record_sensors.clicked.connect(
             lambda: self.bridge.send("STOP" if self.state == RECORDING else "RECORD_SENSORS"))
         for button in (self.check_sensors, self.record_sensors):
@@ -496,6 +514,15 @@ class Panel(QtWidgets.QScrollArea):
         if status is not None and status.log_dir:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(status.log_dir))
 
+    def _open_terminals(self):
+        status = self.bridge.status.value
+        if status is None or not status.log_dir:
+            return
+        later = ("planning", "control") if self.state == OBSERVING else ()  # they start with Engage
+        script = Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "scripts/watch_logs.sh"
+        subprocess.Popen([str(script), status.log_dir, *later], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
     def _sync_follow(self, on):
         self.follow.setChecked(on)
 
@@ -606,6 +633,7 @@ class Panel(QtWidgets.QScrollArea):
         if self.record.text() != text:
             self.record.setText(text)
         self.logs.setEnabled(connected and bool(status.log_dir))
+        self.terminals.setEnabled(self.has_terminator and connected and bool(status.log_dir))
         self.initial_button.setEnabled(state != 3)
         trailer = status.trailer if connected else self.trailer.isChecked()
         hint = "Drag on the map. Goal = trailer rear axle." if trailer else "Drag on the map. Goal = truck rear axle."

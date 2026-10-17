@@ -17,6 +17,8 @@ session running. **Check sensors** runs the manager's sensor check
 (`scripts/test_hardware.sh`). **Record rosbag** records the sensors for a map
 (`scripts/record_bag.sh`), with the view showing the live LiDAR around the
 vehicle. **Make map** runs `scripts/map.sh create` on a recording.
+**Terminals** opens `scripts/watch_logs.sh`: Terminator panes following each
+part's log live.
 
 | Module | Contents |
 |---|---|

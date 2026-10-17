@@ -67,7 +67,7 @@ Map generation combines them afterward.
 ## Optional: record now, generate the map later
 
 ```bash
-./scripts/launch_terminals.sh mapping
+./launch_terminals.sh mapping
 ```
 
 Drive with the RC remote. Ctrl+C in the original terminal finishes recording.

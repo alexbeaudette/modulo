@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One Terminator pane grid, with centrally managed shutdown.
 set -euo pipefail
-source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/scripts/common.sh"
 usage() {
   echo "Usage: $0 [sensors|mapping|sim|robot] [--dry-run] [name:=value ...]"
   echo "Default: sensors. mapping adds a recorder; robot enables the full driving stack."

@@ -9,16 +9,18 @@ are defined locally and it needs no other driving framework or workspace.
 ## Quick start
 
 ```bash
-./scripts/setup.sh   # first time only: dependencies, build and the offline mapper
-./launch.sh          # the AgileX app
+./scripts/setup.sh      # first time only: dependencies, build and the offline mapper
+./launch.sh             # the AgileX app
+./launch_terminals.sh   # or the stack in Terminator panes, without the app
 ```
 
 The app does everything from one window: it drives the simulator or the robot,
 checks the sensors, records rosbags and makes maps ([The AgileX app](#the-agilex-app)).
+Its **Terminals** button shows each part's live output in Terminator panes.
+`./launch_terminals.sh` instead runs the stack from Terminator panes without a GUI
+([Terminator launcher](#terminator-launcher)), and `./scripts/gui.sh` gives the
+app's controls inside RViz ([The AgileX GUI](#the-agilex-gui)).
 For the laptop-to-robot procedure, see [RUN_SEQUENCE.md](RUN_SEQUENCE.md).
-`./scripts/gui.sh` gives the same controls inside RViz ([The AgileX GUI](#the-agilex-gui)),
-and `./scripts/launch_terminals.sh` starts the stack in terminal panes without a GUI
-([Terminator launcher](#terminator-launcher)).
 Optional PS4/Xbox input checks and manual driving use
 `./scripts/gamepad.sh check` and `./scripts/gamepad.sh drive`.
 
@@ -105,7 +107,7 @@ The default IMU path is the stable USB ID from the working old launcher;
 use `IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run` if needed.
 Add `--trailer` if one was attached; this applies a conservative rear filter.
 
-To record only, use `./scripts/launch_terminals.sh mapping`. To map an existing bag:
+To record only, use `./launch_terminals.sh mapping`. To map an existing bag:
 
 ```bash
 ./scripts/map.sh create ../agilex_old/allSensorLaunch/rosbags/lab_20261009_110656 my_lab_map
@@ -150,13 +152,13 @@ Use `--symlink-install` (already set by the build helper) for Python/YAML edits.
 ## Terminator launcher
 
 ```bash
-./scripts/launch_terminals.sh                   # default: sensors, CAN receive-only
-./scripts/launch_terminals.sh mapping           # sensors + recorder
-./scripts/launch_terminals.sh sim               # TF, simulator, planner, controller, visualization
-./scripts/launch_terminals.sh robot             # full hardware driving stack
-./scripts/launch_terminals.sh sim trailer:=false
-./scripts/launch_terminals.sh robot joy:=true imu_port:=/dev/ttyUSB0
-./scripts/launch_terminals.sh mapping --dry-run # print each command, start nothing
+./launch_terminals.sh                   # default: sensors, CAN receive-only
+./launch_terminals.sh mapping           # sensors + recorder
+./launch_terminals.sh sim               # TF, simulator, planner, controller, visualization
+./launch_terminals.sh robot             # full hardware driving stack
+./launch_terminals.sh sim trailer:=false
+./launch_terminals.sh robot joy:=true imu_port:=/dev/ttyUSB0
+./launch_terminals.sh mapping --dry-run # print each command, start nothing
 ```
 
 The caller remains the supervisor: Ctrl+C there stops all managed processes.
@@ -213,16 +215,17 @@ list is under **Panels → Displays**.
 
 **Rec** records the run to `rosbags/run_<time>_<mode>_<planner>/` (MCAP, every
 planning, control and vehicle topic, but not raw LiDAR). **Logs** opens the
-session's log folder, `log/gui_<id>/`.
+session's log folder, `log/gui_<id>/`, with one log per part (`sim.log`,
+`planning.log`, ...).
 
 Motion stops on its own when required feedback goes stale or a session
 process exits. These stops are software controls; the robot's physical
 e-stop stays independent. Closing RViz or pressing Ctrl+C in the terminal
 stops the session. Change the setup only while stopped.
 
-Do not run `./scripts/launch_terminals.sh` alongside a GUI session. Robot mode
+Do not run `./launch_terminals.sh` alongside a GUI session. Robot mode
 brings CAN up if it is down (asking for your password in a dialog) and expects
-the IMU port to be accessible. RViz started by `./scripts/launch_terminals.sh`
+the IMU port to be accessible. RViz started by `./launch_terminals.sh`
 shows the same model and dashboard but no session controls.
 RViz uses the computer's own graphics driver. If a machine's GPU misbehaves,
 `./scripts/gui.sh rviz_rendering:=software` falls back to Mesa's software
@@ -254,7 +257,7 @@ Disengage and Stop, the feedback watchdog, recording and logs.
      Each chip turns green once its sensor sends data, red if it stays silent,
      and **Logs** opens the drivers' output.
   2. **Record rosbag** starts the LiDAR, IMU and CAN (receive-only) and records
-     them, as `./scripts/launch_terminals.sh mapping` does. Recording starts
+     them, as `./launch_terminals.sh mapping` does. Recording starts
      once all three send data. The view then shows the live LiDAR around the
      vehicle, since there is no map yet. Drive with the RC remote, then press **Stop** to save the
      bag to `rosbags/mapping_<time>/`.
@@ -264,6 +267,11 @@ Disengage and Stop, the feedback watchdog, recording and logs.
      **Map** and draws it. Recordings made in a terminal are listed too.
 
   During a robot session the chips show the sensors live.
+
+**Terminals** opens a Terminator window with a pane per part (simulator or
+sensors, localization, planner, controller, recorder), each following its
+output live. Panes for the planner and controller wait until **Engage**. The
+panes only watch: closing them stops nothing, and the app stays in charge.
 
 If CAN is down, **Start**, **Check sensors** and **Record rosbag** bring it up at
 500 kbit/s and ask for your password in a dialog.
@@ -411,7 +419,7 @@ an incompatible trailer/controller combination is rejected before startup.
 Only the selected controller launches. For example:
 
 ```bash
-./scripts/launch_terminals.sh sim trailer:=false controller:=truck_mpc planner:=straight_line_planner
+./launch_terminals.sh sim trailer:=false controller:=truck_mpc planner:=straight_line_planner
 ```
 
 

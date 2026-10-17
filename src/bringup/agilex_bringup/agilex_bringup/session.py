@@ -38,7 +38,7 @@ RECORD_TOPICS = (
 )
 # The robot's sensors, test_hardware.sh name: label
 SENSORS = {"lidar": "LiDAR", "imu": "IMU", "can": "CAN"}
-SENSOR_COMPONENTS = ("tf", "can", "lidar", "imu")  # as ./scripts/launch_terminals.sh mapping
+SENSOR_COMPONENTS = ("tf", "can", "lidar", "imu")  # as ./launch_terminals.sh mapping
 
 
 def default_planner(trailer):
@@ -198,8 +198,8 @@ class Session:
                 raise RuntimeError(result.stderr.strip() or result.stdout.strip())
 
     def _launch(self, component, active_can=False):
-        path = self.log_dir / f"{component}_{time.time_ns()}.log"
-        with path.open("w") as log:
+        # One log per component, appended across restarts, so scripts/watch_logs.sh can follow it.
+        with (self.log_dir / f"{component}.log").open("a") as log:
             process = subprocess.Popen(
                 ["ros2", "launch", "agilex_bringup", "agilex.launch.py",
                  *self.config.arguments(component, active_can)],
@@ -232,7 +232,7 @@ class Session:
             raise
 
     def record_sensors(self, config):
-        """Start the sensors, CAN receive-only, and record them for a map, as ./scripts/launch_terminals.sh mapping does."""
+        """Start the sensors, CAN receive-only, and record them for a map, as ./launch_terminals.sh mapping does."""
         if config.mode != "robot":
             raise RuntimeError("Choose Robot to record its sensors")
         self.start(config, SENSOR_COMPONENTS)

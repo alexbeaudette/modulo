@@ -19,7 +19,7 @@ def load(path, name):
 
 
 mapper = load(ROOT / "scripts/offline_map.py", "mapper")
-LAUNCHER = ROOT / "scripts/launch_terminals.sh"
+LAUNCHER = ROOT / "launch_terminals.sh"
 
 
 def test_mapping_launch_is_passive_and_has_no_planner():
@@ -126,7 +126,7 @@ def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
     import time
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    shutil.copy(LAUNCHER, scripts / "launch_terminals.sh")
+    shutil.copy(LAUNCHER, tmp_path / "launch_terminals.sh")
     shutil.copy(ROOT / "scripts/terminal.sh", scripts / "terminal.sh")
     shutil.copy(ROOT / "scripts/terminal_layout.py", scripts / "terminal_layout.py")
     (scripts / "common.sh").write_text(
@@ -170,7 +170,7 @@ for child in children:
     executable.chmod(0o755)
     audit = tmp_path / "audit"
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", STACK_TEST_AUDIT=str(audit))
-    proc = subprocess.Popen([str(scripts / "launch_terminals.sh"), "mapping"], env=env,
+    proc = subprocess.Popen([str(tmp_path / "launch_terminals.sh"), "mapping"], env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 8
@@ -231,7 +231,7 @@ def test_one_command_record_waits_for_flush_then_creates_map(tmp_path):
     scripts.mkdir()
     shutil.copy(ROOT / "scripts/map.sh", scripts / "map.sh")
     (scripts / "common.sh").write_text(f'STACK_ROOT={str(tmp_path)!r}\nsource_ros() {{ :; }}\nsource_stack() {{ :; }}\n')
-    launcher = scripts / "launch_terminals.sh"
+    launcher = tmp_path / "launch_terminals.sh"
     launcher.write_text('#!/usr/bin/env bash\n'
         'trap \'mkdir -p "$AGILEX_BAG_PATH"; sleep 0.2; touch "$AGILEX_BAG_PATH/metadata.yaml"; '
         'echo flushed >> "$STACK_TEST_AUDIT"; exit 130\' INT\n'
@@ -356,3 +356,28 @@ def test_rviz_keeps_the_gpu_driver_unless_software_is_chosen(monkeypatch):
     assert renderer() == {}
     with pytest.raises(RuntimeError, match='rviz_rendering'):
         module._rviz_environment('unknown')
+
+
+def test_terminals_follow_each_log_and_wait_for_later_ones(tmp_path):
+    import json
+    logs = tmp_path / "gui_1"
+    logs.mkdir()
+    for name in ("sim", "tf"):
+        (logs / f"{name}.log").write_text(f"{name} output\n")
+    fake = tmp_path / "bin/terminator"
+    fake.parent.mkdir()
+    fake.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$(dirname "$0")/args"\n')
+    fake.chmod(0o755)
+    env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}")
+    subprocess.run([str(ROOT / "scripts/watch_logs.sh"), str(logs), "planning", "control", "sim"], env=env, check=True)
+    args = (fake.parent / "args").read_text().splitlines()
+    assert "--title=AgileX logs: gui_1" in args
+    layout = json.loads(Path(args[args.index("--config-json") + 1]).read_text())
+    assert [pane["title"] for row in layout["layout"]["AgileX"] for pane in row["children"]] == \
+        ["sim", "tf", "planning", "control"]
+    shown = subprocess.run(["timeout", "1", "bash", str(logs / ".terminals/sim.command.sh")],
+                           capture_output=True, text=True).stdout
+    assert shown == "sim output\n"
+    waiting = subprocess.run(["timeout", "1", "bash", str(logs / ".terminals/planning.command.sh")],
+                             capture_output=True, text=True).stdout
+    assert waiting == "planning has not started yet.\n"

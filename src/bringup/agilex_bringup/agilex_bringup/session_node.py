@@ -13,7 +13,7 @@ robot; when any goes stale, or a session process exits, it commands zero speed
 and stops the planner and controller. Closing RViz or Ctrl+C stops the session.
 
 With no session running it also checks the robot's sensors (scripts/test_hardware.sh),
-records them (as ./scripts/launch_terminals.sh mapping, with scripts/record_bag.sh) and makes a map from
+records them (as ./launch_terminals.sh mapping, with scripts/record_bag.sh) and makes a map from
 a recording (scripts/map.sh create). While engaged it reports each goal and the planner's
 status in its message, so either panel shows that planning has started.
 """
@@ -39,7 +39,7 @@ ENGAGE_GRACE_S = 2.0
 FILES_PERIOD_S = 5.0   # rescan maps/ and rosbags/
 GRAPH_SETTLE_S = 5.0   # stopped nodes can stay in the ROS graph this long
 PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status")
-# Nodes of a session this manager did not start (another GUI or ./scripts/launch_terminals.sh).
+# Nodes of a session this manager did not start (another GUI or ./launch_terminals.sh).
 FOREIGN_NODES = {"hunter_can", "agilex_sim", "planner", "localization", "truck_mpc",
                  "truck_trailer_mpc", "agilex_viz"}
 

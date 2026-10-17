@@ -16,7 +16,7 @@ From the workspace root:
 
 ```bash
 ./scripts/build.sh sim
-./scripts/launch_terminals.sh sim   # trailer enabled, V5 selected automatically
+./launch_terminals.sh sim   # trailer enabled, V5 selected automatically
 ./scripts/test_software.sh planner
 ```
 

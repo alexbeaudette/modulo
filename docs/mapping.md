@@ -29,7 +29,7 @@ The default IMU port is the stable USB ID from the working old launcher.
 calling shell. Map names use letters, digits, underscores and hyphens. Existing
 bags or maps are never overwritten. No rebuild is needed for another run.
 
-`./scripts/launch_terminals.sh mapping` still records only, if you prefer to create the map
+`./launch_terminals.sh mapping` still records only, if you prefer to create the map
 later. `./scripts/test_hardware.sh all` is an optional diagnostic, not a
 mandatory step on every recording. Sensor and recording profiles transmit no
 CAN commands, request no chassis control, and release no brakes. Stop any
@@ -179,7 +179,7 @@ maps and bags are ignored by Git.
 For localization alone after map review:
 
 ```bash
-./scripts/launch_terminals.sh sensors
+./launch_terminals.sh sensors
 # Separate shell while sensors remain running:
 ./scripts/run_component.sh localization map:=generated/lab_test
 ./scripts/map.sh preview generated/lab_test --rviz
@@ -187,4 +187,4 @@ For localization alone after map review:
 
 Use RViz's 2D Pose Estimate to seed alignment and inspect matched scans. These
 commands do not start a planner or controller. In simulation, a reviewed map
-can be used with `./scripts/launch_terminals.sh sim map:=generated/lab_test`.
+can be used with `./launch_terminals.sh sim map:=generated/lab_test`.

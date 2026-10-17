@@ -108,9 +108,9 @@ All are ordinary foreground commands; Ctrl+C stops the selected component.
 Sensors, hitch, control and simulator can launch without loading a map or
 resolving an unrelated package's configuration. These commands don't supply
 their upstream inputs automatically. For planning/control tests, use
-`./scripts/launch_terminals.sh sim` to supply localization, trailer state, map and trajectories,
+`./launch_terminals.sh sim` to supply localization, trailer state, map and trajectories,
 then choose goals with RViz. Truck-only simulation uses
-`./scripts/launch_terminals.sh sim trailer:=false planner:=straight_line_planner`; the existing
+`./launch_terminals.sh sim trailer:=false planner:=straight_line_planner`; the existing
 truck-only MPC now tracks the truck rear-axle reference and stops at its end.
 
 ## Software regression checks, without hardware
@@ -181,8 +181,8 @@ desktop's font settings.
 
 
 ```bash
-./scripts/launch_terminals.sh sim trailer:=false rviz_rendering:=software
-./scripts/launch_terminals.sh sim trailer:=false rviz_rendering:=hardware
+./launch_terminals.sh sim trailer:=false rviz_rendering:=software
+./launch_terminals.sh sim trailer:=false rviz_rendering:=hardware
 ```
 
 The vehicle model's joint states (steering, wheel spin, hitch) are published
@@ -192,7 +192,7 @@ the same cadence as TF.
 The GUI (`./scripts/gui.sh`) was exercised on the Jetson (Humble, Qt 5) in a
 virtual X display: trailer and truck-only simulation runs from Start through
 Engage, goal and arrival, recording, the 3D camera, layer toggles, robot-mode
-preflight without CAN, and RViz from `./scripts/launch_terminals.sh` without the session manager.
+preflight without CAN, and RViz from `./launch_terminals.sh` without the session manager.
 `tests/test_gui_session.py` covers the session manager's configuration rules,
 feedback gating and watchdog without ROS hardware.
 

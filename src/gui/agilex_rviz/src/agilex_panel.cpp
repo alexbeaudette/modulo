@@ -784,7 +784,7 @@ void AgilexPanel::showSession(const Live & live, bool connected)
   if (connected) {
     showSetup(status);
   }
-  // Without the session manager (RViz from ./scripts/launch_terminals.sh) only the dashboard applies.
+  // Without the session manager (RViz from ./launch_terminals.sh) only the dashboard applies.
   setup_->setVisible(connected);
   actions_->setVisible(connected);
   setup_->setEnabled(connected && state_ == S::IDLE);
