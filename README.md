@@ -218,6 +218,12 @@ planning, control and vehicle topic, but not raw LiDAR). **Logs** opens the
 session's log folder, `log/gui_<id>/`, with one log per part (`sim.log`,
 `planning.log`, ...).
 
+In the app, **Rec** and **Record rosbag** ask for an optional recording name;
+leave it blank for the automatic timestamp. **Make map** lets you edit the
+new map's name, initially the selected recording's name. Recordings are saved
+under `rosbags/<name>/` and maps under `maps/generated/<name>/`. Use letters,
+digits, underscores or hyphens; existing names are rejected.
+
 Motion stops on its own when required feedback goes stale or a session
 process exits. These stops are software controls; the robot's physical
 e-stop stays independent. Closing RViz or pressing Ctrl+C in the terminal

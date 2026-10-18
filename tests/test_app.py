@@ -150,9 +150,10 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     assert bridge.sent[-1][0] == "START"
 
 
-def test_sensors_card_checks_and_records_the_robot_sensors(app):
+def test_sensors_card_checks_and_records_the_robot_sensors(app, monkeypatch):
     from agilex_app.panel import Panel
 
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *args, **kwargs: ("", True))
     bridge = FakeBridge()
     panel = Panel(bridge, MapView(bridge))
     panel.show()
@@ -194,13 +195,44 @@ def test_sensors_card_checks_and_records_the_robot_sensors(app):
     bridge.status.set(SimpleNamespace(**{**vars(status), "bags": ["mapping_2", "mapping_1"]}))
     panel.refresh()
     panel.make_map.click()
-    assert bridge.sent[-1] == ("MAKE_MAP", {"bag": "mapping_2"})
+    assert bridge.sent[-1] == ("MAKE_MAP", {"bag": "mapping_2", "map": ""})
     bridge.status.set(SimpleNamespace(**{**vars(status), "state": 7, "bags": ["mapping_2", "mapping_1"]}))
     panel.refresh()
     assert panel.make_map.text() == "Making…" and not panel.make_map.isEnabled() and panel.stop.isEnabled()
     bridge.status.set(SimpleNamespace(**{**vars(status), "mode": "simulation"}))
     panel.refresh()
     assert not panel.sensors_card.isVisible()
+
+
+def test_recording_and_map_name_dialogs(app, monkeypatch):
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    replies = iter([("  lab_drive_2  ", True), ("parking_north", True),
+                    ("tracking_run", True), ("cancelled", False)])
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *args, **kwargs: next(replies))
+    panel.record_sensors.setEnabled(True)
+    panel.record_sensors.click()
+    assert bridge.sent[-1] == ("RECORD_SENSORS", {"bag": "lab_drive_2"})
+    panel.bag_box.addItem("lab_drive_2", "lab_drive_2")
+    panel.make_map.setEnabled(True)
+    panel.make_map.click()
+    assert bridge.sent[-1] == ("MAKE_MAP", {"bag": "lab_drive_2", "map": "parking_north"})
+    panel.record.setEnabled(True)
+    panel.record.click()
+    assert bridge.sent[-1] == ("RECORD", {"bag": "tracking_run"})
+    count = len(bridge.sent)
+    panel.record.click()
+    assert len(bridge.sent) == count and not panel.record.isChecked()
+    # Stopping an active recording never asks for a name.
+    panel.was_recording = True
+    panel.record.click()
+    assert bridge.sent[-1] == ("STOP_RECORDING", {})
+    panel.state = 6
+    panel.record_sensors.click()
+    assert bridge.sent[-1] == ("STOP", {})
+    panel.close()
 
 
 def test_recording_shows_the_live_scan_around_the_vehicle(app):

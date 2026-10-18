@@ -200,7 +200,7 @@ class SessionManager(Node):
             self._refresh_files()
             if request.bag not in self.bags:
                 raise RuntimeError(f"No recording {request.bag!r} with LiDAR under rosbags/")
-            maker = MapMaker(self.root, request.bag, self.config.trailer)
+            maker = MapMaker(self.root, request.bag, self.config.trailer, name=request.map)
             if (self.root / "maps" / maker.map_name).exists():
                 raise RuntimeError(f"{maker.map_name} already exists; choose it under Map")
 
@@ -214,7 +214,8 @@ class SessionManager(Node):
             self.seen.clear()
             self.check = None
             config = self.config
-            return self._work(lambda: self._wait_for_others() or self.session.record_sensors(config),
+            name = request.bag
+            return self._work(lambda: self._wait_for_others() or self.session.record_sensors(config, name),
                               "Starting the sensors; recording begins once all three send data.")
         if request.command == C.ENGAGE:
             if not active or self.session.motion or self.session.sensor_recording:
@@ -235,7 +236,7 @@ class SessionManager(Node):
         if request.command == C.RECORD:
             if self._saving():
                 raise RuntimeError("Still saving the last recording")
-            self.session.start_recording()
+            self.session.start_recording(request.bag)
             self.message = f"Recording to {self._short(self.session.recording_path)}"
             return self.message
         if request.command == C.STOP_RECORDING:

@@ -249,7 +249,7 @@ class Panel(QtWidgets.QScrollArea):
         self.record.setObjectName("record")
         self.record.setCheckable(True)
         self.record.setToolTip("Record this run to rosbags/ (everything except raw LiDAR)")
-        self.record.clicked.connect(lambda: self.bridge.send("STOP_RECORDING" if self.was_recording else "RECORD"))
+        self.record.clicked.connect(self._record_run)
         self.logs = QtWidgets.QPushButton("Logs")
         self.logs.setObjectName("small")
         self.logs.setToolTip("Open this session's log folder")
@@ -350,8 +350,7 @@ class Panel(QtWidgets.QScrollArea):
         self.record_sensors.setToolTip("Start the LiDAR, IMU and CAN (receive-only) and record them to "
                                        "rosbags/mapping_<time>/ while you drive with the RC remote, "
                                        "as ./launch_terminals.sh mapping does")
-        self.record_sensors.clicked.connect(
-            lambda: self.bridge.send("STOP" if self.state == RECORDING else "RECORD_SENSORS"))
+        self.record_sensors.clicked.connect(self._record_sensors)
         for button in (self.check_sensors, self.record_sensors):
             button.setCursor(QtCore.Qt.PointingHandCursor)
             buttons.addWidget(button, 1)
@@ -367,11 +366,40 @@ class Panel(QtWidgets.QScrollArea):
         self.make_map.setToolTip("Make maps/generated/<recording>/ from the recording (LiDAR + IMU + wheel speed), "
                                  "as ./scripts/map.sh create does, then select it under Map. With Trailer on, "
                                  "the trailer is filtered out of the scans.")
-        self.make_map.clicked.connect(lambda: self.bridge.send("MAKE_MAP", bag=self.bag_box.currentData() or ""))
+        self.make_map.clicked.connect(self._make_map)
         mapping.addWidget(self.bag_box, 1)
         mapping.addWidget(self.make_map)
         sensors.addLayout(mapping)
         self.sensors_card.hide()
+
+    def _new_name(self, title, label, default=""):
+        name, accepted = QtWidgets.QInputDialog.getText(
+            self, title, label + "\nLetters, digits, underscores and hyphens.", text=default)
+        return name.strip() if accepted else None
+
+    def _record_run(self):
+        if self.was_recording:
+            self.bridge.send("STOP_RECORDING")
+            return
+        name = self._new_name("Record run", "Rosbag name (blank uses a timestamp):")
+        self.record.setChecked(False)  # status confirms whether recording starts
+        if name is not None:
+            self.bridge.send("RECORD", bag=name)
+
+    def _record_sensors(self):
+        if self.state == RECORDING:
+            self.bridge.send("STOP")
+            return
+        name = self._new_name("Record sensors", "Rosbag name (blank uses a timestamp):")
+        self.record_sensors.setChecked(False)
+        if name is not None:
+            self.bridge.send("RECORD_SENSORS", bag=name)
+
+    def _make_map(self):
+        bag = self.bag_box.currentData() or ""
+        name = self._new_name("Make map", "Map name (blank uses the recording name):", bag)
+        if name is not None:
+            self.bridge.send("MAKE_MAP", bag=bag, map=name)
 
     def _vehicle(self, layout):
         vehicle = self._card(layout, "VEHICLE")

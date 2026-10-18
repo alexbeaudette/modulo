@@ -37,9 +37,8 @@ from math import atan2, cos, degrees, pi, sin
 
 import numpy as np
 import rclpy
-from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.exceptions import ParameterUninitializedException
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
@@ -206,15 +205,13 @@ class LocalizationNode(Node):
         self._tf_listener = TransformListener(self._tf_buffer, self)
         self._tf_broadcaster = TransformBroadcaster(self)
 
-        inputs = ReentrantCallbackGroup()
-        output = MutuallyExclusiveCallbackGroup()
-        self.create_subscription(VelocityReport, str(p("velocity_topic")), self._on_velocity, 50, callback_group=inputs)
-        self.create_subscription(Imu, str(p("imu_topic")), self._on_imu, 50, callback_group=inputs)
-        self.create_subscription(TrailerState, str(p("trailer_state_topic")), self._on_trailer_state, 10, callback_group=inputs)
-        self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self._on_initial_pose, 1, callback_group=inputs)
+        self.create_subscription(VelocityReport, str(p("velocity_topic")), self._on_velocity, 50)
+        self.create_subscription(Imu, str(p("imu_topic")), self._on_imu, 50)
+        self.create_subscription(TrailerState, str(p("trailer_state_topic")), self._on_trailer_state, 10)
+        self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self._on_initial_pose, 1)
         if self.scan_matching_enabled:
             self.create_subscription(
-                PointCloud2, str(p("lidar_topic")), self._on_scan, qos_profile_sensor_data, callback_group=inputs
+                PointCloud2, str(p("lidar_topic")), self._on_scan, qos_profile_sensor_data
             )
         self._odometry_pub = self.create_publisher(Odometry, "/localization/kinematic_state", 10)
         self._aligned_pub = self.create_publisher(PointCloud2, "/localization/scan_matching/aligned_cloud", 1)
@@ -223,8 +220,8 @@ class LocalizationNode(Node):
         self._score_type = Float32MultiArray
 
         rate = max(float(p("publish_rate_hz")), 1.0)
-        self.create_timer(1.0 / rate, self._publish, callback_group=output)
-        self.create_timer(1.0, self._log_status, callback_group=output)
+        self.create_timer(1.0 / rate, self._publish)
+        self.create_timer(1.0, self._log_status)
 
         # ICP runs in its own thread on the latest scan only.
         self._pending_scan = None
@@ -710,7 +707,10 @@ class LocalizationNode(Node):
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = LocalizationNode()
-    executor = MultiThreadedExecutor(num_threads=3)
+    # These callbacks are short; ICP already has a separate worker. A thread
+    # pool contends for the Python GIL at sensor rates and can starve the 50 Hz
+    # pose timer long enough to trip the session's 0.5 s motion watchdog.
+    executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:
         executor.spin()

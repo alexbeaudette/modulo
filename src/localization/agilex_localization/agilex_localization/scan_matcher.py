@@ -239,7 +239,7 @@ class ScanMatcher:
         if scan_base.shape[0] == 0:
             return 0.0, float("inf")
         points = transform_points(pose, scan_base)
-        distance, index = self.tree.query(points, distance_upper_bound=self.inlier_distance_m, workers=-1)
+        distance, index = self.tree.query(points, distance_upper_bound=self.inlier_distance_m, workers=1)
         near = np.isfinite(distance)
         if not np.any(near):
             return 0.0, float("inf")
@@ -253,7 +253,9 @@ class ScanMatcher:
         self, scan_base: np.ndarray, pose: np.ndarray, max_distance: float, planar: bool
     ) -> np.ndarray | None:
         points = transform_points(pose, scan_base)
-        distance, index = self.tree.query(points, distance_upper_bound=max_distance, workers=-1)
+        # A scan has only a few thousand points. Spawning workers on every CPU
+        # for every ICP iteration competes with pose output and sensor input.
+        distance, index = self.tree.query(points, distance_upper_bound=max_distance, workers=1)
         found = np.isfinite(distance)
         if np.count_nonzero(found) < 6:
             return None
@@ -298,7 +300,7 @@ def _estimate_normals(points: np.ndarray, k: int, max_radius_m: float, chunk: in
     tree = cKDTree(points)
     for start in range(0, count, chunk):
         stop = min(start + chunk, count)
-        distance, index = tree.query(points[start:stop], k=k, workers=-1)
+        distance, index = tree.query(points[start:stop], k=k, workers=1)
         neighbours = points[index]
         centred = neighbours - neighbours.mean(axis=1, keepdims=True)
         covariance = np.einsum("nki,nkj->nij", centred, centred) / k

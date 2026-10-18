@@ -63,6 +63,14 @@ def bag_root(root):
     return Path(os.environ.get("BAG_ROOT", Path(root) / "rosbags"))
 
 
+def artifact_name(name):
+    """An optional folder name, using the same naming rules as scripts/map.sh."""
+    name = name.strip()
+    if name and not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+        raise ValueError("Use letters, digits, underscores or hyphens for the name")
+    return name
+
+
 def mapping_bags(root):
     """Recordings a map can be made from (they hold LiDAR), newest first."""
     bags = []
@@ -231,14 +239,17 @@ class Session:
             self.stop()
             raise
 
-    def record_sensors(self, config):
+    def record_sensors(self, config, name=""):
         """Start the sensors, CAN receive-only, and record them for a map, as ./launch_terminals.sh mapping does."""
         if config.mode != "robot":
             raise RuntimeError("Choose Robot to record its sensors")
+        name = artifact_name(name)
+        if name and (bag_root(self.root) / name).exists():
+            raise RuntimeError(f"Recording {name} already exists; choose a new name")
         self.start(config, SENSOR_COMPONENTS)
         self.sensor_recording = True
         try:
-            self.start_recording()
+            self.start_recording(name)
         except Exception:
             self.stop()
             raise
@@ -278,19 +289,27 @@ class Session:
             self._stop_component(component)
         self.motion = self.sensor_recording = False
 
-    def start_recording(self):
+    def start_recording(self, name=""):
         if not self.processes:
             raise RuntimeError("Start a session before recording")
         if self.recorder is not None:
             raise RuntimeError("Already recording")
         bags = bag_root(self.root)
+        name = artifact_name(name)
         stamp = time.strftime('%Y%m%d_%H%M%S')
+        default = f"mapping_{stamp}" if self.sensor_recording else \
+            f"run_{stamp}_{self.config.mode}_{self.config.planner}"
+        path = bags / (name or default)
+        if name and path.exists():
+            raise RuntimeError(f"Recording {path.name} already exists; choose a new name")
+        suffix = 2
+        while path.exists():
+            path = bags / f"{default}_{suffix}"
+            suffix += 1
         if self.sensor_recording:
             # The bag ./scripts/map.sh create makes a map from.
-            path = bags / f"mapping_{stamp}"
             command = [str(self.root / "scripts/record_bag.sh"), str(path)]
         else:
-            path = bags / f"run_{stamp}_{self.config.mode}_{self.config.planner}"
             # Humble takes the topics as plain arguments; later distributions need --topics.
             topics = RECORD_TOPICS if os.environ.get("ROS_DISTRO") == "humble" else ("--topics", *RECORD_TOPICS)
             command = ["ros2", "bag", "record", "-s", "mcap", "-o", str(path), *topics]
@@ -414,19 +433,19 @@ class SensorCheck(ScriptTask):
 
 
 class MapMaker(ScriptTask):
-    """./scripts/map.sh create: a map named after the recording, under maps/generated/."""
+    """./scripts/map.sh create: a named map under maps/generated/."""
 
-    def __init__(self, root, bag, trailer):
+    def __init__(self, root, bag, trailer, name=""):
         super().__init__(root, "map")
         self.bag = bag_root(root) / bag
-        self.map_name = f"generated/{bag}"
+        self.map_name = f"generated/{artifact_name(name) or artifact_name(bag)}"
         self.trailer = trailer
         self.progress = ""   # the script's latest line
         self.created = False
 
     def run(self):
         """Make the map (minutes for a long drive); returns a summary."""
-        command = [str(self.root / "scripts/map.sh"), "create", str(self.bag), self.bag.name,
+        command = [str(self.root / "scripts/map.sh"), "create", str(self.bag), self.map_name.split("/")[-1],
                    *(("--trailer",) if self.trailer else ())]
         if not self._run(command, lambda line: setattr(self, "progress", line or self.progress)):
             return "Map creation stopped."

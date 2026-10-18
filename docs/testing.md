@@ -127,6 +127,11 @@ truck-only MPC now tracks the truck rear-axle reference and stops at its end.
 Build the relevant profile first and install its dependencies. `TEST_PYTHON`
 can select an interpreter; by default the helper uses `.venv-mapping` when
 it exists, otherwise system Python. Hardware node tests use a fake CAN bus.
+The localization profile also runs the production localization process with
+synthetic 50 Hz sensor feedback and 10 Hz scans on a private ROS domain. It
+checks that active scan matching keeps pose feedback within the session's
+0.5-second freshness limit; no vehicle driver is started. This test needs
+local ROS communication to be available.
 Workflow tests cover passive launch selection, map output compatibility,
 sensor-frame filtering, map-independent components and process cleanup,
 including flushing the recorder before stopping sensors. Localization tests

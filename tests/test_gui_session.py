@@ -311,6 +311,37 @@ def test_sensor_recording_runs_only_the_sensors_and_record_bag(tmp_path, monkeyp
     assert ("stop", "recorder") in session.events and not session.processes and not session.sensor_recording
 
 
+def test_custom_recording_names_and_collisions(tmp_path, monkeypatch):
+    monkeypatch.delenv("BAG_ROOT", raising=False)
+    monkeypatch.setattr(session_module, "bring_up_can", lambda interface: None)
+    commands = []
+    monkeypatch.setattr(session_module.subprocess, "Popen",
+                        lambda args, **kwargs: commands.append(args) or SimpleNamespace(pid=1, poll=lambda: None))
+    monkeypatch.setattr(session_module, "terminate", lambda *args: None)
+    session = FakeSession(tmp_path)
+    session.record_sensors(robot_config(tmp_path), "  lab_drive_2  ")
+    assert session.recording_path == tmp_path / "rosbags/lab_drive_2"
+    assert commands[-1][1] == str(session.recording_path)
+    session.recording_path.mkdir(parents=True)
+    session.stop()
+    with pytest.raises(RuntimeError, match="already exists"):
+        session.record_sensors(robot_config(tmp_path), "lab_drive_2")
+    assert not session.processes  # collision is caught before starting sensors
+    for invalid in ("../escape", "/tmp/bag", "two words", ".", "a/b"):
+        with pytest.raises(ValueError):
+            session.record_sensors(robot_config(tmp_path), invalid)
+        assert not session.processes
+    session.start(SessionConfig())
+    session.start_recording("controller_run")
+    assert session.recording_path == tmp_path / "rosbags/controller_run"
+    assert commands[-1][6] == str(session.recording_path)
+    session.stop_recording()
+    monkeypatch.setattr(session_module.time, "strftime", lambda *args: "fixed")
+    (tmp_path / "rosbags/run_fixed_simulation_v5_planner").mkdir()
+    session.start_recording()
+    assert session.recording_path.name == "run_fixed_simulation_v5_planner_2"
+
+
 class BlockingCheck:
     def __init__(self, root, config):
         import threading
@@ -419,6 +450,12 @@ def test_manager_makes_a_map_and_selects_it(manager, tmp_path, monkeypatch):
     assert node.state() == node.Status.IDLE and node.config.map_name == "generated/mapping_1"
     assert "generated/mapping_1" in node.maps and node.message.startswith("Map ready")
     assert "already exists" in command(node, "MAKE_MAP", bag="mapping_1").message
+    assert command(node, "MAKE_MAP", bag="mapping_1", map="parking_north").accepted
+    node._tasker.join()
+    assert node.config.map_name == "generated/parking_north"
+    assert "generated/parking_north" in node.maps
+    assert "already exists" in command(node, "MAKE_MAP", bag="mapping_1", map="parking_north").message
+    assert not command(node, "MAKE_MAP", bag="mapping_1", map="../escape").accepted
 
 
 def test_manager_reports_goals_and_planner_progress(manager):
