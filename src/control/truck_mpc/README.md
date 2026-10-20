@@ -56,7 +56,7 @@ It does not send an independent acceleration request to the robot.
 
 ## Limits and failure handling
 
-`config/truck_mpc.param.yaml` sets a 0.70 m wheelbase, ±0.5 m/s speed,
+`config/truck_mpc.param.yaml` sets a 0.65 m wheelbase, ±0.5 m/s speed,
 ±25° front steering, 1.18 rad/s steering rate, ±0.5 m/s² acceleration and a
 0.05 s control period. The first three match the planner/simulator's shared
 geometry and limits; raw CAN steering retains its existing calibration.

@@ -43,7 +43,8 @@ class Window(QtWidgets.QMainWindow):
     def _refresh_panel(self):
         self.panel.refresh()
         # A sensor recording has no map or localization yet: show the scan around the vehicle.
-        self.view.set_frame("base_link" if self.panel.connected and self.panel.state == RECORDING else "map")
+        self.view.set_frame("base_link" if self.view.hitch_calibration or
+                            (self.panel.connected and self.panel.state == RECORDING) else "map")
         # Frame the vehicle whenever a session starts, as the RViz panel does.
         if self.panel.connected and self.panel.state == 2 and self._previous_state <= 1:
             self.view.frame_vehicle()

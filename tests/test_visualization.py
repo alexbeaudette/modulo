@@ -40,13 +40,13 @@ def joints(message):
 
 
 def test_ackermann_wheels_point_at_one_turn_centre():
-    left, right = ackermann_angles(math.radians(20), 0.70, 0.585)
+    left, right = ackermann_angles(math.radians(20), 0.65, 0.585)
     assert left > math.radians(20) > right > 0
-    radius = 0.70 / math.tan(math.radians(20))
-    assert 0.70 / math.tan(left) == pytest.approx(radius - 0.585 / 2)
-    assert 0.70 / math.tan(right) == pytest.approx(radius + 0.585 / 2)
-    assert ackermann_angles(-math.radians(20), 0.70, 0.585) == pytest.approx((-right, -left))
-    assert wheel_speeds(0.5, 0.0, 0.70, 0.585) == pytest.approx((0.5,) * 4)
+    radius = 0.65 / math.tan(math.radians(20))
+    assert 0.65 / math.tan(left) == pytest.approx(radius - 0.585 / 2)
+    assert 0.65 / math.tan(right) == pytest.approx(radius + 0.585 / 2)
+    assert ackermann_angles(-math.radians(20), 0.65, 0.585) == pytest.approx((-right, -left))
+    assert wheel_speeds(0.5, 0.0, 0.65, 0.585) == pytest.approx((0.5,) * 4)
 
 
 def test_wheels_roll_by_the_odometry_stamps_without_a_display_clock(viz):
@@ -84,4 +84,4 @@ def test_trailer_goal_preview_puts_the_truck_ahead_of_the_trailer_axle(viz):
     assert transform.header.stamp.nanosec == 50_000_000
     # Facing +y: the truck rear axle is trailer wheelbase + hitch offset ahead.
     assert transform.transform.translation.x == pytest.approx(1.0)
-    assert transform.transform.translation.y == pytest.approx(2.75 + 0.20)
+    assert transform.transform.translation.y == pytest.approx(2.75 + 0.28)

@@ -5,7 +5,7 @@ planner. This module only adapts this robot and an AgileX lanelet2 map to
 it, and turns the result into the reference the truck-trailer MPC tracks. Two
 differences from the research setup V5 was developed for are handled here:
 
-1. **Hitch behind the rear axle.** This robot hitches ``L1c = 0.20 m`` BEHIND
+1. **Hitch behind the rear axle.** This robot hitches ``L1c = 0.28 m`` BEHIND
    the truck rear axle (``config/core/vehicle.yaml``, positive
    rearward). planner_core's kinematics and footprints use a signed hitch
    offset (positive forward), so the robot is ``hitch_offset = -L1c``.
@@ -75,14 +75,14 @@ class SignedHitchGeometry(PlannerGeometry):
 class RobotGeometry:
     """Real robot geometry in the MPC's conventions (metres)."""
 
-    truck_wheelbase: float = 0.70           # L1
-    hitch_behind_rear_axle: float = 0.20    # L1c, positive REARWARD (MPC convention)
+    truck_wheelbase: float = 0.65           # L1
+    hitch_behind_rear_axle: float = 0.28    # L1c, positive REARWARD (MPC convention)
     trailer_wheelbase: float = 2.75         # L2, hitch -> trailer rear axle
     truck_width: float = 0.74
     truck_front_overhang: float = 0.30      # front axle -> front bumper
     truck_rear_overhang: float = 0.15       # rear axle -> rear bumper
     trailer_width: float = 0.62
-    trailer_front_overhang: float = 0.39    # hitch -> trailer front face
+    trailer_front_overhang: float = 0.395    # hitch -> trailer front face
     trailer_rear_overhang: float = 0.51     # trailer rear axle -> rear face
     collision_margin: float = 0.10
 
@@ -217,9 +217,9 @@ class RobotPlan:
 # Robot/V5 parameters as they appear in config/v5_planner.param.yaml (angles in
 # degrees there), with their defaults. Shared by the node and the offline tool.
 PARAMETER_DEFAULTS = {
-    "l1": 0.70, "l1c": 0.20, "l2": 2.75,
+    "l1": 0.65, "l1c": 0.28, "l2": 2.75,
     "truck_width": 0.74, "truck_front_overhang": 0.30, "truck_rear_overhang": 0.15,
-    "trailer_width": 0.62, "trailer_front_overhang": 0.39, "trailer_rear_overhang": 0.51,
+    "trailer_width": 0.62, "trailer_front_overhang": 0.395, "trailer_rear_overhang": 0.51,
     "collision_margin": 0.10,
     "maximum_steering_deg": 25.0, "maximum_articulation_deg": 68.75,
     "maximum_forward_speed_mps": 0.3, "maximum_reverse_speed_mps": 0.3,

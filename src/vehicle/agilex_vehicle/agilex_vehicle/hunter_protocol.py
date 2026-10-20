@@ -47,7 +47,7 @@ class Calibration:
     speed_scale: the CAN speed field is NOT mm/s. Calibrated against NDT
         distance on tape-measured straight drives: true m/s = raw / 1000 * 1.804.
     steer_scale: raw steering calibration on the original 0.65 m reference
-        bicycle. Steering is converted through curvature to the shared 0.70 m
+        bicycle. Steering is converted through curvature to the shared 0.65 m
         planner/controller model, preserving the measured radius exactly.
     steering_reference_wheelbase: calibration basis, not vehicle geometry.
     max_steer_raw: the physical steering lock (about 637 raw units).
@@ -55,7 +55,7 @@ class Calibration:
 
     speed_scale: float = 1.804
     steer_scale: float = 0.657
-    wheel_base: float = 0.70
+    wheel_base: float = 0.65
     steering_reference_wheelbase: float = 0.65
     max_speed_mps: float = 0.5
     max_steer_raw: int = 640

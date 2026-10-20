@@ -20,10 +20,10 @@
     auto_reengage: false
 
     # Calibration measured on this robot 2026-07-01 (see hunter_protocol.py).
-    # Preserve the measured curvature while using the 0.70 m planner model.
+    # Preserve the measured curvature while using the 0.65 m planner model.
     speed_scale: 1.804
     steer_scale: 0.657
-    wheel_base: 0.70
+    wheel_base: 0.65
     steering_reference_wheelbase: 0.65  # original calibration basis only
     # Hard speed cap [m/s], both directions. Equal to the truck-trailer MPC's V1
     # bound: a lower chassis cap would leave the MPC steering for a speed the

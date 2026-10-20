@@ -87,7 +87,7 @@ def test_trailer_steady_state_on_circle(steer: float) -> None:
 
 def test_tight_forward_circle_jackknifes() -> None:
     params = ModelParams()
-    # Full lock: R = 0.70 / tan(0.42) = 1.57 m < sqrt(L2^2 - M1^2) = 2.74 m.
+    # Full lock: R = 0.65 / tan(0.42) = 1.46 m < sqrt(L2^2 - M1^2) = 2.74 m.
     assert steady_state_hitch_angle(params.wheel_base / tan(0.42), params.hitch_offset, params.trailer_wheelbase) is None
     model = TruckTrailerModel(params, step_s=DT)
     drive(model, 0.5, 0.42, 60.0)

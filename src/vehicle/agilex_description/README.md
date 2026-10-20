@@ -18,7 +18,7 @@ xacro urdf/agilex.urdf.xacro trailer:=true static:=true  # all joints fixed (goa
 `base_link` is the truck rear-axle centre on the ground. The wheelbase, hitch
 offset and trailer dimensions match the planner/MPC/simulator configuration;
 `tests/test_workflows.py` checks them. The chassis mesh is stretched 7.5 %
-lengthwise about the rear axle so its wheel arches sit on the stack's 0.70 m
+lengthwise about the rear axle so its wheel arches sit on the stack's 0.65 m
 wheelbase (the stock Hunter 2.0 is 0.65 m). The trailer is built from primitives.
 
 The Hunter meshes (`meshes/hunter/*.dae`) come from Ben Schnapp's Autoware

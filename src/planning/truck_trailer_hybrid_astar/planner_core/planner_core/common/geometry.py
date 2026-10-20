@@ -17,7 +17,7 @@ class PlannerGeometry:
     truck_front_overhang: float = 1.35
     truck_rear_overhang: float = 0.81
     trailer_width: float = 2.54
-    trailer_front_overhang: float = 0.39
+    trailer_front_overhang: float = 0.395
     trailer_rear_overhang: float = 0.51
     collision_margin: float = 0.10
 

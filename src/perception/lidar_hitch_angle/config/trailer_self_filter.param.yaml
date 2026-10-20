@@ -15,8 +15,8 @@
 
     # Geometry prior matched to
     # agilex_truck_trailer_freespace_planner/config/truck_trailer_freespace_planner.param.yaml.
-    tractor_base2hinge: 0.20
-    trailer_front_oh: 0.39
+    tractor_base2hinge: 0.28
+    trailer_front_oh: 0.395
     trailer_wheel_base: 2.75
     trailer_rear_oh: 0.51
     trailer_width: 0.62

@@ -5,10 +5,10 @@
     trailer_enabled: true
 
     # Shared with the planner, MPC and CAN interface.
-    wheel_base: 0.70
+    wheel_base: 0.65
 
     # Trailer geometry, matching the MPC (config/core/vehicle.yaml).
-    hitch_offset: 0.20        # rear axle -> hitch [m], hitch BEHIND the axle
+    hitch_offset: 0.28        # rear axle -> hitch [m], hitch BEHIND the axle
     trailer_wheelbase: 2.75   # hitch -> trailer rear axle [m]
     max_hitch_angle: 1.3963   # [rad] 80 deg; reaching it is a jackknife (logged)
 

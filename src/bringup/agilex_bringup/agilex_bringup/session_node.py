@@ -18,6 +18,7 @@ a recording (scripts/map.sh create). While engaged it reports each goal and the 
 status in its message, so either panel shows that planning has started.
 """
 from copy import deepcopy
+import json
 import math
 import os
 from pathlib import Path
@@ -54,6 +55,7 @@ class SessionManager(Node):
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import Imu, PointCloud2
         from std_msgs.msg import String
+        from std_srvs.srv import Trigger
 
         self.root = Path(root)
         self.session = session or Session(root)
@@ -65,6 +67,7 @@ class SessionManager(Node):
         self.busy = self.stopping = False
         self.message = "Choose a setup, then Start."
         self.seen = {}
+        self._last_lidar_timing = None
         self._worker = None
         self._saver = None  # flushes a finished recording without blocking other commands
         self.check = None   # the running or last sensor check, until a session starts
@@ -72,12 +75,18 @@ class SessionManager(Node):
         self._tasker = None
         self._last_status = None
         self._last_status_s = -math.inf
+        self._saved_goal = None
+        self._goal_pending = False
+        self._last_replayed_goal = None
         self.Status, self.Command, self.Control = SessionStatus, SessionCommand, Control
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.status_pub = self.create_publisher(SessionStatus, "/agilex/session/status", latched)
         self.control_pub = self.create_publisher(Control, "/control/command/control_cmd", 1)
+        self.lidar_timing_pub = self.create_publisher(String, "/sensing/lidar/timing", 10)
         self.create_service(SessionCommand, "/agilex/session/command", self._on_command)
+        self.create_service(Trigger, "/agilex/session/clear_goal", self._clear_goal)
+        self.goal_pub = self.create_publisher(PoseStamped, "/planning/mission_planning/goal", 1)
         self.create_subscription(Odometry, "/localization/kinematic_state", self._odometry, 1)
         self.create_subscription(SteeringReport, "/vehicle/status/steering_status",
                                  lambda msg: self._seen("Steering", math.isfinite(msg.steering_tire_angle)), 1)
@@ -87,7 +96,7 @@ class SessionManager(Node):
                                  lambda msg: self._seen("IMU", math.isfinite(msg.angular_velocity.z)),
                                  qos_profile_sensor_data)
         self.create_subscription(PointCloud2, "/rslidar_points",
-                                 lambda msg: self._seen("LiDAR", msg.width * msg.height > 0),
+                                 self._lidar,
                                  qos_profile_sensor_data)
         self.create_subscription(VelocityReport, "/vehicle/status/velocity_status",
                                  lambda msg: self._seen("CAN", math.isfinite(msg.longitudinal_velocity)),
@@ -99,6 +108,27 @@ class SessionManager(Node):
         self.create_timer(0.05, self._tick)
 
     # ------------------------------------------------------------ feedback
+
+    def _lidar(self, msg):
+        """Record scan timing without adding raw clouds to experiment bags."""
+        from std_msgs.msg import String
+
+        received = time.monotonic()
+        stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+        previous = self._last_lidar_timing
+        arrival_gap = None if previous is None else received - previous[0]
+        stamp_gap = None if previous is None else (stamp_ns - previous[1]) * 1e-9
+        age = None if stamp_ns <= 0 else (self.get_clock().now().nanoseconds - stamp_ns) * 1e-9
+        points = msg.width * msg.height
+        self._last_lidar_timing = (received, stamp_ns)
+        self._seen("LiDAR", points > 0)
+        timing = dict(stamp_ns=stamp_ns, arrival_gap_s=arrival_gap, stamp_gap_s=stamp_gap,
+                      age_s=age, points=points)
+        self.lidar_timing_pub.publish(String(data=json.dumps(timing, allow_nan=False)))
+        if arrival_gap is not None and (arrival_gap > 0.3 or stamp_gap > 0.3 or stamp_gap <= 0):
+            self.get_logger().warning(
+                f"LiDAR timing interruption: receive gap {arrival_gap:.3f} s, "
+                f"scan stamp gap {stamp_gap:.3f} s, age {age}, points {points}")
 
     def _seen(self, name, valid):
         if valid:
@@ -115,11 +145,43 @@ class SessionManager(Node):
         return bool(self.session.processes) and not self.session.sensor_recording and not self.busy
 
     def _goal(self, msg):
+        if msg == self._last_replayed_goal:
+            # Our replay can be delivered after a Clear map request. It must
+            # never recreate a goal that the operator has just cleared.
+            self._last_replayed_goal = None
+            return
+        self._saved_goal = deepcopy(msg)
+        self._goal_pending = not self.session.motion or self.busy
         if not self._observing():
             return
         where = f"({msg.pose.position.x:.1f}, {msg.pose.position.y:.1f})"
         self.message = f"Goal {where} received: planning…" if self.session.motion else \
-            f"Goal {where} not planned: the planner starts with Engage. Engage, then set the goal again."
+            f"Goal {where} saved. Engage to plan from the current pose."
+
+    def _clear_goal(self, request, response):
+        self._saved_goal = None
+        self._goal_pending = False
+        response.success, response.message = True, "Saved goal cleared."
+        return response
+
+    def _engage(self):
+        self.session.run()
+        self._goal_pending = self._saved_goal is not None
+
+    def _resume_goal(self):
+        if not (self._goal_pending and self._saved_goal is not None
+                and self.session.motion and not self.busy and self.ready()):
+            return
+        # Launch returning does not mean DDS has discovered the new planner.
+        endpoints = self.get_subscriptions_info_by_topic('/planning/mission_planning/goal')
+        if not any(info.node_name in ('planner', 'truck_hybrid_astar') for info in endpoints):
+            return
+        goal = deepcopy(self._saved_goal)
+        goal.header.stamp = self.get_clock().now().to_msg()
+        self._goal_pending = False
+        self._last_replayed_goal = deepcopy(goal)
+        self.goal_pub.publish(goal)
+        self.message = 'Saved goal sent: replanning from the current pose…'
 
     def _initial_pose(self, msg):
         if self._observing():
@@ -222,7 +284,8 @@ class SessionManager(Node):
                 raise RuntimeError("Start a session first")
             if not self.ready():
                 raise RuntimeError("Waiting for feedback: " + ", ".join(self._missing()))
-            return self._work(self.session.run, "Engaged: send a goal.")
+            return self._work(self._engage, "Engaged: replanning saved goal…" if self._saved_goal is not None
+                              else "Engaged: send a goal.")
         if request.command == C.DISENGAGE:
             if not self.session.motion:
                 raise RuntimeError("Not engaged")
@@ -365,6 +428,7 @@ class SessionManager(Node):
             self.message = f"Making the map from {self.task.bag.name}: {self.task.progress}"
         if time.monotonic() - self._files_s > FILES_PERIOD_S and not self.busy:
             self._refresh_files()
+        self._resume_goal()
         self.publish_status()
 
     def state(self):

@@ -49,7 +49,7 @@ def test_system_state_mode_byte():
 
 def test_heading_rate_uses_calibration_wheelbase():
     # 1.46 m radius turn from the steering calibration drive.
-    steer = math.atan(0.70 / 1.46)
+    steer = math.atan(0.65 / 1.46)
     assert math.isclose(hp.heading_rate(0.5, steer, CAL), 0.5 / 1.46, rel_tol=1e-9)
 
 
@@ -57,6 +57,6 @@ def test_shared_wheelbase_preserves_measured_curvature():
     for raw in (-640, -300, 0, 300, 640):
         reference_curvature = math.tan(raw * 0.657 / 1000) / 0.65
         steer = CAL.steering_from_raw(raw)
-        assert math.isclose(math.tan(steer) / 0.70, reference_curvature, abs_tol=1e-12)
+        assert math.isclose(math.tan(steer) / 0.65, reference_curvature, abs_tol=1e-12)
         payload = hp.encode_motion_command(0.2, steer, CAL)
         assert abs(struct.unpack(">h", payload[6:])[0] - raw) <= 1

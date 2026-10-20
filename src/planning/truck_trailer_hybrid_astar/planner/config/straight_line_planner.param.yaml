@@ -8,8 +8,8 @@
     frame_id: "map"
     # See planner.param.yaml: plan() re-evaluation rate, not a message rate.
     plan_rate_hz: 10.0
-    l1: 0.70
-    l1c: 0.20
+    l1: 0.65
+    l1c: 0.28
     l2: 2.75
 
     # --- straight_line_planner only ---

@@ -42,8 +42,7 @@ def signed_hitch_offset(geom) -> float:
 
     Verified numerically against an independent rigid-body model: with the
     negation, `continuous_dynamics` matches the hitch-behind truth; without it,
-    it matched hitch-ahead (psi2_dot 0.0662 vs the true 0.0417 at
-    psi2=0.3, gamma=0.25, delta=0.20, V1=0.6).
+    it models a hitch ahead of the rear axle.
     """
     return -float(geom.L1c)
 

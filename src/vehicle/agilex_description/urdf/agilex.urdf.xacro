@@ -22,9 +22,9 @@
   <xacro:arg name="static" default="false"/>
 
   <!-- Stack geometry -->
-  <xacro:property name="wheelbase" value="0.70"/>
-  <xacro:property name="hitch_offset" value="0.20"/>            <!-- rear axle to hitch, behind -->
-  <xacro:property name="trailer_front_overhang" value="0.39"/>  <!-- hitch to trailer front -->
+  <xacro:property name="wheelbase" value="0.65"/>
+  <xacro:property name="hitch_offset" value="0.28"/>            <!-- rear axle to hitch, behind -->
+  <xacro:property name="trailer_front_overhang" value="0.395"/>  <!-- hitch to trailer front -->
   <xacro:property name="trailer_wheelbase" value="2.75"/>       <!-- hitch to trailer axle -->
   <xacro:property name="trailer_rear_overhang" value="0.51"/>
   <xacro:property name="trailer_width" value="0.62"/>

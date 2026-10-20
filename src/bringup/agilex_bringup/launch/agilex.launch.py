@@ -251,8 +251,10 @@ def _setup(context) -> list:
                                          "scan_matching_enabled": localization == "scan_matching",
                                          **LOCALIZATION_PROFILES.get(map_mode, {})}]))
     if selected("hitch") and trailer:
-        actions.append(Node(package="lidar_hitch_angle", executable="hitchangle", name="hitch_angle_estimator", output="screen",
-                            parameters=[_share("lidar_hitch_angle", "config", "lidar_hitch_angle.param.yaml")]))
+        calibration_file = str((_maps_dir().parent if _maps_dir() else Path.cwd()) / "config" / "hitch_calibration.yaml")
+        actions.append(Node(package="lidar_hitch_angle", executable="hitchangle_filtered", name="hitch_angle_estimator", output="screen",
+                            parameters=[_share("lidar_hitch_angle", "config", "lidar_hitch_angle.param.yaml"),
+                                        {"calibration_file": calibration_file}]))
     if selected("joy") and flag("joy"):
         actions.append(Node(package="joy", executable="joy_node", name="joy_node"))
     return _supervise([LogInfo(msg=f"agilex component={component}, sim={sim}, trailer={trailer}")] + actions)

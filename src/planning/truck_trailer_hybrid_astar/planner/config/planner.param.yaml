@@ -27,6 +27,6 @@
     # A mismatch here makes the planner's trailer reference geometrically
     # unreachable for the controller's model, which shows up as a standing
     # cross-track offset rather than an error.
-    l1: 0.70    # truck wheelbase [m]
-    l1c: 0.20   # truck rear axle -> hitch, positive rearward [m]
+    l1: 0.65    # truck wheelbase [m]
+    l1c: 0.28   # truck rear axle -> hitch, positive rearward [m]
     l2: 2.75    # hitch -> trailer rear axle [m]

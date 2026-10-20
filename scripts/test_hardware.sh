@@ -27,10 +27,16 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 for component in "${components[@]}"; do
-  # Avoid competing drivers or falsely passing from someone else's topic.
+  # Replace a leftover local LiDAR driver before binding its UDP port again.
+  # ROS discovery may still list the stopped node briefly; use process exit,
+  # rather than that stale graph entry, to decide when it is safe to restart.
+  if [[ $component == lidar ]]; then
+    python3 "$STACK_ROOT/scripts/stop_check_lidar.py"
+  fi
+  # Avoid competing IMU/CAN drivers or passing from someone else's topic.
   node=$component
   case "$component" in can) node=hunter_can ;; imu) node=wt905_imu ;; lidar) node=rslidar_sdk_node ;; esac
-  if ros2 node list 2>/dev/null | grep -qx "/$node"; then
+  if [[ $component != lidar ]] && ros2 node list 2>/dev/null | grep -qx "/$node"; then
     echo "$node is already running. Stop that session before this isolated check." >&2; exit 1
   fi
   case "$component" in

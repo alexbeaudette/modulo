@@ -11,8 +11,8 @@ import numpy as np
 class Geometry:
     """Truck-trailer geometry for the AgileX vehicle."""
 
-    L1: float = 0.70
-    L1c: float = 0.20
+    L1: float = 0.65
+    L1c: float = 0.28
     L2: float = 2.75
 
 
@@ -30,9 +30,9 @@ class TruckTrailerMpcConfig:
     #
     # Note the gamma law has its own ceiling of atan2(2*L1, Llook), reached at
     # theta_h = 90 deg, so this clamp only bites when it sits below that:
-    #     Llook 3.0 -> 25.0 deg ceiling (a 35 deg clamp could never fire)
-    #     Llook 1.0 -> 54.5 deg ceiling
-    #     Llook 0.5 -> 70.4 deg ceiling
+    #     Llook 3.0 -> 23.4 deg ceiling (a 35 deg clamp could never fire)
+    #     Llook 1.0 -> 52.4 deg ceiling
+    #     Llook 0.5 -> 69.0 deg ceiling
     gamma_max_rad: float = np.deg2rad(80.0)
     # Where the hitch-angle reference comes from:
     #   "lookahead" - the gamma law above: aim the trailer at the path point one

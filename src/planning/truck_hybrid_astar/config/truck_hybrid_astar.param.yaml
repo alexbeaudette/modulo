@@ -32,9 +32,9 @@
 
     # --- Vehicle (Hunter 2.0; rear axle = base_link)
     vehicle:
-      wheelbase: 0.70             # [m] shared planner/MPC/simulator/CAN model
+      wheelbase: 0.65             # [m] shared planner/MPC/simulator/CAN model
       max_steer: 0.38             # [rad] planning limit, below the 0.42 rad lock to leave the controller room
-      length: 1.15                # [m]
+      length: 1.10                # [m]
       width: 0.74                # [m]
       rear_overhang: 0.15        # [m] rear axle -> rear bumper
 

@@ -62,12 +62,12 @@ class VizNode(Node):
             "trailer": True,
             "trailer_state_timeout_s": 1.0,
             # Hunter model (agilex_description), base_link at the rear-axle centre.
-            "wheelbase": 0.70,
+            "wheelbase": 0.65,
             "track_width": 0.585,
             "wheel_radius": 0.164,
             # Trailer: hitch behind the rear axle, then the body measured from the hitch.
-            "hitch_offset": 0.20,
-            "trailer_front_overhang": 0.39,
+            "hitch_offset": 0.28,
+            "trailer_front_overhang": 0.395,
             "trailer_wheelbase": 2.75,
             "trailer_rear_overhang": 0.51,
             "trailer_width": 0.62,

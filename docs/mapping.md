@@ -19,6 +19,13 @@ creation starts automatically. The launcher brings up a down CAN interface
 at 500 kbit/s; sudo may prompt. An inaccessible IMU fails with instructions.
 The recorder waits for a sample from each of the three sensors.
 
+In the app, recording with **Trailer** enabled also starts the filtered hitch
+estimator and records its estimates, selected points and calibration diagnostics.
+The **Hitch calibration** card can start this recording and save a straight-ahead
+zero and detection region. This does not change offline mapping's conservative
+`--trailer` exclusion: it still uses the fixed exclusion rather than articulated
+trailer geometry.
+
 ```bash
 IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run
 ./scripts/map.sh record trailer_run --trailer
@@ -38,6 +45,10 @@ independent driving session before recording.
 The hardware test also brings up a down CAN interface at 500 kbit/s (sudo
 may prompt), so manual `ip link set` commands are unnecessary. It leaves an
 already-up interface alone and prints recent driver logs for failed sensors.
+Before checking LiDAR it stops any local `rslidar_sdk_node` owned by the same
+user in the same ROS domain, waits for it to exit, and launches a fresh driver.
+This also applies to the app's **Check sensors** button. IMU/CAN drivers from
+another session still need that session stopped first.
 
 ## Map an existing recording
 
@@ -109,23 +120,44 @@ light green floor region with a green outline, the fused recorded path in
 blue, a red start marker, axes in metres, and a labelled distance scale.
 
 The mapper estimates the dominant floor height, or uses
-`parking.ground_z_m` when supplied. It extracts walls between 0.25 and 2.0 m
+`parking.ground_z_m` when supplied. It extracts walls between 0.25 and 1.5 m
 above that floor, then traces observed LiDAR rays up to the first mapped wall.
 Only observed cells with at least 0.20 m wall clearance are eligible for green
 floor. Occupied/free votes are counted once per scan; repeated free
 observations can remove temporary object returns from the wall map. This is
-map cleanup, not real-time dynamic-obstacle avoidance. The region connected to the initial pose is retained; other cells and
-unobserved areas are excluded. Narrow rays and holes may remain: they express
-limited evidence, not vehicle-sized passages. V5 still checks the complete
-truck/trailer footprint and its collision margin.
+map cleanup, not real-time dynamic-obstacle avoidance.
+
+The mapper then retains connections wide enough for the 0.74 m truck plus
+0.10 m margin on each side (`parking.vehicle_width_m` and
+`parking.vehicle_margin_m`). Both walls and unknown cells limit clearance.
+Only the region connected to the initial pose through those connections is
+retained. Its edges are expanded back by the filter radius, clipped to observed
+floor and the wall-clearance limit. This preserves the main floor's shape while
+removing thin branches and rooms behind narrow openings. Grid resolution affects
+the exact cutoff. A wide, reachable side area remains included; use a manually
+reviewed boundary if it should be excluded for operational reasons.
+
+This width filter does not check turning radius, truck length or trailer
+articulation. V5 still checks the complete truck/trailer footprint and its
+collision margin. An initial pose without sufficient observed clearance fails
+with a diagnostic rather than choosing another region.
+
+The preview and app display walls only within 0.50 m of the retained floor
+(`parking.display_wall_margin_m`). The app uses `display_mask.npz` to crop its
+map cloud before rasterizing, reducing clutter and raster size. Localization
+still receives all persistent walls in the selected height band, and
+`pointcloud_full.pcd` retains the full rebuilt cloud. Raw registration still
+uses 3D scans; the height limit applies to floor/wall extraction. Existing maps
+need to be regenerated under a new name to get the new boundary and display mask;
+older maps remain readable with their original display.
 
 The outer green boundary is exported as a V5 `parking_lot` polygon;
 excluded holes become `obstacle` polygons. Green represents **candidate
 free floor**, not a guarantee of safe terrain or traversability. Review walls,
 openings, obstacles and clearance before using the result on the robot.
 
-The current vehicle geometry matches the planner/MPC: 0.70 m truck wheelbase,
-0.20 m hitch offset and 2.75 m trailer wheelbase. The truck body is 1.15 m
+The current vehicle geometry matches the planner/MPC: 0.65 m truck wheelbase,
+0.28 m hitch offset and 2.75 m trailer wheelbase. The truck body is 1.10 m
 long and 0.74 m wide, with 0.30/0.15 m front/rear overhang. Sensor mounting is
 separate: `scripts/mapping.yaml` defaults to the LiDAR at `(0.82, 0, 0.305)` m
 relative to the rear axle, with aligned axes. Verify it against the recorded
@@ -139,6 +171,12 @@ the replacement map uses **no trailer filter**.
 
 ## Output files
 
+Wall evidence is capped by `parking.wall_evidence_limit` (default 10). Later
+observed clear rays can therefore remove a person who stood in one place during
+part of a recording, even after many earlier hits. Cells without new observations
+retain their evidence; this does not make unknown floor drivable. Existing maps
+need regeneration to use this temporal filtering.
+
 Outputs live under `maps/generated/<name>/`:
 
 - `preview.png` and `preview.svg`: green map, wall outlines and distance scale.
@@ -146,6 +184,7 @@ Outputs live under `maps/generated/<name>/`:
 - `pointcloud_map.pcd`: wall cloud for planar localization; `pointcloud_full.pcd`
   retains the full rebuilt cloud, and `walls.pcd` records the selected wall band.
 - `occupancy.pgm` / `occupancy.yaml`: free, occupied and unknown raster.
+- `display_mask.npz`: presentation crop for the app, including nearby walls.
 - `map_projector_info.yaml`: local map coordinates.
 - `trajectory.csv`: fused transforms with receive timestamps.
 - `fusion_diagnostics.npz`: both LiDAR and fused trajectories for comparison.

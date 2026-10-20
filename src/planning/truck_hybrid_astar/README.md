@@ -106,8 +106,8 @@ Parameters are all in `config/truck_hybrid_astar.param.yaml` with comments.
 
 `agilex_bringup` selects this planner and `truck_mpc` with `trailer:=false`
 (`planner:=truck_hybrid_astar`); the GUI offers it when the trailer is disabled.
-Goals are rear-axle poses. The stack configuration uses its shared 0.70 m
-wheelbase and 1.15 x 0.74 m truck body (0.15 m rear overhang).
+Goals are rear-axle poses. The stack configuration uses its shared 0.65 m
+wheelbase and 1.10 x 0.74 m truck body (0.15 m rear overhang).
 
 ## Not done here
 

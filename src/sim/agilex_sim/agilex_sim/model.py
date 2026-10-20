@@ -6,7 +6,7 @@ wraps it with topics.
 Why each piece is here:
 
 * **Truck:** a kinematic bicycle about the rear axle (``base_link``), using
-  the same 0.70 m wheelbase as the planner, MPC and CAN interface. The CAN
+  the same 0.65 m wheelbase as the planner, MPC and CAN interface. The CAN
   interface converts its original steering calibration through curvature.
 * **Trailer:** an off-axle hitch ``hitch_offset`` behind the rear axle, with
   ``trailer_wheelbase`` from the hitch to the trailer rear axle. The
@@ -32,9 +32,9 @@ from math import asin, atan, atan2, cos, exp, sin, tan
 
 @dataclass
 class ModelParams:
-    wheel_base: float = 0.70
+    wheel_base: float = 0.65
     trailer_enabled: bool = True
-    hitch_offset: float = 0.20  # rear axle -> hitch, positive = hitch BEHIND the axle
+    hitch_offset: float = 0.28  # rear axle -> hitch, positive = hitch BEHIND the axle
     trailer_wheelbase: float = 2.75
     max_hitch_angle: float = 1.3963  # 80 deg
     steer_delay_s: float = 0.09

@@ -83,13 +83,13 @@ Two further points, because the trailer is the tracked body:
 - The MPC tracks the **trailer rear axle**
   (`trajectory_tracking_point: trailer_rear_axle`) and projects the measured
   trailer pose onto the trailer path. A path that starts at the *truck*'s
-  position starts ~`L1c + L2` = 2.95 m ahead of the trailer, and the projection
+  position starts ~`L1c + L2` = 3.03 m ahead of the trailer, and the projection
   pins at point 0. Start the reference behind the trailer's current pose.
 - The hardware reports **only the hitch angle** — `TrailerState` carries
   `hitch_angle`/`hitch_rate`, no trailer pose — so there is no measured trailer
   pose to plan from. Derive the trailer reference geometrically from the truck
   reference. `planner_node.trailer_pose_behind_truck()` does this for the
-  hitch-aligned case; the geometry (`L1=0.70`, `L1c=0.20`, `L2=2.75` m) must
+  hitch-aligned case; the geometry (`L1=0.65`, `L1c=0.28`, `L2=2.75` m) must
   match `truck_trailer_mpc/config/core/vehicle.yaml`,
   or the reference is unreachable for the controller's model and shows up as a
   standing cross-track offset rather than an error.
@@ -195,8 +195,8 @@ planner-specific is required:
   `maps/tractor_trailer_rl_lab_map`; Vector Map Builder writes them for MGRS
   maps too).
 
-Bays must fit the rig: the trailer body is 3.65 m long and 0.62 m wide, plus
-`collision_margin` (0.10 m) all round, and the truck (1.15 m) sticks out of
+Bays must fit the rig: the trailer body is 3.655 m long and 0.62 m wide, plus
+`collision_margin` (0.10 m) all round, and the truck (1.10 m) sticks out of
 the bay ahead of the trailer.
 
 ### Goals
@@ -249,8 +249,8 @@ OPENBLAS_NUM_THREADS=1 ros2 run planner v5_plan_offline --map ~/Alex/maps/<map> 
 
 ### How V5 is fitted to this robot
 
-- **Rear hitch.** This robot hitches `l1c = 0.20 m` *behind* the truck rear
-  axle; planner_core uses a signed offset, so it plans with `-0.20 m`
+- **Rear hitch.** This robot hitches `l1c = 0.28 m` *behind* the truck rear
+  axle; planner_core uses a signed offset, so it plans with `-0.28 m`
   (checked against the rigid-body model in the tests).
 - **Size.** V5's metre-valued tuning is for an 8 m trailer, so V5 plans in a
   copy of the world scaled by `l2 / 8.0`; kinematics and collision checks are

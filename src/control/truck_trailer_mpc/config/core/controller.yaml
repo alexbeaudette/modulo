@@ -2,17 +2,9 @@
 #
 # NOTE this is not only a look-ahead: it is also the denominator of the gamma
 # law, gamma_raw = atan2(2*L1*sin(theta_h), Llook), so shrinking it raises the
-# articulation gain. 3.0 -> 0.5 makes gamma_ref about 6x larger for the same
-# heading error, and saturates the 35 deg clamp beyond roughly 17 deg of error:
-#     heading err   gamma@3.0   gamma@0.5
-#         2.9 deg     1.34 deg    7.97 deg
-#         5.7 deg     2.67 deg   15.62 deg
-#        11.5 deg     5.30 deg   29.09 deg
-#        17.2 deg     7.85 deg   35.00 deg
-# The law also has its own ceiling of atan2(2*L1, Llook) at theta_h = 90 deg:
-#     Llook 3.0 -> 25.0 deg    1.5 -> 43.0 deg    1.0 -> 54.5 deg    0.5 -> 70.4 deg
-# 3.0 was under-articulating and would not take the corner (capped at 25 deg).
-# 1.0 gives a 54.5 deg ceiling with less noise sensitivity than 0.5.
+# articulation gain. With the measured L1 = 0.65 m, the law's ceiling at
+# theta_h = 90 deg is atan2(2*L1, Llook):
+#     Llook 3.0 -> 23.4 deg    1.5 -> 40.9 deg    1.0 -> 52.4 deg    0.5 -> 69.0 deg
 #
 # Must stay equal to Llook in agilex_four_state_lateral_mpc_controller: both
 # packages share a byte-identical reference_builder.py, so the same value gives
@@ -20,9 +12,7 @@
 Llook: 1.0
 
 # Hard limit on the commanded hitch angle [rad]. 1.396263 rad = 80 deg, the
-# trailer's physical articulation limit. Previously a hardcoded 35 deg in
-# reference_builder.py, which at Llook 0.5 clipped the reference at only
-# 14.5 deg of heading error.
+# trailer's physical articulation limit.
 gamma_max_rad: 1.396263
 
 # Hitch-angle reference. "planned" uses the planner's own hitch angle (truck yaw

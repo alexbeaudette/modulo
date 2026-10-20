@@ -9,7 +9,10 @@ bag=${1:-${AGILEX_BAG_PATH:-${BAG_ROOT:-$STACK_ROOT/rosbags}/mapping_$(date +%Y%
 [[ ! -e $bag ]] || { echo "Refusing to overwrite $bag" >&2; exit 1; }
 mkdir -p -- "$(dirname -- "$bag")"
 topics=(/rslidar_points /sensing/imu/imu_data /vehicle/status/velocity_status
-        /vehicle/status/steering_status /vehicle/status/control_mode /tf /tf_static /rosout)
+        /sensing/lidar/timing
+        /vehicle/status/steering_status /vehicle/status/control_mode /tf /tf_static /rosout
+        /vehicle/trailer_state /hitch_angle_raw /hitch_angle_kalman
+        /hitch/calibration_status /hitch/selected_points /hitch_visualization)
 required=("/rslidar_points sensor_msgs/msg/PointCloud2"
           "/sensing/imu/imu_data sensor_msgs/msg/Imu"
           "/vehicle/status/velocity_status agilex_msgs/msg/VelocityReport")

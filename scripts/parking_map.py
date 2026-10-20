@@ -8,6 +8,39 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt, label, binary_closing
 
 
+def reachable_floor(observed, occupied, seed, resolution, config):
+    """Keep vehicle-width connections, then restore edges within known free floor.
+
+    The erosion treats unknown cells as barriers too. Re-expansion is bounded,
+    so a large room behind a narrow doorway cannot flood back into the result.
+    This is a width filter; planners still check length, turning and trailers.
+    """
+    width = config.get("vehicle_width_m", 0.74)
+    margin = config.get("vehicle_margin_m", 0.10)
+    wall_margin = config["wall_clearance_m"]
+    if resolution <= 0 or not all(np.isfinite(v) and v >= 0 for v in (width, margin, wall_margin)):
+        raise ValueError("Floor resolution must be positive and width/clearances finite and nonnegative")
+    x, y = seed
+    if not (0 <= y < observed.shape[0] and 0 <= x < observed.shape[1]):
+        raise ValueError("Map origin is outside the floor grid")
+    wall_distance = distance_transform_edt(np.pad(~occupied, 1))[1:-1, 1:-1] * resolution
+    free = observed & ~occupied & (wall_distance >= wall_margin)
+    known_distance = distance_transform_edt(np.pad(observed & ~occupied, 1))[1:-1, 1:-1] * resolution
+    radius = width / 2 + margin
+    core = free & (known_distance >= radius)
+    components, _ = label(core)
+    component = components[y, x]
+    if not component:
+        raise ValueError(f"Map origin is not on observed floor with vehicle clearance "
+                         f"(width={width:g} m, margin={margin:g} m). "
+                         "Check ground band, mounting, self-filter and observed coverage.")
+    reachable = components == component
+    distance = distance_transform_edt(~reachable) * resolution
+    region = free & (distance <= radius + 1e-9)
+    components, _ = label(region)
+    return components == components[y, x]
+
+
 @dataclass
 class FloorMap:
     origin: np.ndarray
@@ -20,6 +53,7 @@ class FloorMap:
     config: dict
     hit_votes: np.ndarray
     free_votes: np.ndarray
+    evidence: np.ndarray | None = None
 
     def cell(self, xy):
         return np.floor((np.asarray(xy) - self.origin) / self.resolution).astype(int)
@@ -57,25 +91,26 @@ class FloorMap:
             if len(blocked):
                 cells = cells[:blocked[0]]
             observed[cells[:, 1], cells[:, 0]] = True
+        clear = observed & ~hits
         self.hit_votes += hits
-        self.free_votes += observed & ~hits
+        self.free_votes += clear
+        # Bound memory of old hits so an object that stays briefly and then
+        # leaves can be cleared by later rays. Unobserved cells never decay.
+        if self.evidence is None:
+            self.evidence = np.zeros_like(self.hit_votes, dtype=np.float32)
+        self.evidence += hits
+        self.evidence -= clear * self.config.get("hit_to_free_ratio", 0.5)
+        limit = self.config.get("wall_evidence_limit", 10.0)
+        np.clip(self.evidence, -limit, limit, out=self.evidence)
         self.observed |= observed
 
     def region(self):
         minimum = self.config.get("min_wall_observations", 3)
-        self.occupied = ((self.hit_votes >= minimum)
-                         & (self.hit_votes > self.free_votes * self.config.get("hit_to_free_ratio", 0.5)))
+        evidence = self.evidence if self.evidence is not None else self.hit_votes - (
+            self.free_votes * self.config.get("hit_to_free_ratio", 0.5))
+        self.occupied = (self.hit_votes >= minimum) & (evidence > 0)
         self.occupied |= binary_closing(self.occupied, structure=np.ones((3, 3)))
-        clearance = distance_transform_edt(~self.occupied) * self.resolution
-        free = self.observed & ~self.occupied & (clearance >= self.config["wall_clearance_m"])
-        components, _ = label(free)
-        seed = self.cell([0, 0])
-        component = components[seed[1], seed[0]]
-        if not component:
-            raise ValueError(f"Map origin is not on observed free floor: occupied={self.occupied[seed[1], seed[0]]}, "
-                             f"observed={self.observed[seed[1], seed[0]]}, clearance={clearance[seed[1], seed[0]]:.2f} m, "
-                             f"floor={self.ground:.2f} m. Check ground band, mounting and self-filter.")
-        return components == component
+        return reachable_floor(self.observed, self.occupied, self.cell([0, 0]), self.resolution, self.config)
 
     def persistent_walls(self):
         cells = self.cell(self.walls[:, :2])
@@ -86,6 +121,10 @@ def make_floor_map(points, config):
     resolution = config["grid_resolution_m"]
     if resolution <= 0:
         raise ValueError("grid_resolution_m must be positive")
+    limit = config.get("wall_evidence_limit", 10.0)
+    ratio = config.get("hit_to_free_ratio", 0.5)
+    if not np.isfinite(limit) or limit <= 0 or not np.isfinite(ratio) or ratio <= 0:
+        raise ValueError("Wall evidence limit and hit-to-free ratio must be finite and positive")
     ground = config.get("ground_z_m")
     if ground is None:
         # Dense floor returns usually form the dominant horizontal slab below
@@ -131,6 +170,10 @@ def export_parking_map(directory, floor, positions):
 
     region = floor.region()
     floor.walls = floor.persistent_walls()
+    display_margin = floor.config.get("display_wall_margin_m", 0.5)
+    if not np.isfinite(display_margin) or display_margin < 0:
+        raise ValueError("display_wall_margin_m must be finite and nonnegative")
+    display_mask = distance_transform_edt(~region) * floor.resolution <= display_margin
     height, width = region.shape
     xs = floor.origin[0] + (np.arange(width + 2) - 0.5) * floor.resolution
     ys = floor.origin[1] + (np.arange(height + 2) - 0.5) * floor.resolution
@@ -163,6 +206,9 @@ def export_parking_map(directory, floor, positions):
         ET.SubElement(way, "tag", k="area", v="yes")
     ET.indent(osm)
     directory = Path(directory)
+    # Presentation only: localization continues to use the full persistent wall cloud.
+    np.savez_compressed(directory / "display_mask.npz", mask=display_mask,
+                        origin=floor.origin, resolution=floor.resolution)
     ET.ElementTree(osm).write(directory / "lanelet2_map.osm", encoding="UTF-8", xml_declaration=True)
     (directory / "map_projector_info.yaml").write_text("projector_type: Local\n")
 
@@ -176,7 +222,9 @@ def export_parking_map(directory, floor, positions):
         resolution=floor.resolution, origin=[*map(float, floor.origin), 0.0], negate=0, occupied_thresh=0.65, free_thresh=0.196)))
 
     fig, ax = plt.subplots(figsize=(9, 10))
-    walls = floor.walls[::max(1, len(floor.walls) // 60000)]
+    cells = floor.cell(floor.walls[:, :2])
+    walls = floor.walls[display_mask[cells[:, 1], cells[:, 0]]]
+    walls = walls[::max(1, len(walls) // 60000)]
     ax.fill(outer[:, 0], outer[:, 1], facecolor="tab:green", alpha=0.25)
     ax.plot(outer[:, 0], outer[:, 1], color="tab:green", linewidth=1.2)
     for hole in holes:
@@ -199,7 +247,7 @@ def export_parking_map(directory, floor, positions):
                Line2D([], [], color="tab:blue", linestyle="--", label="fused recorded path"),
                Line2D([], [], color="red", marker="o", linestyle="", label="start (map origin)")]
     ax.legend(handles=handles, fontsize=8, loc="upper right")
-    ax.set(xlabel="x (m)", ylabel="y (m)", title=f"Recorded map: green floor ≥ {floor.config['wall_clearance_m']:g} m from walls")
+    ax.set(xlabel="x (m)", ylabel="y (m)", title="Recorded map: reachable floor, vehicle-width passages")
     ax.set_aspect("equal")
     ax.grid(alpha=0.25)
     fig.tight_layout()
@@ -207,5 +255,9 @@ def export_parking_map(directory, floor, positions):
     fig.savefig(directory / "preview.svg")
     plt.close(fig)
     return dict(free_area_m2=float(region.sum() * floor.resolution ** 2), ground_z_m=floor.ground,
-                wall_band_m=list(floor.wall_band), obstacle_regions=len(holes), drivable_source="observed rays, wall clearance, start-connected floor",
+                wall_band_m=list(floor.wall_band), obstacle_regions=len(holes),
+                vehicle_width_m=floor.config.get("vehicle_width_m", 0.74),
+                vehicle_margin_m=floor.config.get("vehicle_margin_m", 0.10),
+                display_wall_margin_m=display_margin,
+                drivable_source="observed rays, wall clearance, vehicle-width start-connected floor with bounded edge restoration",
                 unobserved_is_drivable=False, review_required=True)

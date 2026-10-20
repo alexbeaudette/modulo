@@ -32,7 +32,7 @@ copy of the model under `goal/` that the viz node places at the goal
 
 | Topic | Type | Publisher | Main subscribers |
 |---|---|---|---|
-| `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | RViz "2D Goal Pose" | planner |
+| `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | App/RViz goal tool; session manager replay on Engage | planner, session manager, viz |
 | `/initialpose` | `geometry_msgs/PoseWithCovarianceStamped` | RViz "2D Pose Estimate" | localization, sim |
 | `/planning/hybrid_astar/trajectory` | `truck_hybrid_astar/Trajectory` (latched) | truck Hybrid A* | `truck_mpc` |
 | `/planning/hybrid_astar/path` | `nav_msgs/Path` (latched) | truck Hybrid A* | viz (relays to `/viz/truck_reference`) |
@@ -45,6 +45,7 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/vehicle/status/control_mode` | `agilex_msgs/ControlModeReport` | vehicle node, sim | (monitoring) |
 | `/vehicle/trailer_state` | `agilex_msgs/TrailerState` | lidar hitch-angle node, sim | MPC, planner, localization, viz |
 | `/rslidar_points` | `sensor_msgs/PointCloud2`, frame `lidar`, best-effort (sensor-data QoS) | rslidar_sdk | localization, hitch-angle node |
+| `/sensing/lidar/timing` | `std_msgs/String` JSON: `stamp_ns`, `arrival_gap_s`, `stamp_gap_s`, `age_s`, `points`; first intervals and age for a missing stamp are null | GUI session manager | experiment recorder |
 | `/sensing/imu/imu_data` | `sensor_msgs/Imu`, frame `imu_link` | WT905 IMU node | localization |
 | `/localization/kinematic_state` | `nav_msgs/Odometry`, frame `map`, child `base_link`, twist in `base_link` | localization, sim | planner, controllers, viz |
 | `/localization/scan_matching/aligned_cloud` | `sensor_msgs/PointCloud2`, frame `map` | localization | RViz |
@@ -65,8 +66,31 @@ Service: `/agilex/session/command` (`agilex_msgs/SessionCommand`) configures,
 starts, engages, disengages and stops the GUI's session, and starts or stops
 its recording. Commands return at once; progress appears on the status topic.
 
+The manager retains the latest goal across feedback stops and Disengage. On
+Engage, it waits for the planner subscription and fresh feedback, then resends
+that pose with a new stamp so the restarted planner plans from the current state.
+`/agilex/session/clear_goal` (`std_srvs/Trigger`), called by the app's **Clear map**
+button, clears this saved goal and any pending replay. It does not stop current
+motion; Disengage and the feedback watchdog remain the motion-stop controls.
+
 Latched = `TRANSIENT_LOCAL` durability. A subscriber to a latched topic must
 also use `TRANSIENT_LOCAL`, or it silently never connects.
+
+While the GUI session manager is running, each received LiDAR scan produces a
+timing sample. Receive or scan-stamp gaps over 0.3 s and non-increasing scan
+stamps produce a warning when the next scan arrives. Experiment recordings
+include these samples and hitch raw/filtered angles and calibration status;
+raw LiDAR remains in sensor recordings. The motion watchdog still stops on
+feedback older than 0.5 s, including an outage that never recovers.
+
+With dimension priors enabled, the hitch estimator fits finite front and side
+faces about the known physical hinge, using LiDAR mounting and trailer dimensions.
+This distinguishes a short visible corner from its diagonal beyond 45°.
+The legacy free-rectangle fit uses heading continuity when priors are disabled.
+Rejected fits remain visible on `/hitch_angle_raw` and calibration status, but
+do not refresh `/vehicle/trailer_state`; calibration status has a null filtered
+angle in this case. Rejected measurements cancel angular-velocity extrapolation.
+Out-of-range estimates are withheld rather than clamped to a plausible angle.
 
 ## Conventions
 
@@ -84,16 +108,17 @@ also use `TRANSIENT_LOCAL`, or it silently never connects.
 
 | Quantity | Value | Used by |
 |---|---|---|
-| Truck wheelbase | 0.70 m | CAN interface, simulator, `truck_mpc`, trailer MPC `L1`, planner `l1` |
-| Truck body | length 1.15 m, width 0.74 m; front/rear overhang 0.30/0.15 m | planner collision checking |
-| Rear axle → hitch (hitch is behind) | 0.20 m | MPC `L1c`, planner `l1c`, sim |
+| Truck wheelbase | 0.65 m | CAN interface, simulator, `truck_mpc`, trailer MPC `L1`, planner `l1` |
+| Truck body | length 1.10 m, width 0.74 m; front/rear overhang 0.30/0.15 m | planner collision checking |
+| Rear axle → hitch (hitch is behind) | 0.28 m | MPC `L1c`, planner `l1c`, sim |
 | Hitch → trailer rear axle | 2.75 m | MPC `L2`, planner `l2`, sim |
-| Trailer body | front overhang 0.39 m, rear overhang 0.51 m, width 0.62 m | hitch-angle filter, localization, viz, vehicle model |
+| Trailer body | front overhang 0.395 m, rear overhang 0.51 m, width 0.62 m | hitch-angle filter, localization, viz, vehicle model |
 
-The original CAN steering calibration uses a 0.65 m reference bicycle solely
-to preserve the measured curvature: model steering = atan((0.70 / 0.65) ×
-tan(raw × 0.657 / 1000)). Feedback and commands use inverse conversions;
-`heading_rate` and all vehicle kinematics use the shared 0.70 m wheelbase.
+The CAN steering calibration and measured truck wheelbase both use 0.65 m,
+so model steering = raw × 0.657 / 1000. Feedback and commands use inverse
+conversions; `heading_rate` and all vehicle kinematics use the shared
+0.65 m wheelbase. The protocol retains its curvature conversion for explicit
+wheelbase overrides.
 
 ## Truck-only MPC command adapter
 

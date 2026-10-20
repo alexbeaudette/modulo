@@ -36,11 +36,15 @@ fusion:
 parking:
   grid_resolution_m: 0.10
   wall_clearance_m: 0.20
+  vehicle_width_m: 0.74      # truck body; planners still check the complete footprint/trailer
+  vehicle_margin_m: 0.10    # each side; excludes connections narrower than ~0.94 m
+  display_wall_margin_m: 0.50 # show only walls this close to the retained floor
   ground_z_m: null           # estimate dominant floor height, recorded in metadata
   wall_min_height_m: 0.25
-  wall_max_height_m: 2.0
+  wall_max_height_m: 1.5
   min_wall_points_per_cell: 1
   min_wall_observations: 3
   hit_to_free_ratio: 0.5      # repeated free observations can clear transient objects
+  wall_evidence_limit: 10.0  # cap old evidence; later clear rays can remove a person who left
   ray_bins: 360
   max_observed_range_m: 20.0

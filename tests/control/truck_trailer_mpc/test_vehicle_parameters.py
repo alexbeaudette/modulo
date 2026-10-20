@@ -6,8 +6,8 @@ from truck_trailer_mpc.core import TruckTrailerMpcConfig, load_controller_config
 
 
 def assert_shared_vehicle_parameters(config):
-    assert config.geom.L1 == pytest.approx(0.70)
-    assert config.geom.L1c == pytest.approx(0.20)
+    assert config.geom.L1 == pytest.approx(0.65)
+    assert config.geom.L1c == pytest.approx(0.28)
     assert config.geom.L2 == pytest.approx(2.75)
     assert config.umin == pytest.approx(-0.436332)
     assert config.umax == pytest.approx(0.436332)

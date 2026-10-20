@@ -2,17 +2,22 @@
   ros__parameters:
     # Point-cloud ROI in the LiDAR frame. Tune these to keep the green box on the
     # visible trailer front/side faces.
-    roi_x_min: -4.0
-    roi_x_max: -1.5
-    roi_y_half: 0.9
-    roi_z_min: -0.3
-    roi_z_max: 2.5
+    # Front face is approximately -0.705 m from LiDAR with the configured mounting.
+    roi_x_min: -1.2
+    roi_x_max: -0.35
+    roi_y_half: 0.65
+    roi_z_min: -0.1
+    roi_z_max: 0.7
     roi_max_y_shift: 1.2
 
     # Geometry priors matched to
     # agilex_truck_trailer_freespace_planner/config/truck_trailer_freespace_planner.param.yaml.
-    tractor_base2hinge: 0.20
-    trailer_front_oh: 0.39
+    tractor_base2hinge: 0.28
+    # LiDAR mounting in base_link, matching agilex.launch.py. The estimator
+    # uses these to anchor the trailer faces at the physical hinge.
+    lidar_x: 0.82
+    lidar_y: 0.0
+    trailer_front_oh: 0.395
     trailer_wheel_base: 2.75
     trailer_rear_oh: 0.51
     trailer_width: 0.62

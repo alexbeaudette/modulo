@@ -62,9 +62,9 @@
     # (only when /vehicle/trailer_state is fresh). Geometry as in docs/interfaces.md.
     trailer_filter_enabled: true
     trailer_state_timeout_s: 1.0
-    hitch_offset_m: 0.20          # rear axle -> hitch, hitch behind
+    hitch_offset_m: 0.28          # rear axle -> hitch, hitch behind
     trailer_wheelbase_m: 2.75     # hitch -> trailer rear axle
-    trailer_front_overhang_m: 0.39  # trailer body ahead of the hitch
+    trailer_front_overhang_m: 0.395  # trailer body ahead of the hitch
     trailer_rear_overhang_m: 0.51   # trailer body behind its rear axle
     trailer_width_m: 0.62
     trailer_filter_margin_m: 0.15

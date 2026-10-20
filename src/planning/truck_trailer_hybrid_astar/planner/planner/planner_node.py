@@ -29,7 +29,7 @@ there is no measured trailer pose to plan from. Derive the trailer reference
 geometrically from the truck reference using the same geometry the controller
 uses, which is vendored in
 ``truck_trailer_mpc/config/core/vehicle.yaml``
-(``L1=0.70``, ``L1c=0.20``, ``L2=2.75`` m). :func:`trailer_pose_behind_truck`
+(``L1=0.65``, ``L1c=0.28``, ``L2=2.75`` m). :func:`trailer_pose_behind_truck`
 below does that for the steady-state (hitch-aligned) case, which is the right
 starting point for a geometric planner; a planner that reasons about
 articulation transients should compute its own trailer poses.
@@ -46,8 +46,8 @@ from .reference_publisher import ReferencePoint, publish_pair, reference_qos
 
 # Truck-trailer geometry, mirroring config/core/vehicle.yaml. Kept
 # here as defaults only; override via ROS params if the trailer is swapped.
-DEFAULT_L1 = 0.70   # truck wheelbase [m]
-DEFAULT_L1C = 0.20  # truck rear axle -> hitch, positive rearward [m]
+DEFAULT_L1 = 0.65   # truck wheelbase [m]
+DEFAULT_L1C = 0.28  # truck rear axle -> hitch, positive rearward [m]
 DEFAULT_L2 = 2.75   # hitch -> trailer rear axle [m]
 
 

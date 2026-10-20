@@ -271,6 +271,9 @@ def test_vehicle_geometry_matches_planner_and_mpc():
     sim = parameters("src/sim/agilex_sim/config/sim.param.yaml")
     truck = parameters("src/control/truck_mpc/config/truck_mpc.param.yaml")
     hybrid = parameters("src/planning/truck_hybrid_astar/config/truck_hybrid_astar.param.yaml")["vehicle"]
+    assert planner["l1"] == 0.65
+    assert planner["l1c"] == 0.28
+    assert planner["trailer_front_overhang"] == 0.395
     assert hybrid["wheelbase"] == truck["wheel_base"]
     assert hybrid["length"] == pytest.approx(planner["l1"] + planner["truck_front_overhang"] + planner["truck_rear_overhang"])
     assert hybrid["width"] == planner["truck_width"]
@@ -299,6 +302,14 @@ def test_vehicle_geometry_matches_planner_and_mpc():
         assert source["trailer_front_overhang"] == planner["trailer_front_overhang"]
         assert source["trailer_rear_overhang"] == planner["trailer_rear_overhang"]
         assert source["trailer_width"] == planner["trailer_width"]
+    localization = parameters("src/localization/agilex_localization/config/localization.param.yaml")
+    assert localization["hitch_offset_m"] == planner["l1c"]
+    assert localization["trailer_front_overhang_m"] == planner["trailer_front_overhang"]
+    for name in ("lidar_hitch_angle", "trailer_self_filter"):
+        perception = parameters(f"src/perception/lidar_hitch_angle/config/{name}.param.yaml")
+        assert perception["tractor_base2hinge"] == planner["l1c"]
+        assert perception["trailer_front_oh"] == planner["trailer_front_overhang"]
+        assert perception["trailer_wheel_base"] == planner["l2"]
 
 
 @pytest.mark.parametrize('trailer,package', [(False, 'truck_hybrid_astar'), (True, 'planner')])

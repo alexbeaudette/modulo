@@ -11,7 +11,7 @@ The line is built in *trailer* coordinates and the truck reference is derived
 from it, not the other way round. The controller tracks the trailer rear axle
 (``trajectory_tracking_point: trailer_rear_axle``) and projects the measured
 trailer pose onto the trailer path, so a line that starts at the truck's
-position would start roughly L1c+L2 = 2.95 m ahead of the trailer and the
+position would start roughly L1c+L2 = 3.03 m ahead of the trailer and the
 projection would sit pinned at the first point. Starting the line
 ``start_margin_m`` behind the trailer's current pose, along the travel
 direction, gives the projection somewhere real to land.

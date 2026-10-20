@@ -60,6 +60,30 @@ def raster(points, resolution=RASTER):
     return image, (float(low[0]), float(low[1]), size[0] * resolution, size[1] * resolution)
 
 
+def display_points(points, display_mask):
+    """Crop only the displayed cloud; the ROS localization cloud is untouched."""
+    if display_mask is None:
+        return points
+    mask, origin, resolution = display_mask
+    cells = np.floor((points[:, :2] - origin) / resolution).astype(np.int64)
+    valid = ((cells[:, 0] >= 0) & (cells[:, 0] < mask.shape[1])
+             & (cells[:, 1] >= 0) & (cells[:, 1] < mask.shape[0]))
+    indexes = np.flatnonzero(valid)
+    return points[indexes[mask[cells[indexes, 1], cells[indexes, 0]]]]
+
+
+def load_display_mask(path):
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            mask, origin, resolution = data["mask"], data["origin"], float(data["resolution"])
+        if (mask.ndim == 2 and mask.dtype == bool and origin.shape == (2,)
+                and np.all(np.isfinite(origin)) and np.isfinite(resolution) and resolution > 0):
+            return mask, origin, resolution
+    except (OSError, ValueError, KeyError):
+        pass  # Older maps have no presentation mask.
+    return None
+
+
 def qimage(rgba):
     height, width = rgba.shape[:2]
     return QtGui.QImage(np.ascontiguousarray(rgba).tobytes(), width, height, 4 * width,
@@ -109,6 +133,7 @@ class MapView(QtWidgets.QWidget):
         self.trailer = True
         self.show_vehicle = True
         self.show_goal = False
+        self.hitch_calibration = False
         self.frame = "map"               # base_link while recording: the scan around the vehicle, no map yet
         self.layers = dict.fromkeys(LAYERS, True)
         self.tool = ""
@@ -118,6 +143,7 @@ class MapView(QtWidgets.QWidget):
         self._map_version = -1
         self._map_image = self._map_rect = None
         self._lanelet_name = None
+        self._display_mask = None
         self._ways = []
         self._framed = False
         self.setMouseTracking(True)
@@ -129,6 +155,12 @@ class MapView(QtWidgets.QWidget):
     def set_layer(self, name, on):
         self.layers[name] = on
         self.update()
+
+    def clear_map(self):
+        self.bridge.clear_map()
+        self.show_goal = False
+        self._anchor = self._cursor = None
+        self.set_tool("")
 
     def set_follow(self, on):
         if on != self.follow:
@@ -151,8 +183,8 @@ class MapView(QtWidgets.QWidget):
         self.frame = frame
         self.set_follow(False)
         if frame == "base_link":
-            self.center = np.array([0.4, 0.0])
-            self.scale = max(self.width(), 400) / SCAN_WIDTH
+            self.center = np.array([-1.0, 0.0] if self.hitch_calibration else [0.4, 0.0])
+            self.scale = max(self.width(), 400) / (5.0 if self.hitch_calibration else SCAN_WIDTH)
         self.update()
 
     def frame_vehicle(self):
@@ -181,21 +213,26 @@ class MapView(QtWidgets.QWidget):
     def refresh(self, map_name=None):
         """Pick up new map data and models, move with the vehicle, and repaint."""
         bridge = self.bridge
-        if bridge.map_version != self._map_version and bridge.map_cloud is not None:
-            self._map_version = bridge.map_version
-            image, self._map_rect = raster(bridge.map_cloud[1])
-            self._map_image = qimage(image)
         if map_name and map_name != self._lanelet_name:
             self._lanelet_name = map_name
             self._framed = False  # fit the newly chosen map
             self._ways = []
             maps = Path(os.environ.get("AGILEX_MAPS") or Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")
             path = (Path(map_name) if Path(map_name).is_absolute() else maps / map_name) / "lanelet2_map.osm"
+            self._display_mask = load_display_mask(path.parent / "display_mask.npz")
+            self._map_version = -1  # re-crop even when only the selected map changed
             if path.is_file():
                 try:
                     self._ways = lanelet_ways(path)
                 except (ET.ParseError, KeyError, ValueError):
                     self._ways = []
+        if bridge.map_version != self._map_version and bridge.map_cloud is not None:
+            self._map_version = bridge.map_version
+            points = display_points(bridge.map_cloud[1], self._display_mask)
+            self._map_image = self._map_rect = None
+            if len(points):
+                image, self._map_rect = raster(points)
+                self._map_image = qimage(image)
         for role, urdf in bridge.descriptions.items():
             if urdf and (role not in self._models or self._models[role][0] != urdf):
                 try:
@@ -245,12 +282,15 @@ class MapView(QtWidgets.QWidget):
             self._vehicle_marker(painter)
         else:
             self._map_layers(painter)
+        if self.hitch_calibration:
+            self._hitch_detection(painter)
         self._tool_arrow(painter)
         painter.resetTransform()
         self._overlay(painter)
         painter.end()
 
     def _map_layers(self, painter):
+        overlays = getattr(self.bridge, 'pose_overlays_visible', True)
         if self.layers["Map"]:
             self._lanelets(painter, areas=True)
             if self._map_image is not None:
@@ -258,19 +298,19 @@ class MapView(QtWidgets.QWidget):
                 painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
                 painter.drawImage(QtCore.QRectF(x, y, w, h), self._map_image)
             self._lanelets(painter, areas=False)
-        if self.layers["Paths"]:
+        if self.layers["Paths"] and overlays:
             self._path(painter, "trailer", theme.TRAILER, 3.0)
             self._path(painter, "planned", theme.ACCENT, 3.0)
-        if self.layers["Debug"]:
+        if self.layers["Debug"] and overlays:
             self._markers(painter, DEBUG_TOPICS)
         if self.layers["LiDAR"]:
             self._lidar(painter)
-        if self.layers["Goal"] and self.show_goal:
+        if self.layers["Goal"] and self.show_goal and overlays:
             self._model(painter, "goal", "goal/", alpha=0.35)
         if self.layers["Vehicle"] and self.show_vehicle:
             self._model(painter, "vehicle", "", alpha=1.0)
             self._markers(painter, ("/viz/vehicle",))
-        if self.layers["MPC"]:
+        if self.layers["MPC"] and overlays:
             self._path(painter, "prediction", theme.PREDICTION, 4.0)
 
     def _grid(self, painter, low, high):
@@ -323,6 +363,27 @@ class MapView(QtWidgets.QWidget):
         painter.drawPolygon(polygon([(1.0, 0.0), (-0.15, 0.37), (0.1, 0.0), (-0.15, -0.37)]))
         painter.setBrush(QtCore.Qt.NoBrush)
 
+    def _hitch_detection(self, painter):
+        latest = getattr(self.bridge, 'hitch_points', None)
+        if latest is None or not latest.fresh(0.5):
+            return
+        frame, points = latest.value
+        transform = self.bridge.transform(self.frame, frame)
+        if transform is None:
+            return
+        xy = points @ transform[:2, :3].T + transform[:2, 3]
+        painter.setPen(pen(theme.GOOD, 4.0))
+        painter.drawPoints(polygon(xy))
+        status = getattr(self.bridge, 'hitch_calibration', None)
+        if status is not None and status.fresh(0.5) and status.value.get('roi_bounds'):
+            x0, x1, y0, y1, z0, z1 = status.value['roi_bounds']
+            corners = np.array([[x0, y0, (z0 + z1) / 2], [x1, y0, (z0 + z1) / 2],
+                                [x1, y1, (z0 + z1) / 2], [x0, y1, (z0 + z1) / 2]])
+            outline = corners @ transform[:2, :3].T + transform[:2, 3]
+            painter.setPen(pen(theme.GOOD, 1.5, style=QtCore.Qt.DashLine))
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawPolygon(polygon(outline))
+
     def _model(self, painter, role, prefix, alpha):
         entry = self._models.get(role)
         if entry is None:
@@ -348,7 +409,7 @@ class MapView(QtWidgets.QWidget):
             if topic not in topics:
                 continue
             frame = marker.header.frame_id or "map"
-            transform = np.eye(4) if frame == "map" else self.bridge.transform("map", frame)
+            transform = np.eye(4) if frame == self.frame else self.bridge.transform(self.frame, frame)
             if transform is None:
                 continue
             transform = transform @ pose_matrix(marker.pose)
@@ -414,7 +475,14 @@ class MapView(QtWidgets.QWidget):
             painter.setPen(theme.color(theme.TEXT))
             painter.drawText(QtCore.QRectF(0, 12, self.width(), 24), QtCore.Qt.AlignHCenter, text)
         hint = ""
-        if self.frame != "map":
+        if self.hitch_calibration:
+            painter.setPen(theme.color(theme.MUTED))
+            painter.drawText(QtCore.QRectF(0, 12, self.width(), 24), QtCore.Qt.AlignHCenter,
+                             "Hitch calibration: green points = trailer detection; dashed box = detection region.")
+            selected = getattr(self.bridge, 'hitch_points', None)
+            if selected is None or not selected.fresh(0.5):
+                hint = "Waiting for trailer detection…"
+        elif self.frame != "map":
             painter.setPen(theme.color(theme.MUTED))
             painter.drawText(QtCore.QRectF(0, 12, self.width(), 24), QtCore.Qt.AlignHCenter,
                              "Live LiDAR around the vehicle. The map is made from the recording afterwards.")

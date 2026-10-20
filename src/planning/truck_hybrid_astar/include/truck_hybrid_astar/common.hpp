@@ -83,9 +83,9 @@ struct Path
 
 struct VehicleParams
 {
-  double wheelbase{0.70};      // [m] rear axle -> front axle (shared stack model)
+  double wheelbase{0.65};      // [m] rear axle -> front axle (shared stack model)
   double max_steer{0.38};      // [rad] steering the planner may use (physical lock 0.42)
-  double length{1.15};         // [m] body length
+  double length{1.10};         // [m] body length
   double width{0.74};         // [m] body width
   double rear_overhang{0.15};  // [m] rear axle -> rear bumper
 

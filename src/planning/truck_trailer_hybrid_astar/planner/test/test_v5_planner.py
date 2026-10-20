@@ -79,7 +79,7 @@ def test_raster_free_space_bays_and_occupancy():
 def test_signed_hitch_geometry_accepts_rear_hitch_only_nonzero():
     geometry = RobotGeometry().planner_geometry()
     assert isinstance(geometry, SignedHitchGeometry)
-    assert geometry.hitch_offset == pytest.approx(-0.20)
+    assert geometry.hitch_offset == pytest.approx(-0.28)
     with pytest.raises(ValueError):
         replace(geometry, hitch_offset=0.0)
     with pytest.raises(ValueError):
@@ -114,7 +114,7 @@ def test_rear_hitch_kinematics_match_rigid_body_model():
     assert planned.y1 == pytest.approx(y1, abs=1e-4)
     assert planned.psi2 == pytest.approx(p2, abs=1e-4)
     x2, y2 = trailer_rear_axle_position(planned, geometry)
-    hitch = (planned.x1 - 0.20 * math.cos(planned.psi1), planned.y1 - 0.20 * math.sin(planned.psi1))
+    hitch = (planned.x1 - 0.28 * math.cos(planned.psi1), planned.y1 - 0.28 * math.sin(planned.psi1))
     assert math.hypot(x2 - hitch[0], y2 - hitch[1]) == pytest.approx(robot.trailer_wheelbase)
 
 

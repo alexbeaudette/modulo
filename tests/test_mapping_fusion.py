@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from mapping_fusion import Samples, decode_legacy_frame, fuse_trajectory, preintegrate
-from parking_map import make_floor_map, export_parking_map
+from parking_map import make_floor_map, export_parking_map, reachable_floor
 
 CONFIG = yaml.safe_load((ROOT / "scripts/mapping.yaml").read_text())
 
@@ -96,6 +96,9 @@ def test_green_region_excludes_walls_and_unknown_and_v5_reads_it(tmp_path):
     assert not point_in_polygon(2.5, 2.5, yard.drivable[0])
     assert report["unobserved_is_drivable"] is False
     assert (tmp_path / "preview.png").is_file() and (tmp_path / "occupancy.pgm").is_file()
+    with np.load(tmp_path / "display_mask.npz") as data:
+        assert np.all(data["mask"][region])
+        assert not data["mask"][0, 0]
 
 
 def test_repeated_free_scans_clear_a_transient_obstacle():
@@ -112,3 +115,55 @@ def test_repeated_free_scans_clear_a_transient_obstacle():
     origin = floor.cell([0, 0])
     assert not floor.occupied[origin[1], origin[0]]
     assert region[origin[1], origin[0]]
+
+
+def test_later_clear_rays_remove_a_longer_transient_without_erasing_unseen_walls():
+    q = np.linspace(-2, 2, 200)
+    walls = np.vstack([np.column_stack([q, np.full_like(q, side), np.full_like(q, 0.8)]) for side in (-2, 2)]
+                      + [np.column_stack([np.full_like(q, side), q, np.full_like(q, 0.8)]) for side in (-2, 2)])
+    transient = np.array([[0., 0., 0.8]])
+    floor = make_floor_map(np.vstack([walls, transient]), dict(CONFIG['parking'], ground_z_m=0.0))
+    for _ in range(60):
+        floor.observe(np.array([-1., 0.]), np.vstack([walls, transient]))
+    for _ in range(25):
+        floor.observe(np.array([-1., 0.]), walls)
+    region = floor.region()
+    x, y = floor.cell([0., 0.])
+    assert floor.hit_votes[y, x] > floor.free_votes[y, x] * CONFIG['parking']['hit_to_free_ratio']
+    assert not floor.occupied[y, x] and region[y, x]
+    x, y = floor.cell([-2., 0.])
+    assert floor.occupied[y, x]
+    # Scans with no endpoints provide no evidence that old walls disappeared.
+    evidence = floor.evidence.copy()
+    floor.observe(np.array([-1., 0.]), np.empty((0, 3)))
+    np.testing.assert_array_equal(floor.evidence, evidence)
+
+
+def test_vehicle_width_removes_narrow_branch_and_room_behind_narrow_door():
+    observed = np.zeros((100, 120), dtype=bool)
+    observed[30:60, 5:65] = True  # 3 m wide main corridor
+    observed[5:30, 25:31] = True  # 0.6 m branch
+    observed[41:47, 65:85] = True  # 0.6 m doorway
+    observed[25:65, 85:115] = True  # large room behind narrow doorway
+    occupied = np.zeros_like(observed)
+    occupied[40:46, 40:46] = True  # an obstacle must survive edge restoration
+    region = reachable_floor(observed, occupied, [15, 45], 0.1, CONFIG["parking"])
+    assert region[32, 15] and region[57, 15]  # edges restored, no wholesale shrinking
+    assert not region[10, 28]
+    assert not region[44, 100]
+    assert not np.any(region & ~observed) and not np.any(region & occupied)
+    # A genuinely wide connection retains the side room.
+    observed[37:52, 65:85] = True
+    wide = reachable_floor(observed, occupied, [15, 45], 0.1, CONFIG["parking"])
+    assert wide[44, 100]
+
+
+def test_unknown_slit_is_a_barrier_and_origin_needs_clearance():
+    observed = np.ones((40, 80), dtype=bool)
+    observed[:, 40] = False
+    region = reachable_floor(observed, np.zeros_like(observed), [20, 20], 0.1, CONFIG["parking"])
+    assert not region[:, 41:].any()
+    with pytest.raises(ValueError, match="vehicle clearance"):
+        reachable_floor(observed, np.zeros_like(observed), [1, 1], 0.1, CONFIG["parking"])
+    with pytest.raises(ValueError, match="outside"):
+        reachable_floor(observed, np.zeros_like(observed), [-1, 1], 0.1, CONFIG["parking"])

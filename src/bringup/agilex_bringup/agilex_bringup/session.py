@@ -29,6 +29,7 @@ RECORD_TOPICS = (
     "/localization/kinematic_state", "/localization/scan_matching/score",
     "/vehicle/status/velocity_status", "/vehicle/status/steering_status",
     "/vehicle/status/control_mode", "/vehicle/trailer_state", "/sensing/imu/imu_data",
+    "/sensing/lidar/timing", "/hitch/calibration_status", "/hitch_angle_raw", "/hitch_angle_kalman",
     "/initialpose", "/planning/mission_planning/goal",
     "/planning/planner/trajectory", "/planning/planner/trailer_path", "/planner/status",
     "/planning/hybrid_astar/trajectory", "/planning/hybrid_astar/path", "/planning/hybrid_astar/status",
@@ -246,7 +247,7 @@ class Session:
         name = artifact_name(name)
         if name and (bag_root(self.root) / name).exists():
             raise RuntimeError(f"Recording {name} already exists; choose a new name")
-        self.start(config, SENSOR_COMPONENTS)
+        self.start(config, (*SENSOR_COMPONENTS, *(("hitch",) if config.trailer else ())))
         self.sensor_recording = True
         try:
             self.start_recording(name)

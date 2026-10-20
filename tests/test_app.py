@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/gui/agilex_app"))
 pytest.importorskip("scipy")
 qt = pytest.importorskip("agilex_app.qt")
-from agilex_app.map_view import MapView, lanelet_ways, raster  # noqa: E402
+from agilex_app.map_view import MapView, lanelet_ways, raster, display_points, load_display_mask  # noqa: E402
 from agilex_app.model import VehicleModel, origin_matrix  # noqa: E402
-from agilex_app.ros import Latest  # noqa: E402
+from agilex_app.ros import Latest, RosBridge  # noqa: E402
 
 QtCore, QtWidgets = qt.QtCore, qt.QtWidgets
 
@@ -57,6 +57,9 @@ def kinematics(urdf, positions=None):
 class FakeBridge:
     """What the window reads from RosBridge, without ROS."""
 
+    clear_map = RosBridge.clear_map
+    _clear_overlays = RosBridge._clear_overlays
+
     def __init__(self):
         self.status, self.odometry, self.steering, self.hitch = Latest(), Latest(), Latest(), Latest()
         self.control_mode, self.command, self.lidar = Latest(), Latest(), Latest()
@@ -78,14 +81,57 @@ class FakeBridge:
         self.poses.append((goal, x, y, yaw))
 
 
+def test_clear_map_removes_old_overlays_and_keeps_live_vehicle_and_map(app, monkeypatch):
+    from agilex_app.panel import Panel
+    bridge = FakeBridge()
+    bridge.clear_map = lambda: RosBridge.clear_map(bridge)
+    cleared = []
+    bridge._clear_goal_client = SimpleNamespace(service_is_ready=lambda: True,
+                                               call_async=cleared.append)
+    bridge.goal, bridge.goal_sent = (1., 2., 0.), True
+    bridge.paths['planned'].set(np.array([[0., 0.], [1., 2.]]))
+    bridge.markers = {('/planner/markers', 'pose', 0): object(),
+                      ('/viz/vehicle', 'live', 0): object()}
+    bridge.map_cloud = ('map', np.array([[0., 0., 0.]]))
+    bridge.odometry.set((1., 2., 0., 0.))
+    view = MapView(bridge)
+    view.show_goal = True
+    view.set_tool('goal')
+    panel = Panel(bridge, view)
+    panel.clear_map.click()
+    assert bridge.goal is None and not bridge.goal_sent
+    assert len(cleared) == 1
+    assert not view.show_goal and view.tool == ''
+    assert all(path.value is None for path in bridge.paths.values())
+    assert list(bridge.markers) == [('/viz/vehicle', 'live', 0)]
+    assert bridge.map_cloud is not None and bridge.odometry.fresh(1.)
+    assert not bridge.sent and not bridge.poses
+    # Periodic controller/planner output must not bring old poses back.
+    bridge.paths['planned'].set(np.array([[0., 0.], [1., 2.]]))
+    drawn = []
+    monkeypatch.setattr(view, '_path', lambda *args: drawn.append('path'))
+    monkeypatch.setattr(view, '_markers', lambda painter, topics: drawn.extend(topics))
+    view.grab()
+    assert 'path' not in drawn and '/planner/markers' not in drawn
+    # A new goal starts a clean display and restores future overlays.
+    pose = SimpleNamespace(position=SimpleNamespace(x=3., y=4.),
+                           orientation=SimpleNamespace(x=0., y=0., z=0., w=1.))
+    RosBridge._goal(bridge, SimpleNamespace(pose=pose))
+    assert bridge.goal_sent and bridge.pose_overlays_visible
+    assert bridge.paths['planned'].value is None
+    assert len(cleared) == 1  # a new goal must not clear the manager's saved goal
+    panel.close()
+    view.close()
+
+
 def test_model_outlines_match_the_stack_geometry_and_steer(urdf):
     model = VehicleModel(urdf)
     outlines = {link: outline for link, outline, _ in model.outlines(kinematics(urdf))}
     chassis = outlines["chassis"]
-    assert chassis[:, 0].min() == pytest.approx(-0.17, abs=0.02) and chassis[:, 0].max() == pytest.approx(0.87, abs=0.02)
-    assert outlines["front_left_wheel"][:, 0].mean() == pytest.approx(0.70, abs=0.01)  # the stack's wheelbase
+    assert chassis[:, 0].min() == pytest.approx(-0.16, abs=0.02) and chassis[:, 0].max() == pytest.approx(0.81, abs=0.02)
+    assert outlines["front_left_wheel"][:, 0].mean() == pytest.approx(0.65, abs=0.01)  # the stack's wheelbase
     deck = outlines["trailer"]
-    assert deck[:, 0].min() == pytest.approx(-0.20 - 2.75 - 0.51) and deck[:, 0].max() == pytest.approx(-0.20 + 0.39)
+    assert deck[:, 0].min() == pytest.approx(-0.28 - 2.75 - 0.51) and deck[:, 0].max() == pytest.approx(-0.28 + 0.395)
     steered = {link: outline for link, outline, _ in
                model.outlines(kinematics(urdf, {"front_left_steer": 0.4, "hitch": 0.3}))}
     wheel = steered["front_left_wheel"]
@@ -103,6 +149,28 @@ def test_lanelet_ways_and_map_raster():
     lit = image[image[..., 3] > 0]
     assert len(lit) == 2  # two occupied cells; the higher point of a cell sets its brightness
     assert sorted(lit[:, 0]) == [84, 200]
+
+
+def test_display_mask_crops_cloud_without_mutating_localization_data(tmp_path, app, monkeypatch):
+    points = np.array([[-0.1, 0, 1], [0.1, 0.1, 1], [1.1, 1.1, 1], [9, 9, 1]])
+    original = points.copy()
+    mask = np.array([[True, False], [False, False]])
+    path = tmp_path / "map"
+    path.mkdir()
+    np.savez_compressed(path / "display_mask.npz", mask=mask, origin=[0., 0.], resolution=1.)
+    loaded = load_display_mask(path / "display_mask.npz")
+    np.testing.assert_array_equal(display_points(points, loaded), points[1:2])
+    np.testing.assert_array_equal(points, original)
+    assert load_display_mask(path / "missing.npz") is None
+    bridge = FakeBridge()
+    bridge.map_cloud = ("map", points)
+    view = MapView(bridge)
+    view.refresh(str(path))
+    assert view._map_rect[2] < 1
+    # Selecting an older map must clear the previous map's crop.
+    view.refresh(str(tmp_path / "older"))
+    assert view._map_rect[2] > 9
+    view.close()
 
 
 def test_view_maps_pixels_to_metres_and_the_goal_tool_sends_a_pose(app):
@@ -148,6 +216,51 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     assert panel.planner_box.currentData() == "truck_hybrid_astar" and not panel.hitch_row.isVisible()
     panel.primary.click()
     assert bridge.sent[-1][0] == "START"
+
+
+def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app, monkeypatch):
+    from agilex_app.panel import Panel, IDLE, RECORDING, ENGAGED
+    bridge = FakeBridge()
+    bridge.hitch_calibration, bridge.hitch_points = Latest(), Latest()
+    calls = []
+    bridge.calibrate_hitch = lambda settings=None: calls.append(settings)
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    panel.show()
+    panel.connected, panel.state = True, IDLE
+    status = SimpleNamespace(mode='robot', trailer=True)
+    panel._show_hitch_calibration(status)
+    assert panel.hitch_calibration_card.isVisible()
+    assert not panel.hitch_zero.isEnabled()
+    monkeypatch.setattr(QtWidgets.QInputDialog, 'getText', lambda *a, **kw: ('hitch_test', True))
+    panel.hitch_start.click()
+    assert bridge.sent[-1] == ('RECORD_SENSORS', {'bag': 'hitch_test'})
+    assert panel.hitch_preview.isChecked()
+    panel.state = RECORDING
+    data = dict(ready=True, stationary=True, points=150, angle_deg=0.2, raw_deg=2., std_deg=0.1,
+                roi_x_min=-1.2, roi_x_max=-0.35, roi_y_half=0.65, roi_z_min=-0.1, roi_z_max=0.7,
+                hitch_angle_sign=-1.)
+    bridge.hitch_calibration.set(data)
+    panel._show_hitch_calibration(status)
+    assert view.hitch_calibration and panel.hitch_zero.isEnabled()
+    assert 'ready to zero' in panel.hitch_readout.text()
+    panel.hitch_zero.click()
+    assert calls == [None]
+    panel.hitch_apply.click()
+    assert calls[-1]['hitch_angle_sign'] == -1.
+    assert calls[-1]['roi_x_min'] == -1.2
+    bridge.hitch_calibration.at = -math.inf
+    panel._show_hitch_calibration(status)
+    assert not panel.hitch_zero.isEnabled()
+    bridge.hitch_calibration.set(data)
+    panel.state = ENGAGED
+    panel._show_hitch_calibration(status)
+    assert not panel.hitch_zero.isEnabled() and not panel.hitch_apply.isEnabled()
+    assert not view.hitch_calibration
+    status.trailer = False
+    panel._show_hitch_calibration(status)
+    assert not panel.hitch_calibration_card.isVisible()
+    panel.close()
 
 
 def test_sensors_card_checks_and_records_the_robot_sensors(app, monkeypatch):

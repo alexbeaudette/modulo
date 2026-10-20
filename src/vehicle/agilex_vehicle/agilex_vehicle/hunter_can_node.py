@@ -44,7 +44,7 @@ class HunterCanNode(Node):
         # wheelbase, then converted to the planner/controller bicycle model.
         self.declare_parameter("speed_scale", 1.804)
         self.declare_parameter("steer_scale", 0.657)
-        self.declare_parameter("wheel_base", 0.70)
+        self.declare_parameter("wheel_base", 0.65)
         self.declare_parameter("steering_reference_wheelbase", 0.65)
         self.declare_parameter("max_speed_mps", 0.5)
         self.declare_parameter("max_steer_raw", 640)

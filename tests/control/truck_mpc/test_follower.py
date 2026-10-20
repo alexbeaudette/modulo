@@ -10,7 +10,7 @@ from truck_mpc.reference import split_path, timed_reference
 
 @pytest.fixture
 def config():
-    return MPCConfig(wheelbase=0.70, dt=0.05, horizon=40, min_speed=-0.5, max_speed=0.5,
+    return MPCConfig(wheelbase=0.65, dt=0.05, horizon=40, min_speed=-0.5, max_speed=0.5,
                      min_acceleration=-0.5, max_acceleration=0.5,
                      max_steering=np.deg2rad(25), max_steering_rate=1.18)
 

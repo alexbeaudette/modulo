@@ -5,6 +5,7 @@ Python); the Qt thread reads them on its timers. Session commands go to the GUI
 session manager (agilex_bringup/session_node.py), exactly as the RViz panel does.
 """
 import math
+import json
 import threading
 import time
 
@@ -60,6 +61,8 @@ class RosBridge:
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import PointCloud2
         from std_msgs.msg import String
+        from std_srvs.srv import Trigger
+        from rcl_interfaces.srv import SetParametersAtomically
         from tf2_ros import Buffer, TransformListener
         from visualization_msgs.msg import MarkerArray
 
@@ -71,11 +74,15 @@ class RosBridge:
         self.odometry = Latest()       # (x, y, yaw, speed)
         self.steering = Latest()
         self.hitch = Latest()
+        self.hitch_calibration = Latest()
+        self.hitch_points = Latest()
+        self.hitch_reply = None
         self.control_mode = Latest()
         self.command = Latest()        # (speed, steering)
         self.planner_status = {}       # planner id -> latest status text
         self.goal = None               # (x, y, yaw) of the last goal
         self.goal_sent = False         # since the session started
+        self.pose_overlays_visible = True
         self.map_cloud = None          # (frame, Nx3 array)
         self.map_version = 0
         self.lidar = Latest()          # (frame, Nx3 array)
@@ -98,6 +105,9 @@ class RosBridge:
         sub(PoseStamped, "/planning/mission_planning/goal", self._goal, 1)
         sub(PointCloud2, "/map/pointcloud", self._map_cloud, latched)
         sub(PointCloud2, "/rslidar_points", self._lidar, qos_profile_sensor_data)
+        sub(PointCloud2, "/hitch/selected_points", self._hitch_points, qos_profile_sensor_data)
+        sub(String, "/hitch/calibration_status", self._hitch_calibration, 1)
+        sub(MarkerArray, "/hitch_visualization", lambda m: self._markers("/hitch_visualization", m), 1)
         sub(Path, "/viz/truck_reference", lambda m: self.paths["planned"].set(path_points(m)), latched)
         sub(Path, "/planning/planner/trailer_path", lambda m: self.paths["trailer"].set(path_points(m)), latched)
         sub(Path, "/control/predicted_path", lambda m: self.paths["prediction"].set(path_points(m)), 1)
@@ -110,6 +120,9 @@ class RosBridge:
         self.tf = Buffer()
         self._listener = TransformListener(self.tf, node)
         self._client = node.create_client(SessionCommand, "/agilex/session/command")
+        self._zero_client = node.create_client(Trigger, "/hitch/calibrate_zero")
+        self._clear_goal_client = node.create_client(Trigger, "/agilex/session/clear_goal")
+        self._hitch_parameters = node.create_client(SetParametersAtomically, "/hitch_angle_estimator/set_parameters_atomically")
         self._goal_pub = node.create_publisher(PoseStamped, "/planning/mission_planning/goal", 1)
         self._initial_pub = node.create_publisher(PoseWithCovarianceStamped, "/initialpose", 1)
         self._executor = SingleThreadedExecutor()
@@ -139,6 +152,9 @@ class RosBridge:
         self.odometry.set((p.position.x, p.position.y, yaw_of(p.orientation), msg.twist.twist.linear.x))
 
     def _goal(self, msg):
+        if not self.pose_overlays_visible:
+            self._clear_overlays()  # discard periodic old paths received while hidden
+        self.pose_overlays_visible = True
         self.goal = (msg.pose.position.x, msg.pose.position.y, yaw_of(msg.pose.orientation))
         self.goal_sent = True
 
@@ -155,6 +171,17 @@ class RosBridge:
         points = read_points_numpy(msg, field_names=("x", "y", "z"), skip_nans=True)
         stride = max(1, len(points) // MAX_LIDAR_POINTS)
         self.lidar.set((msg.header.frame_id, np.asarray(points[::stride], dtype=np.float32)))
+
+    def _hitch_points(self, msg):
+        from sensor_msgs_py.point_cloud2 import read_points_numpy
+        points = read_points_numpy(msg, field_names=("x", "y", "z"), skip_nans=True)
+        self.hitch_points.set((msg.header.frame_id, np.asarray(points, dtype=np.float32)))
+
+    def _hitch_calibration(self, msg):
+        try:
+            self.hitch_calibration.set(json.loads(msg.data))
+        except (ValueError, TypeError):
+            pass
 
     def _markers(self, topic, msg):
         markers = dict(self.markers)
@@ -180,6 +207,54 @@ class RosBridge:
             return None
 
     # ------------------------------------------------------------ commands
+
+    def clear_map(self):
+        self._clear_overlays()
+        client = getattr(self, '_clear_goal_client', None)
+        if client is not None and client.service_is_ready():
+            from std_srvs.srv import Trigger
+            client.call_async(Trigger.Request())
+
+    def _clear_overlays(self):
+        """Clear displayed pose/goal history; a new goal starts new overlays.
+
+        Never reset localization or send a replacement driving goal.
+        Periodic old paths stay hidden after clearing.
+        """
+        self.pose_overlays_visible = False
+        self.goal = None
+        self.goal_sent = False
+        self.paths = {name: Latest() for name in self.paths}
+        self.markers = {key: marker for key, marker in self.markers.items()
+                        if key[0] in ('/viz/vehicle', '/hitch_visualization')}
+
+    def calibrate_hitch(self, settings=None):
+        from std_srvs.srv import Trigger
+        from rcl_interfaces.srv import SetParametersAtomically
+        from rclpy.parameter import Parameter
+        status = self.status.value
+        if not (self.connected() and status.mode == 'robot' and status.trailer and status.state in (2, 6)):
+            self.hitch_reply = (False, 'Start a trailer sensor recording or observation session first.')
+            return
+        client = self._zero_client if settings is None else self._hitch_parameters
+        if not client.service_is_ready():
+            self.hitch_reply = (False, 'Hitch estimator is not available yet.')
+            return
+        if settings is None:
+            request = Trigger.Request()
+        else:
+            request = SetParametersAtomically.Request(parameters=[
+                Parameter(key, value=float(value)).to_parameter_msg() for key, value in settings.items()])
+        self.hitch_reply = (True, 'Saving calibration…')
+        def done(future):
+            try:
+                response = future.result()
+                self.hitch_reply = ((response.success, response.message) if settings is None else
+                                    (response.result.successful, 'Settings saved. Set straight / zero again.' if response.result.successful
+                                     else response.result.reason))
+            except Exception as error:
+                self.hitch_reply = (False, str(error))
+        client.call_async(request).add_done_callback(done)
 
     def send(self, command, **fields):
         request = self.Command.Request(command=getattr(self.Command.Request, command), **fields)

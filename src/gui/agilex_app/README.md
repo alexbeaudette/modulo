@@ -12,13 +12,66 @@ same commands, feedback watchdog, recording and logs, and closing the window
 stops the session. Run alone (`python3 -m agilex_app`), the window shows the
 vehicle and dashboard of a session started elsewhere.
 
+**Clear map** in **Pose and goal** removes the displayed goal, paths and past
+pose/debug markers, and cancels an unfinished pose drag. The map, live LiDAR
+and current vehicle stay visible. Old periodically published overlays remain
+hidden until a new goal arrives. This display action does not cancel an active
+driving goal or reset localization; use the session controls to stop driving.
+It also clears the session manager's saved goal. Feedback loss and Disengage
+retain the goal; after feedback recovers, **Engage** resends it to the restarted
+planner to plan from the current vehicle pose. Goals placed before Engage are
+saved too. You do not need to place the goal again after a watchdog stop.
+
 In Robot mode the app adds a **Sensors and mapping** card, used with no
 session running. **Check sensors** runs the manager's sensor check
-(`scripts/test_hardware.sh`). **Record rosbag** records the sensors for a map
+(`scripts/test_hardware.sh`). A leftover local LiDAR driver owned by the same
+user in the same ROS domain is stopped and restarted for a fresh check.
+**Record rosbag** records the sensors for a map
 (`scripts/record_bag.sh`), with the view showing the live LiDAR around the
 vehicle. **Make map** runs `scripts/map.sh create` on a recording.
 **Terminals** opens `scripts/watch_logs.sh`: Terminator panes following each
 part's log live.
+
+With **Robot** and **Trailer** selected, **Hitch calibration** adds:
+
+- **Start calibration recording**: starts the sensors and filtered hitch estimator,
+  records a bag, and opens a close top-down view of the detection region.
+- **Show trailer detection points**: green points are the actual LiDAR points
+  selected by the estimator; the dashed green box shows its current region,
+  including when too few points are found.
+- Live raw/calibrated angles, selected point count and stationary variation.
+- **Set straight / zero**: after physically aligning the truck and trailer,
+  hold still for 3–5 seconds. Zero requires fresh stationary CAN feedback,
+  at least 25 estimates spanning 3 seconds, and variation no greater than 2°.
+  These checks establish repeatability, not accuracy against ground truth.
+- Expand **Detection region and direction** to adjust the ROI in LiDAR-frame
+  metres or reverse the output sign. **Apply and save region** saves the settings;
+  set zero again afterwards. Calibration controls are disabled while engaged.
+
+Settings are saved atomically in `config/hitch_calibration.yaml`, ignored by Git,
+and loaded on subsequent launches. The runtime `calibration_file` parameter selects
+the path. Default ROI bounds assume the configured LiDAR mounting and trailer
+front overhang; check the selected points against the real trailer before zeroing.
+The filtered estimator uses sensor-data QoS and the same sign convention as
+the planner: hitch angle = truck heading minus trailer heading.
+The estimator fits front and side segments about the physical hitch, using the
+configured LiDAR mounting and trailer dimensions. This avoids fitting a diagonal
+across a short visible corner when articulation passes 45°. Sparse or poorly
+supported geometry withholds feedback. Five consistent fits spanning at least
+0.4 seconds can restore tracking after a gate lockout; a correction beyond 40°
+requires support from the anchored face fit. Unsupported 90° axis switches,
+missing detections and out-of-range angles still withhold feedback.
+
+Use **Stop** to flush the calibration recording and stop its sensors. Trailer
+sensor recordings include `/vehicle/trailer_state`, `/hitch_angle_raw`,
+`/hitch_angle_kalman`, `/hitch/calibration_status`, `/hitch/selected_points` and
+`/hitch_visualization`. Truck-only recordings do not start an estimator.
+Check independent measured angles on both sides before using trailer autonomy.
+
+Newly generated maps retain vehicle-width reachable floor and include a
+`display_mask.npz` file. The app crops the displayed wall cloud to that floor
+plus nearby walls before rasterizing it. Localization receives the full map
+cloud. Older maps keep their original display until regenerated under a new name.
 
 | Module | Contents |
 |---|---|

@@ -22,8 +22,8 @@ class TrailerSelfFilter(Node):
         self.declare_parameter("connected_timeout_s", 1.0)
 
         # Geometry matched to truck_trailer_freespace_planner.param.yaml.
-        self.declare_parameter("tractor_base2hinge", 0.20)
-        self.declare_parameter("trailer_front_oh", 0.39)
+        self.declare_parameter("tractor_base2hinge", 0.28)
+        self.declare_parameter("trailer_front_oh", 0.395)
         self.declare_parameter("trailer_wheel_base", 2.75)
         self.declare_parameter("trailer_rear_oh", 0.51)
         self.declare_parameter("trailer_width", 0.62)

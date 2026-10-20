@@ -172,6 +172,61 @@ def feedback(node, *names):
         node.seen[name] = time.monotonic()
 
 
+def test_lidar_timing_records_interruption_and_keeps_watchdog_freshness(manager, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from sensor_msgs.msg import PointCloud2
+    import agilex_bringup.session_node as node_module
+
+    node, _ = manager
+    published, warnings = [], []
+    node.lidar_timing_pub = SimpleNamespace(publish=published.append)
+    monkeypatch.setattr(node, "get_logger", lambda: SimpleNamespace(warning=warnings.append))
+    now = [10.0]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    cloud = PointCloud2(width=100, height=1)
+    cloud.header.stamp.sec = 10
+    node._lidar(cloud)
+    assert json.loads(published[-1].data)["arrival_gap_s"] is None
+    assert not warnings
+
+    now[0] += 0.716
+    cloud.header.stamp.nanosec = 701_000_000
+    node._lidar(cloud)
+    timing = json.loads(published[-1].data)
+    assert timing["arrival_gap_s"] == pytest.approx(0.716)
+    assert timing["stamp_gap_s"] == pytest.approx(0.701)
+    assert timing["points"] == 100
+    assert "receive gap 0.716 s" in warnings[-1]
+    assert node.fresh("LiDAR")
+
+    now[0] += 0.501
+    assert not node.fresh("LiDAR")
+    cloud.width = 0
+    node._lidar(cloud)
+    assert not node.fresh("LiDAR")
+
+
+def test_lidar_timing_detects_source_gap_even_with_regular_delivery(manager, monkeypatch):
+    from types import SimpleNamespace
+    from sensor_msgs.msg import PointCloud2
+    import agilex_bringup.session_node as node_module
+
+    node, _ = manager
+    warnings = []
+    node.lidar_timing_pub = SimpleNamespace(publish=lambda msg: None)
+    monkeypatch.setattr(node, "get_logger", lambda: SimpleNamespace(warning=warnings.append))
+    now = [10.0]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    cloud = PointCloud2(width=100, height=1)
+    cloud.header.stamp.sec = 10
+    node._lidar(cloud)
+    now[0] += 0.1
+    cloud.header.stamp.sec = 11
+    node._lidar(cloud)
+    assert "scan stamp gap 1.000 s" in warnings[-1]
+
+
 def test_manager_configures_only_while_idle_and_publishes_the_choices(manager):
     node, _ = manager
     assert node.config.map_name == "lab"  # the default map is absent: first available
@@ -300,7 +355,7 @@ def test_sensor_recording_runs_only_the_sensors_and_record_bag(tmp_path, monkeyp
     with pytest.raises(RuntimeError, match="Robot"):
         session.record_sensors(SessionConfig())
     session.record_sensors(robot_config(tmp_path))
-    assert set(session.processes) == {"tf", "can", "lidar", "imu"}
+    assert set(session.processes) == {"tf", "can", "lidar", "imu", "hitch"}
     assert all(not event[2] for event in session.events if event[0] == "start")  # CAN receive-only
     assert commands[0][0] == str(tmp_path / "scripts/record_bag.sh")
     assert Path(commands[0][1]).parent == tmp_path / "bags" and Path(commands[0][1]).name.startswith("mapping_")
@@ -465,7 +520,7 @@ def test_manager_reports_goals_and_planner_progress(manager):
     assert node.message == "Choose a setup, then Start."  # nothing running: ignored
     command(node, "START")
     node._goal(goal)
-    assert "Engage, then set the goal again" in node.message
+    assert "saved. Engage to plan" in node.message
     node._planner_status(SimpleNamespace(data="idle: waiting for a goal"))
     assert node.message.startswith("Goal")  # no planner runs before Engage
     feedback(node, "Pose", "Steering", "Hitch angle")
@@ -474,6 +529,48 @@ def test_manager_reports_goals_and_planner_progress(manager):
     assert node.message == "Goal (3.2, -1.0) received: planning…"
     node._planner_status(SimpleNamespace(data="segment 1/2 published"))
     assert node.message == "Planner: segment 1/2 published"
+
+
+def test_feedback_stop_keeps_goal_and_reengage_replans_once_planner_is_ready(manager):
+    from geometry_msgs.msg import PoseStamped
+    from std_srvs.srv import Trigger
+    node, _ = manager
+    published = []
+    node.goal_pub = SimpleNamespace(publish=published.append)
+    endpoints = []
+    node.get_subscriptions_info_by_topic = lambda topic: endpoints
+    command(node, 'START')
+    goal = PoseStamped()
+    goal.header.frame_id = 'map'
+    goal.pose.position.x, goal.pose.position.y = 3., -2.
+    goal.pose.orientation.w = 1.
+    node._goal(goal)
+    feedback(node, 'Pose', 'Steering', 'Hitch angle')
+    command(node, 'ENGAGE')
+    node._tick()
+    assert not published  # process launched, subscription not discovered yet
+    endpoints.append(SimpleNamespace(node_name='planner'))
+    node._tick()
+    assert len(published) == 1 and published[-1].pose == goal.pose
+    node._tick()
+    assert len(published) == 1
+    node.seen.clear()
+    node.session.motion_since -= 5.
+    node._tick()
+    node._worker.join()
+    assert not node.session.motion and node._saved_goal.pose == goal.pose
+    feedback(node, 'Pose', 'Steering', 'Hitch angle')
+    command(node, 'ENGAGE')
+    node._tick()
+    assert len(published) == 2 and published[-1].pose == goal.pose
+    assert published[-1].header.stamp != goal.header.stamp
+    command(node, 'DISENGAGE')
+    assert node._clear_goal(Trigger.Request(), Trigger.Response()).success
+    node._goal(published[-1])  # delayed delivery of the manager's own replay
+    assert node._saved_goal is None
+    command(node, 'ENGAGE')
+    node._tick()
+    assert len(published) == 2 and node._saved_goal is None
 
 
 def test_nodes_just_stopped_get_time_to_leave_the_graph(manager, monkeypatch):
