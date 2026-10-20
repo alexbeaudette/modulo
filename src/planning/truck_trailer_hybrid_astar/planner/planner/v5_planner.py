@@ -34,12 +34,17 @@ Behaviour
     short of the end for ``stall_replan_s``, the same goal is planned again
     from where the vehicle stands. With it off the vehicle stays stopped and
     ``~/status`` says why.
-  * Leaving the plan: while driving, when the truck or trailer is closer to an
-    obstacle than the planner allows (its ``collision_margin``; the hitch angle
-    is not limited here), or the trailer rear axle has been more than
-    ``replan_deviation_m`` from its planned path for ``OFF_PATH_HOLD_S``, a
-    short stop reference ending at the vehicle is published (the controller
-    holds stopped at a reference end). Once stopped, the goal is replanned
+  * Collision stop (switched by the app or ``collision_stop_map`` /
+    ``collision_stop_lidar``): while driving, the truck and trailer outlines
+    are predicted ``LOOKAHEAD_S`` ahead at the measured speed and steering. If
+    one would come within ``collision_margin`` of a mapped wall, or of LiDAR
+    obstacle points (``/perception/obstacle_points``, on two scans in a row),
+    a short stop reference ending at the vehicle is published (the controller
+    holds stopped at a reference end) and the plan is dropped: send the goal
+    again to continue. The hitch angle is not limited here.
+  * Leaving the plan: when the trailer rear axle has been more than
+    ``replan_deviation_m`` from its planned path for ``OFF_PATH_HOLD_S``, the
+    vehicle is stopped the same way and, once stopped, the goal is replanned
     from there as above (same toggle and replan limit).
   * A new goal while driving: the current segment is finished (nothing new is
     published), then the new goal is planned from where the vehicle stopped.
@@ -53,6 +58,7 @@ import threading
 import time
 from dataclasses import asdict
 
+import numpy as np
 import rclpy
 
 from .lanelet2_map import load_lanelet2_map
@@ -63,8 +69,10 @@ from .v5_adapter import (
     GoalPose,
     RobotV5Planner,
     StartState,
+    collisions_ahead,
     goal_error,
     path_deviation,
+    predicted_states,
     robot_from_parameters,
     segment_progress,
     stop_reference,
@@ -72,8 +80,15 @@ from .v5_adapter import (
 )
 
 # Off the path for this long before stopping: rides out a single bad pose or
-# hitch reading. Closer to an obstacle than the planner allows stops at once.
+# hitch reading.
 OFF_PATH_HOLD_S = 0.5
+# Collision stop: how far ahead the rig is predicted (at the measured speed and
+# steering, at least LOOKAHEAD_MIN_M), and what counts as a LiDAR obstacle.
+LOOKAHEAD_S = 1.0
+LOOKAHEAD_MIN_M = 0.1
+LIDAR_MIN_POINTS = 3
+LIDAR_SCANS = 2
+OBSTACLE_POINTS_TIMEOUT_S = 0.3
 
 
 def _yaw(quaternion) -> float:
@@ -101,6 +116,9 @@ class V5PlannerNode(PlannerNode):
         self.declare_parameter("max_replans", 3)
         self.declare_parameter("stall_replan_s", 10.0)
         self.declare_parameter("replan_deviation_m", 0.5)
+        self.declare_parameter("collision_stop_map", True)
+        self.declare_parameter("collision_stop_lidar", True)
+        self.declare_parameter("obstacle_points_topic", "/perception/obstacle_points")
 
         self.steering = None
         self._lock = threading.Lock()
@@ -115,7 +133,13 @@ class V5PlannerNode(PlannerNode):
         self._stopped_since: float | None = None
         self._off_path_since: float | None = None
         self._stop_reason: str | None = None   # why a stop reference replaced the segment
+        self._stop_replans = False             # replan once stopped (else drop the plan)
         self._stop_points: list[ReferencePoint] | None = None
+        self._collision_stop = {source: bool(self.get_parameter(f"collision_stop_{source}").value)
+                                for source in ("map", "lidar")}
+        self._obstacles = None                 # (N x 2 base_link points, stamp, monotonic arrival)
+        self._lidar_hit_scans = 0
+        self._lidar_counted_stamp = None
         self._last_wait_log_s = 0.0
         self._published_key = None
         self._published_points: list[ReferencePoint] = []
@@ -133,9 +157,18 @@ class V5PlannerNode(PlannerNode):
         from std_msgs.msg import String
         from visualization_msgs.msg import MarkerArray
 
+        from rclpy.qos import qos_profile_sensor_data
+        from sensor_msgs.msg import PointCloud2
+        from std_msgs.msg import Bool
+
         self.create_subscription(SteeringReport, str(self.get_parameter("steering_topic").value),
                                  self._on_steering, 1)
         latched = reference_qos()
+        self.create_subscription(PointCloud2, str(self.get_parameter("obstacle_points_topic").value),
+                                 self._on_obstacles, qos_profile_sensor_data)
+        for source in ("map", "lidar"):
+            self.create_subscription(Bool, f"/safety/collision_stop/{source}",
+                                     lambda msg, source=source: self._on_collision_stop(source, msg.data), latched)
         self._status_pub = self.create_publisher(String, "~/status", latched)
         self._grid_pub = self.create_publisher(OccupancyGrid, "~/occupancy_grid", latched)
         self._marker_pub = self.create_publisher(MarkerArray, "~/markers", latched)
@@ -160,6 +193,18 @@ class V5PlannerNode(PlannerNode):
 
     def _on_steering(self, msg) -> None:
         self.steering = msg
+
+    def _on_obstacles(self, msg) -> None:
+        from sensor_msgs_py.point_cloud2 import read_points_numpy
+
+        points = read_points_numpy(msg, field_names=("x", "y"), skip_nans=True).reshape(-1, 2).astype(float)
+        self._obstacles = (points, (msg.header.stamp.sec, msg.header.stamp.nanosec), time.monotonic())
+
+    def _on_collision_stop(self, source: str, enabled: bool) -> None:
+        if self._collision_stop[source] != enabled:
+            self._collision_stop[source] = enabled
+            self.get_logger().info(f"collision stop ({'map walls' if source == 'map' else 'LiDAR'}): "
+                                   f"{'on' if enabled else 'off'}")
 
     def _on_goal(self, msg) -> None:
         super()._on_goal(msg)
@@ -230,18 +275,14 @@ class V5PlannerNode(PlannerNode):
                 trailer_yaw)
 
     def _check_tracking(self, plan, now: float) -> None:
-        """Stop where the vehicle is when it leaves what the plan allows (see the module docstring)."""
+        """Stop where the vehicle is when it would collide or has left the plan (see the module docstring)."""
         if self._stop_reason is not None or self.odometry is None or self.trailer_state is None:
             return
         segment = plan.segments[self._segment]
-        pose = self.odometry.pose.pose
         x2, y2, _ = self._trailer_pose()
-        state = self.planner.start_state(StartState(pose.position.x, pose.position.y, _yaw(pose.orientation),
-                                                    float(self.trailer_state.hitch_angle)))
-        unsafe = self.planner.real_checker.state_map_collision_reason(state, self.planner.real_geometry)
-        if unsafe:
-            margin = self.planner.robot.collision_margin
-            self._stop_here(segment, x2, y2, f"{unsafe} (collision margin {margin:.2f} m)")
+        collision = self._collision_ahead(segment)
+        if collision:
+            self._stop_here(segment, x2, y2, collision, replan=False)
             return
         limit = float(self.get_parameter("replan_deviation_m").value)
         deviation = path_deviation(segment, x2, y2)
@@ -252,15 +293,49 @@ class V5PlannerNode(PlannerNode):
             self._off_path_since = now
         if now - self._off_path_since >= OFF_PATH_HOLD_S:
             self._stop_here(segment, x2, y2, f"trailer {deviation:.2f} m off segment {self._segment + 1}/"
-                                             f"{len(plan.segments)} (limit {limit:.2f} m)")
+                                             f"{len(plan.segments)} (limit {limit:.2f} m)", replan=True)
 
-    def _stop_here(self, segment, trailer_x: float, trailer_y: float, reason: str) -> None:
+    def _collision_ahead(self, segment) -> str | None:
+        """Why to stop for a predicted collision (an enabled source), else None."""
+        pose = self.odometry.pose.pose
+        x, y, yaw = pose.position.x, pose.position.y, _yaw(pose.orientation)
+        state = self.planner.start_state(StartState(x, y, yaw, float(self.trailer_state.hitch_angle)))
+        speed = abs(float(self.odometry.twist.twist.linear.x))
+        gear = 1.0 if segment[0].velocity_mps > 0.0 else -1.0
+        steering = 0.0 if self.steering is None else float(self.steering.steering_tire_angle)
+        geometry = self.planner.real_geometry
+        states = predicted_states(state, steering, gear * max(speed * LOOKAHEAD_S, LOOKAHEAD_MIN_M), geometry)
+        points, stamp = None, None
+        if self._obstacles is not None and time.monotonic() - self._obstacles[2] <= OBSTACLE_POINTS_TIMEOUT_S:
+            local, stamp, _ = self._obstacles
+            cosine, sine = math.cos(yaw), math.sin(yaw)
+            points = np.column_stack((x + local[:, 0] * cosine - local[:, 1] * sine,
+                                      y + local[:, 0] * sine + local[:, 1] * cosine))
+        found = collisions_ahead(states, geometry, self.planner.real_checker, points, LIDAR_MIN_POINTS)
+        if stamp is not None and stamp != self._lidar_counted_stamp:   # count each scan once
+            self._lidar_counted_stamp = stamp
+            self._lidar_hit_scans = self._lidar_hit_scans + 1 if "lidar" in found else 0
+        if self._lidar_hit_scans < LIDAR_SCANS:
+            found.pop("lidar", None)
+        margin = self.planner.robot.collision_margin
+        for source, (distance, body) in found.items():
+            what = "a mapped wall" if source == "map" else "a LiDAR obstacle"
+            where = "now" if distance <= 0.0 else f"in {distance:.2f} m"
+            reason = f"{body} would come within {margin:.2f} m of {what} {where}"
+            if self._collision_stop[source]:
+                return reason
+            self.get_logger().info(f"collision stop is off ({source}); it would stop: {reason}",
+                                   throttle_duration_sec=2.0)
+        return None
+
+    def _stop_here(self, segment, trailer_x: float, trailer_y: float, reason: str, *, replan: bool) -> None:
         self._off_path_since = None
         with self._lock:
             self._stop_points = [ReferencePoint(**asdict(sample))
                                  for sample in stop_reference(segment, trailer_x, trailer_y)]
             self._stop_reason = reason
-        self._status(f"leaving the plan: {reason}; stopping")
+            self._stop_replans = replan
+        self._status(f"{'leaving the plan' if replan else 'collision stop'}: {reason}; stopping")
 
     def _goal_text(self) -> str:
         x2, y2, yaw2 = self._trailer_pose()
@@ -273,7 +348,12 @@ class V5PlannerNode(PlannerNode):
             return
         segment = plan.segments[self._segment]
         if self._stop_reason is not None:
-            self._missed(f"stopped {self._stop_reason}", segment, give_up=True)
+            if self._stop_replans:
+                self._missed(f"stopped {self._stop_reason}", segment, give_up=True)
+            else:
+                with self._lock:
+                    self._plan = None
+                self._status(f"collision stop: {self._stop_reason}; stopped. Send the goal again to continue")
             return
         where = f"segment {self._segment + 1}/{len(plan.segments)}"
         x2, y2, yaw2 = self._trailer_pose()

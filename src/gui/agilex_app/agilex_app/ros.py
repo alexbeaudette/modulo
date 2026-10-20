@@ -60,7 +60,7 @@ class RosBridge:
         from nav_msgs.msg import Odometry, Path
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import PointCloud2
-        from std_msgs.msg import String
+        from std_msgs.msg import Bool, String
         from std_srvs.srv import Trigger
         from rcl_interfaces.srv import SetParametersAtomically
         from tf2_ros import Buffer, TransformListener
@@ -86,6 +86,8 @@ class RosBridge:
         self.map_cloud = None          # (frame, Nx3 array)
         self.map_version = 0
         self.lidar = Latest()          # (frame, Nx3 array)
+        self.obstacles = Latest()      # (frame, Nx3 array): what the LiDAR collision stop checks
+        self.collision_stop = {"map": True, "lidar": True}
         self.paths = {name: Latest() for name in ("planned", "trailer", "prediction")}
         self.markers = {}              # (topic, ns, id) -> Marker
         self.descriptions = {"vehicle": None, "goal": None}
@@ -106,6 +108,7 @@ class RosBridge:
         sub(PointCloud2, "/map/pointcloud", self._map_cloud, latched)
         sub(PointCloud2, "/rslidar_points", self._lidar, qos_profile_sensor_data)
         sub(PointCloud2, "/hitch/selected_points", self._hitch_points, qos_profile_sensor_data)
+        sub(PointCloud2, "/perception/obstacle_points", self._obstacles, qos_profile_sensor_data)
         sub(String, "/hitch/calibration_status", self._hitch_calibration, 1)
         sub(MarkerArray, "/hitch_visualization", lambda m: self._markers("/hitch_visualization", m), 1)
         sub(Path, "/viz/truck_reference", lambda m: self.paths["planned"].set(path_points(m)), latched)
@@ -125,6 +128,12 @@ class RosBridge:
         self._hitch_parameters = node.create_client(SetParametersAtomically, "/hitch_angle_estimator/set_parameters_atomically")
         self._goal_pub = node.create_publisher(PoseStamped, "/planning/mission_planning/goal", 1)
         self._initial_pub = node.create_publisher(PoseWithCovarianceStamped, "/initialpose", 1)
+        # Latched, so a planner started later still gets the switches.
+        self._collision_pubs = {source: node.create_publisher(Bool, f"/safety/collision_stop/{source}", latched)
+                                for source in self.collision_stop}
+        self.Bool = Bool
+        for source, on in self.collision_stop.items():
+            self.set_collision_stop(source, on)
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(node)
         self._running = True
@@ -176,6 +185,11 @@ class RosBridge:
         from sensor_msgs_py.point_cloud2 import read_points_numpy
         points = read_points_numpy(msg, field_names=("x", "y", "z"), skip_nans=True)
         self.hitch_points.set((msg.header.frame_id, np.asarray(points, dtype=np.float32)))
+
+    def _obstacles(self, msg):
+        from sensor_msgs_py.point_cloud2 import read_points_numpy
+        points = read_points_numpy(msg, field_names=("x", "y", "z"), skip_nans=True)
+        self.obstacles.set((msg.header.frame_id, np.asarray(points, dtype=np.float32)))
 
     def _hitch_calibration(self, msg):
         try:
@@ -255,6 +269,11 @@ class RosBridge:
             except Exception as error:
                 self.hitch_reply = (False, str(error))
         client.call_async(request).add_done_callback(done)
+
+    def set_collision_stop(self, source, on):
+        """Switch the V5 planner's collision stop for "map" walls or "lidar" obstacles."""
+        self.collision_stop[source] = bool(on)
+        self._collision_pubs[source].publish(self.Bool(data=bool(on)))
 
     def send(self, command, **fields):
         request = self.Command.Request(command=getattr(self.Command.Request, command), **fields)

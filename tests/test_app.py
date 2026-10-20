@@ -59,6 +59,7 @@ class FakeBridge:
 
     clear_map = RosBridge.clear_map
     _clear_overlays = RosBridge._clear_overlays
+    set_collision_stop = RosBridge.set_collision_stop
 
     def __init__(self):
         self.status, self.odometry, self.steering, self.hitch = Latest(), Latest(), Latest(), Latest()
@@ -67,6 +68,12 @@ class FakeBridge:
         self.planner_status, self.markers, self.descriptions = {}, {}, {"vehicle": None, "goal": None}
         self.map_cloud, self.map_version, self.goal_sent, self.reply = None, 0, False, None
         self.sent, self.poses = [], []
+        self.obstacles, self.collision_stop = Latest(), {"map": True, "lidar": True}
+        self.published = []                    # (topic source, Bool data)
+        self.Bool = lambda data: data
+        self._collision_pubs = {source: SimpleNamespace(publish=lambda data, source=source:
+                                                        self.published.append((source, data)))
+                                for source in self.collision_stop}
 
     def connected(self):
         return self.status.fresh(2.0)
@@ -216,6 +223,23 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     assert panel.planner_box.currentData() == "truck_hybrid_astar" and not panel.hitch_row.isVisible()
     panel.primary.click()
     assert bridge.sent[-1][0] == "START"
+
+
+def test_collision_stop_switches_publish_the_setting(app):
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    switches = {label: row.findChild(QtWidgets.QAbstractButton) for row in panel.findChildren(QtWidgets.QWidget)
+                for label in ("Map stop", "LiDAR stop")
+                if row.findChild(QtWidgets.QLabel) is not None and row.findChild(QtWidgets.QLabel).text() == label}
+    assert all(switch.isChecked() for switch in switches.values()) and len(switches) == 2
+    switches["LiDAR stop"].click()
+    assert bridge.collision_stop == {"map": True, "lidar": False} and bridge.published[-1] == ("lidar", False)
+    switches["Map stop"].click()
+    switches["Map stop"].click()
+    assert bridge.published[-2:] == [("map", False), ("map", True)]
 
 
 def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app, monkeypatch):

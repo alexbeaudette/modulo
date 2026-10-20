@@ -528,6 +528,16 @@ class Panel(QtWidgets.QScrollArea):
         vehicle.addWidget(self._row("Planner", self.planner_status))
         self.command = QtWidgets.QLabel("—")
         vehicle.addWidget(self._row("Command", self.command))
+        tips = {"map": "Stop when the truck or trailer would come within the collision margin of a mapped wall "
+                       "in the next second. Send the goal again to continue.",
+                "lidar": "Stop when the truck or trailer would come within the collision margin of anything the "
+                         "LiDAR sees (red points on the map) in the next second. Robot only."}
+        for source, label in (("map", "Map stop"), ("lidar", "LiDAR stop")):
+            switch = ToggleSwitch()
+            switch.setChecked(self.bridge.collision_stop[source])
+            switch.setToolTip(tips[source])
+            switch.clicked.connect(lambda on, source=source: self.bridge.set_collision_stop(source, on))
+            vehicle.addWidget(self._row(label, switch))
 
     def _goal(self, layout):
         goal = self._card(layout, "POSE AND GOAL")

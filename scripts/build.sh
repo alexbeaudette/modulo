@@ -4,10 +4,10 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 profile=${1:-sensors}
 [[ $# -eq 0 ]] || shift
 case "$profile" in
-  sensors) packages=(agilex_vehicle rslidar_sdk agilex_bringup) ;;
+  sensors) packages=(agilex_vehicle rslidar_sdk lidar_obstacles agilex_bringup) ;;
   vehicle) packages=(agilex_vehicle) ;;
-  lidar) packages=(rslidar_sdk agilex_bringup) ;;
-  localization) packages=(agilex_vehicle rslidar_sdk agilex_localization agilex_bringup agilex_description agilex_rviz agilex_app) ;;
+  lidar) packages=(rslidar_sdk lidar_obstacles agilex_bringup) ;;
+  localization) packages=(agilex_vehicle rslidar_sdk lidar_obstacles agilex_localization agilex_bringup agilex_description agilex_rviz agilex_app) ;;
   controller) packages=(truck_trailer_mpc truck_mpc agilex_bringup) ;;
   sim) packages=(agilex_sim agilex_localization planner truck_trailer_mpc truck_mpc agilex_bringup agilex_description agilex_rviz agilex_app) ;;
   all) packages=() ;;

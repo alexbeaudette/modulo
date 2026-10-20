@@ -279,6 +279,7 @@ class MapView(QtWidgets.QWidget):
         if self.frame != "map":
             if self.layers["LiDAR"]:
                 self._lidar(painter)
+                self._obstacles(painter)
             self._vehicle_marker(painter)
         else:
             self._map_layers(painter)
@@ -305,6 +306,7 @@ class MapView(QtWidgets.QWidget):
             self._markers(painter, DEBUG_TOPICS)
         if self.layers["LiDAR"]:
             self._lidar(painter)
+            self._obstacles(painter)
         if self.layers["Goal"] and self.show_goal and overlays:
             self._model(painter, "goal", "goal/", alpha=0.35)
         if self.layers["Vehicle"] and self.show_vehicle:
@@ -354,6 +356,19 @@ class MapView(QtWidgets.QWidget):
             return
         xy = points @ transform[:2, :3].T + transform[:2, 3]
         painter.setPen(pen("#ffffff", 2.0, 140))
+        painter.drawPoints(polygon(xy))
+
+    def _obstacles(self, painter):
+        """The LiDAR points the collision stop checks (no floor, truck or trailer)."""
+        latest = getattr(self.bridge, "obstacles", None)
+        if latest is None or not latest.fresh(1.0):
+            return
+        frame, points = latest.value
+        transform = self.bridge.transform(self.frame, frame)
+        if transform is None or not len(points):
+            return
+        xy = points @ transform[:2, :3].T + transform[:2, 3]
+        painter.setPen(pen(theme.BAD, 4.0, 220))
         painter.drawPoints(polygon(xy))
 
     def _vehicle_marker(self, painter):

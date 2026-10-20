@@ -310,6 +310,13 @@ def test_vehicle_geometry_matches_planner_and_mpc():
         assert perception["tractor_base2hinge"] == planner["l1c"]
         assert perception["trailer_front_oh"] == planner["trailer_front_overhang"]
         assert perception["trailer_wheel_base"] == planner["l2"]
+    obstacles = parameters("src/perception/lidar_obstacles/config/lidar_obstacles.param.yaml")
+    for name, value in (("truck_wheelbase", "l1"), ("hitch_offset", "l1c"), ("trailer_wheelbase", "l2"),
+                        ("truck_front_overhang", "truck_front_overhang"),
+                        ("truck_rear_overhang", "truck_rear_overhang"), ("truck_width", "truck_width"),
+                        ("trailer_front_overhang", "trailer_front_overhang"),
+                        ("trailer_rear_overhang", "trailer_rear_overhang"), ("trailer_width", "trailer_width")):
+        assert obstacles[name] == planner[value], name
 
 
 @pytest.mark.parametrize('trailer,package', [(False, 'truck_hybrid_astar'), (True, 'planner')])

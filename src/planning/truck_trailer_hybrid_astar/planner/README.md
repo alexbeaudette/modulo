@@ -235,14 +235,25 @@ where the vehicle stands, at most `max_replans` (3) times per goal, when
   `segment_arrival_tolerance_m` beside it, or
 - it has been stopped short of a segment end for `stall_replan_s` (10 s;
   `<= 0` disables this case), or
-- it left the plan while driving: the truck or trailer came closer to an
-  obstacle than `collision_margin` (the hitch angle is not limited here), or the
-  trailer rear axle was more than `replan_deviation_m` (0.5 m; `<= 0` disables
-  this case) from its planned path for 0.5 s. The planner first stops the
-  vehicle where it is by publishing a short piece of the segment that ends
-  there (the controller holds at a reference end), then replans once it has
-  stopped. Inside the collision margin V5 usually cannot plan; the status then
-  says to move the vehicle and send the goal again.
+- it left the plan while driving: the trailer rear axle was more than
+  `replan_deviation_m` (0.5 m; `<= 0` disables this case) from its planned
+  path for 0.5 s. The planner first stops the vehicle where it is by
+  publishing a short piece of the segment that ends there (the controller
+  holds at a reference end), then replans once it has stopped.
+
+**Collision stop** (the app's *Map stop* and *LiDAR stop* switches, defaults
+`collision_stop_map` / `collision_stop_lidar`). While driving, the truck and
+trailer outlines are predicted 1 s ahead at the measured speed and steering
+(at least 0.1 m). If one would come within `collision_margin` of a mapped wall,
+or of the LiDAR obstacle points from `lidar_obstacles` on two scans in a row,
+the vehicle is stopped where it is (as above) and the plan dropped: the status
+says what it would have hit; send the goal again to continue. The hitch angle
+is not limited. The map check catches the controller drifting towards a known
+wall, including behind the trailer; the LiDAR check is independent of the map
+and localization, but cannot see behind the trailer, and the trailer's own
+outline is cut out up to about 0.4 m beside its rear end (the hitch estimate
+lags in turns). With a switch off, the log still says when it would have
+stopped.
 
 If the replan finds the vehicle already inside V5's own goal region (the
 `goal_*_margin_m` box), that also counts as `goal reached`. With the toggle off

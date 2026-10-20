@@ -1,0 +1,36 @@
+# lidar_obstacles parameters. Publishes /perception/obstacle_points: each LiDAR
+# scan in base_link (rear-axle centre on the ground) without the floor, the
+# truck and the trailer. The V5 planner stops if the rig would come within its
+# collision_margin of these points in the next second (app: "LiDAR stop").
+/**:
+  ros__parameters:
+    lidar_topic: /rslidar_points
+    trailer_state_topic: /vehicle/trailer_state
+    output_topic: /perception/obstacle_points
+    base_frame: base_link
+    # Set by the bringup launch from trailer:=. With a trailer, nothing is
+    # published while the hitch angle is older than trailer_state_timeout_s.
+    trailer: true
+    trailer_state_timeout_s: 0.5
+
+    # Points kept: within window_m of the rear axle (x and y), between
+    # min_height_m (above the floor returns) and max_height_m above the floor.
+    window_m: 5.0
+    min_height_m: 0.08
+    max_height_m: 1.4
+    voxel_m: 0.05
+
+    # Rig outlines, as in v5_planner.param.yaml, removed with self_margin_m
+    # around them. The trailer is removed at every hitch angle within
+    # hitch_tolerance_deg of the measured one: the estimate lags in turns.
+    truck_wheelbase: 0.65
+    truck_front_overhang: 0.30
+    truck_rear_overhang: 0.15
+    truck_width: 0.74
+    hitch_offset: 0.28
+    trailer_wheelbase: 2.75
+    trailer_front_overhang: 0.395
+    trailer_rear_overhang: 0.51
+    trailer_width: 0.62
+    self_margin_m: 0.05
+    hitch_tolerance_deg: 6.0

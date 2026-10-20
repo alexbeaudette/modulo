@@ -40,6 +40,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
             wt905_imu ────────────┼─► localization                         kinematics, measured
             hunter_can status ────┘   (dead reckoning + scan matching)    actuator delays)
             lidar_hitch_angle ──► /vehicle/trailer_state
+            lidar_obstacles ────► /perception/obstacle_points (planner's collision stop)
                    │  /localization/kinematic_state, TF map → base_link
                    └──────────────► planner, controllers
 ```
@@ -56,6 +57,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `src/localization/agilex_localization` | `agilex_localization` | `localization`: dead reckoning + lidar scan-to-map matching. `map_cloud_publisher`: map for RViz. |
 | `src/sim/agilex_sim` | `agilex_sim` | Kinematic truck + trailer simulator with the measured steering delay. |
 | `src/perception/lidar_hitch_angle` | `lidar_hitch_angle` | Hitch angle from the lidar → `/vehicle/trailer_state`. From `~/Alex`. |
+| `src/perception/lidar_obstacles` | `lidar_obstacles` | Each lidar scan without floor, truck and trailer → `/perception/obstacle_points`, for the V5 planner's collision stop. |
 | `src/drivers/rslidar_sdk`, `rslidar_msg` | | RoboSense driver (v1.5.16), configured for the Helios. |
 | `src/msgs/agilex_msgs` | `agilex_msgs` | Local command, trajectory and vehicle-state interfaces; dependencies are standard ROS interfaces only. |
 | `src/bringup/agilex_bringup` | `agilex_bringup` | `agilex.launch.py`, sensor transforms, lidar config, RViz config, the GUI session manager and the vehicle-model driver. |

@@ -44,7 +44,9 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/vehicle/status/steering_status` | `agilex_msgs/SteeringReport` | vehicle node, sim | both MPCs, localization |
 | `/vehicle/status/control_mode` | `agilex_msgs/ControlModeReport` | vehicle node, sim | (monitoring) |
 | `/vehicle/trailer_state` | `agilex_msgs/TrailerState` | lidar hitch-angle node, sim | MPC, planner, localization, viz |
-| `/rslidar_points` | `sensor_msgs/PointCloud2`, frame `lidar`, best-effort (sensor-data QoS) | rslidar_sdk | localization, hitch-angle node |
+| `/rslidar_points` | `sensor_msgs/PointCloud2`, frame `lidar`, best-effort (sensor-data QoS) | rslidar_sdk | localization, hitch-angle node, `lidar_obstacles` |
+| `/perception/obstacle_points` | `sensor_msgs/PointCloud2`, frame `base_link`, one per scan; without floor, truck and trailer; nothing while the hitch angle is stale | `lidar_obstacles` | V5 planner (collision stop), app |
+| `/safety/collision_stop/map`, `/safety/collision_stop/lidar` | `std_msgs/Bool` (latched): the collision stop switches | app | V5 planner |
 | `/sensing/lidar/timing` | `std_msgs/String` JSON: `stamp_ns`, `arrival_gap_s`, `stamp_gap_s`, `age_s`, `points`; first intervals and age for a missing stamp are null | GUI session manager | experiment recorder |
 | `/sensing/imu/imu_data` | `sensor_msgs/Imu`, frame `imu_link` | WT905 IMU node | localization |
 | `/localization/kinematic_state` | `nav_msgs/Odometry`, frame `map`, child `base_link`, twist in `base_link` | localization, sim | planner, controllers, viz |

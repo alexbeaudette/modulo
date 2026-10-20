@@ -240,6 +240,11 @@ def _setup(context) -> list:
     if selected("lidar"):
         actions.append(Node(package="rslidar_sdk", executable="rslidar_sdk_node", name="rslidar_sdk_node", output="screen",
                             parameters=[{"config_path": _share("agilex_bringup", "config", "rslidar_helios.yaml")}]))
+        # Obstacle points for the V5 planner's collision stop: the scan without floor, truck and trailer.
+        actions.append(Node(package="lidar_obstacles", executable="lidar_obstacles", name="lidar_obstacles",
+                            output="screen",
+                            parameters=[_share("lidar_obstacles", "config", "lidar_obstacles.param.yaml"),
+                                        {"trailer": trailer}]))
     if selected("localization"):
         localization = arg("localization")
         if localization not in ("scan_matching", "dead_reckoning"):

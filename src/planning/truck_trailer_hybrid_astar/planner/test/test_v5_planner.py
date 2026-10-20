@@ -24,8 +24,11 @@ from planner.v5_adapter import (
     StartState,
     V5RobotSettings,
     build_segments,
+    collisions_ahead,
+    footprint_point_counts,
     goal_error,
     path_deviation,
+    predicted_states,
     robot_from_parameters,
     robot_v5_config,
     segment_progress,
@@ -285,6 +288,26 @@ def test_path_deviation_is_the_trailer_offset_from_its_path():
     assert path_deviation(segment, 1.0, -0.4) == pytest.approx(0.4)
     assert path_deviation(segment, 1.03, 0.0) == pytest.approx(0.0)                # between samples
     assert path_deviation(segment, 2.5, 0.0) == pytest.approx(0.5)                 # past the end counts too
+
+
+def test_collision_look_ahead_finds_the_first_map_and_lidar_hits():
+    planner = RobotV5Planner(_map())                  # lot 0..30 m along x, 4.5 m wide
+    geometry = planner.real_geometry
+    nose = geometry.truck_wheelbase + geometry.truck_front_overhang + geometry.collision_margin
+    start = planner.start_state(StartState(30.0 - nose - 0.5, AISLE / 2, 0.0))     # 0.5 m short of the end wall
+    ahead = predicted_states(start, 0.0, 1.0, geometry)
+    assert len(ahead) == 21 and ahead[-1].x1 == pytest.approx(start.x1 + 1.0)
+    behind = predicted_states(start, math.radians(20.0), -0.3, geometry)
+    assert behind[-1].x1 < start.x1 and behind[-1].psi1 < 0.0          # reversing with left lock turns right
+    hits = collisions_ahead(ahead, geometry, planner.real_checker)
+    assert set(hits) == {"map"} and hits["map"][1] == "truck"
+    assert 0.45 <= hits["map"][0] <= 0.55                               # the grid is 5 cm
+    assert collisions_ahead(ahead[:5], geometry, planner.real_checker) == {}    # 0.2 m ahead: clear
+    box = np.array([[start.x1 + nose + 0.3 + dx, AISLE / 2 + dy] for dx in (0.0, 0.02) for dy in (0.0, 0.02)])
+    assert footprint_point_counts(start, geometry, box) == (0, 0)
+    hits = collisions_ahead(ahead, geometry, None, box)
+    assert set(hits) == {"lidar"} and hits["lidar"][1] == "truck" and hits["lidar"][0] == pytest.approx(0.3, abs=0.06)
+    assert collisions_ahead(ahead, geometry, None, box, min_points=5) == {}     # 4 points are not enough
 
 
 def test_stop_reference_ends_at_the_trailer_with_zero_speed():

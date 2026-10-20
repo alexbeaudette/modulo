@@ -40,6 +40,8 @@ from planner_core.common import (
     OccupancyGridCollisionChecker,
     PlannerGeometry,
     PlannerState,
+    articulated_footprint_rectangles,
+    propagate_steering,
     trailer_rear_axle_position,
     wrap_to_pi,
 )
@@ -606,6 +608,60 @@ def path_deviation(segment, trailer_x: float, trailer_y: float) -> float:
     return _polyline_distance([(s.trailer_x, s.trailer_y) for s in segment], trailer_x, trailer_y)
 
 
+def predicted_states(state: PlannerState, steering: float, travel: float, geometry,
+                     step: float = 0.05) -> list[PlannerState]:
+    """``state`` and the states every ``step`` along ``travel`` metres (signed) at constant ``steering``."""
+
+    count = int(math.ceil(abs(travel) / step))
+    states = [state]
+    for _ in range(count):
+        states.append(propagate_steering(states[-1], steering, travel / count, geometry))
+    return states
+
+
+def footprint_point_counts(state: PlannerState, geometry, points_xy: np.ndarray) -> tuple[int, int]:
+    """Points inside the truck and the trailer outline, ``geometry.collision_margin`` included."""
+
+    counts = []
+    for body in articulated_footprint_rectangles(state, geometry):
+        cosine, sine = math.cos(body.yaw), math.sin(body.yaw)
+        dx, dy = points_xy[:, 0] - body.origin_x, points_xy[:, 1] - body.origin_y
+        along, across = dx * cosine + dy * sine, -dx * sine + dy * cosine
+        counts.append(int(np.count_nonzero((along <= body.front) & (along >= -body.rear)
+                                           & (np.abs(across) <= 0.5 * body.width))))
+    return counts[0], counts[1]
+
+
+def collisions_ahead(states, geometry, checker=None, points_xy: np.ndarray | None = None,
+                     min_points: int = 3) -> dict[str, tuple[float, str]]:
+    """First predicted collision per source, as ``{source: (travel to it [m], "truck" or "trailer")}``.
+
+    ``"map"``: an outline (``geometry.collision_margin`` included) touches occupied
+    or out-of-bounds cells of ``checker``. ``"lidar"``: at least ``min_points`` of
+    ``points_xy`` lie inside one. The hitch angle is not limited here.
+    """
+
+    sources = {"map"} if checker is not None else set()
+    if points_xy is not None and len(points_xy):
+        sources.add("lidar")
+    found: dict[str, tuple[float, str]] = {}
+    travelled = 0.0
+    for index, state in enumerate(states):
+        if len(found) == len(sources):
+            break
+        if index:
+            travelled += math.hypot(state.x1 - states[index - 1].x1, state.y1 - states[index - 1].y1)
+        if "map" in sources and "map" not in found:
+            reason = checker.state_map_collision_reason(state, geometry)
+            if reason:
+                found["map"] = (travelled, "trailer" if reason.startswith("trailer") else "truck")
+        if "lidar" in sources and "lidar" not in found:
+            truck, trailer = footprint_point_counts(state, geometry, points_xy)
+            if max(truck, trailer) >= min_points:
+                found["lidar"] = (travelled, "truck" if truck >= trailer else "trailer")
+    return found
+
+
 def stop_reference(segment, trailer_x: float, trailer_y: float, samples: int = 6) -> tuple[ReferenceSample, ...]:
     """The last few samples of ``segment`` up to the trailer's nearest one, ending at speed 0.
 
@@ -660,6 +716,7 @@ def occupancy_grid_payload(raster: RasterGrid) -> dict:
 __all__ = [
     "PARAMETER_DEFAULTS", "GoalPose", "ReferenceSample", "RobotGeometry", "RobotPlan", "RobotV5Planner",
     "SegmentProgress", "SignedHitchGeometry", "StartState", "V5RobotSettings", "V5_REFERENCE_TRAILER_WHEELBASE_M",
-    "build_segments", "goal_error", "occupancy_grid_payload", "path_deviation", "robot_from_parameters",
-    "robot_v5_config", "scale_factor", "segment_progress", "stop_reference", "stopped_action",
+    "build_segments", "collisions_ahead", "footprint_point_counts", "goal_error", "occupancy_grid_payload",
+    "path_deviation", "predicted_states", "robot_from_parameters", "robot_v5_config", "scale_factor",
+    "segment_progress", "stop_reference", "stopped_action",
 ]

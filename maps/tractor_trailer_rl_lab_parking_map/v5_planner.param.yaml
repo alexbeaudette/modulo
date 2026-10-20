@@ -102,13 +102,26 @@
     replan_on_goal_miss: true
     max_replans: 3
     stall_replan_s: 10.0
-    # Leaving the plan: while driving, the vehicle is stopped where it is and the
-    # goal replanned from there (same toggle and replan limit as above; with
-    # replanning off it stays stopped) when
-    #   - the truck or trailer comes closer to an obstacle than collision_margin
-    #     (at once; V5 then usually cannot plan from there, and ~/status says to
-    #     move the vehicle; the hitch angle is not limited here), or
-    #   - the trailer rear axle has been more than replan_deviation_m from its
-    #     planned path for 0.5 s (<= 0 disables this case). The 2026-10-19 lab
-    #     runs tracked within 0.43 m; the controller warns at 0.5 m.
+    # Leaving the plan: while driving, when the trailer rear axle has been more
+    # than replan_deviation_m from its planned path for 0.5 s, the vehicle is
+    # stopped where it is and the goal replanned from there (same toggle and
+    # replan limit as above; with replanning off it stays stopped). <= 0
+    # disables it. The 2026-10-19 lab runs tracked within 0.43 m; the
+    # controller warns at 0.5 m.
     replan_deviation_m: 0.5
+
+    # --- Collision stop --------------------------------------------------------
+    # While driving, the truck and trailer outlines are predicted 1 s ahead at
+    # the measured speed and steering (at least 0.1 m). The vehicle is stopped
+    # where it is, and the plan dropped (send the goal again to continue), when
+    # one would come within collision_margin of
+    #   - a mapped wall (collision_stop_map), or
+    #   - LiDAR obstacle points from lidar_obstacles on two scans in a row
+    #     (collision_stop_lidar; robot only, the simulator has no LiDAR).
+    # These are the defaults; the app's "Map stop" and "LiDAR stop" switches
+    # override them while it runs (/safety/collision_stop/{map,lidar}). With a
+    # source off, the log still says when it would have stopped. The hitch
+    # angle is not limited here.
+    collision_stop_map: true
+    collision_stop_lidar: true
+    obstacle_points_topic: /perception/obstacle_points
