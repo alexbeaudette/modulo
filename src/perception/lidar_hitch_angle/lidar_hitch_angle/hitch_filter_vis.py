@@ -116,7 +116,11 @@ class HitchAngleEstimatorFiltered(Node):
             self.set_parameters_atomically([Parameter(key, value=float(value)) for key, value in values.items()
                                             if key in self._settings])
         self.add_on_set_parameters_callback(self._validate_settings)
-        self.add_post_set_parameters_callback(self._settings_changed)
+        # Humble has no post-set callback; there the filters reset when a change is
+        # accepted, which is equivalent (the reset does not read the new values).
+        self._reset_on_accept = not hasattr(self, 'add_post_set_parameters_callback')
+        if not self._reset_on_accept:
+            self.add_post_set_parameters_callback(self._settings_changed)
 
         # ── subscriptions / publications ──────────────────────────────────────
         self.subscription = self.create_subscription(
@@ -297,6 +301,8 @@ class HitchAngleEstimatorFiltered(Node):
                 save_calibration(self._calibration_file, values)
             except (OSError, ValueError) as error:
                 return SetParametersResult(successful=False, reason=f'Could not save calibration: {error}')
+        if self._reset_on_accept:
+            self._settings_changed(parameters)
         return SetParametersResult(successful=True)
 
     def _settings_changed(self, parameters):
