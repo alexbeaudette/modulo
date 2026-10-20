@@ -34,6 +34,13 @@ Behaviour
     short of the end for ``stall_replan_s``, the same goal is planned again
     from where the vehicle stands. With it off the vehicle stays stopped and
     ``~/status`` says why.
+  * Leaving the plan: while driving, when the truck or trailer is closer to an
+    obstacle than the planner allows (its ``collision_margin``) or past its
+    articulation limit, or the trailer rear axle has been more than
+    ``replan_deviation_m`` from its planned path for ``OFF_PATH_HOLD_S``, a
+    short stop reference ending at the vehicle is published (the controller
+    holds stopped at a reference end). Once stopped, the goal is replanned
+    from there as above (same toggle and replan limit).
   * A new goal while driving: the current segment is finished (nothing new is
     published), then the new goal is planned from where the vehicle stopped.
   * A failed plan publishes nothing; check ``~/status`` and the log.
@@ -57,10 +64,16 @@ from .v5_adapter import (
     RobotV5Planner,
     StartState,
     goal_error,
+    path_deviation,
     robot_from_parameters,
     segment_progress,
+    stop_reference,
     stopped_action,
 )
+
+# Off the path for this long before stopping: rides out a single bad pose or
+# hitch reading. Closer to an obstacle than the planner allows stops at once.
+OFF_PATH_HOLD_S = 0.5
 
 
 def _yaw(quaternion) -> float:
@@ -87,6 +100,7 @@ class V5PlannerNode(PlannerNode):
         self.declare_parameter("replan_on_goal_miss", True)
         self.declare_parameter("max_replans", 3)
         self.declare_parameter("stall_replan_s", 10.0)
+        self.declare_parameter("replan_deviation_m", 0.5)
 
         self.steering = None
         self._lock = threading.Lock()
@@ -99,6 +113,9 @@ class V5PlannerNode(PlannerNode):
         self._goal: GoalPose | None = None
         self._replans = 0                  # replans used for the current goal
         self._stopped_since: float | None = None
+        self._off_path_since: float | None = None
+        self._stop_reason: str | None = None   # why a stop reference replaced the segment
+        self._stop_points: list[ReferencePoint] | None = None
         self._last_wait_log_s = 0.0
         self._published_key = None
         self._published_points: list[ReferencePoint] = []
@@ -176,9 +193,13 @@ class V5PlannerNode(PlannerNode):
         elif pending is not None and not stopped and now - self._last_wait_log_s > 5.0:
             self._last_wait_log_s = now
             self.get_logger().info("new goal pending: waiting for the vehicle to stop")
+        if plan is not None and not busy and not stopped:
+            self._check_tracking(plan, now)
         with self._lock:
             if self._plan is None:
                 return None
+            if self._stop_points is not None:
+                return self._stop_points
             key = (id(self._plan), self._segment)
             if self._published_key != key:
                 self._published_key = key
@@ -208,6 +229,39 @@ class V5PlannerNode(PlannerNode):
         return (hitch_x - self.l2 * math.cos(trailer_yaw), hitch_y - self.l2 * math.sin(trailer_yaw),
                 trailer_yaw)
 
+    def _check_tracking(self, plan, now: float) -> None:
+        """Stop where the vehicle is when it leaves what the plan allows (see the module docstring)."""
+        if self._stop_reason is not None or self.odometry is None or self.trailer_state is None:
+            return
+        segment = plan.segments[self._segment]
+        pose = self.odometry.pose.pose
+        x2, y2, _ = self._trailer_pose()
+        state = self.planner.start_state(StartState(pose.position.x, pose.position.y, _yaw(pose.orientation),
+                                                    float(self.trailer_state.hitch_angle)))
+        unsafe = self.planner.real_checker.state_invalid_reason(state, self.planner.real_geometry)
+        if unsafe:
+            margin = self.planner.robot.collision_margin
+            self._stop_here(segment, x2, y2, f"{unsafe} (collision margin {margin:.2f} m)")
+            return
+        limit = float(self.get_parameter("replan_deviation_m").value)
+        deviation = path_deviation(segment, x2, y2)
+        if limit <= 0.0 or deviation <= limit:
+            self._off_path_since = None
+            return
+        if self._off_path_since is None:
+            self._off_path_since = now
+        if now - self._off_path_since >= OFF_PATH_HOLD_S:
+            self._stop_here(segment, x2, y2, f"trailer {deviation:.2f} m off segment {self._segment + 1}/"
+                                             f"{len(plan.segments)} (limit {limit:.2f} m)")
+
+    def _stop_here(self, segment, trailer_x: float, trailer_y: float, reason: str) -> None:
+        self._off_path_since = None
+        with self._lock:
+            self._stop_points = [ReferencePoint(**asdict(sample))
+                                 for sample in stop_reference(segment, trailer_x, trailer_y)]
+            self._stop_reason = reason
+        self._status(f"leaving the plan: {reason}; stopping")
+
     def _goal_text(self) -> str:
         x2, y2, yaw2 = self._trailer_pose()
         position_error, yaw_error = goal_error(self._goal, x2, y2, yaw2)
@@ -218,6 +272,9 @@ class V5PlannerNode(PlannerNode):
         if self.trailer_state is None or self._goal is None:
             return
         segment = plan.segments[self._segment]
+        if self._stop_reason is not None:
+            self._missed(f"stopped {self._stop_reason}", segment, give_up=True)
+            return
         where = f"segment {self._segment + 1}/{len(plan.segments)}"
         x2, y2, yaw2 = self._trailer_pose()
         progress = segment_progress(segment, x2, y2)
@@ -298,6 +355,7 @@ class V5PlannerNode(PlannerNode):
             self._pending_goal = None
             self._goal_msg, self._goal = goal_msg, goal
             self._plan = None           # nothing new is published while planning
+            self._stop_points = self._stop_reason = self._off_path_since = None
             self._cancel = threading.Event()
             cancel = self._cancel
             self._worker = threading.Thread(target=self._run_plan, args=(start, goal, cancel), daemon=True)
@@ -316,7 +374,9 @@ class V5PlannerNode(PlannerNode):
             self.get_logger().info("plan for a superseded goal discarded")
             return
         if not result.success:
-            self._status(result.summary())
+            hint = "; too close to an obstacle to plan from here: move it clear and send the goal again" \
+                if result.failure_reason.startswith("invalid_start") else ""
+            self._status(result.summary() + hint)
             return
         if result.already_at_goal:
             self._status(f"goal reached: already inside the V5 goal region, {self._goal_text()}")
@@ -324,6 +384,7 @@ class V5PlannerNode(PlannerNode):
         with self._lock:
             self._plan = result
             self._segment = 0
+            self._stop_points = self._stop_reason = self._off_path_since = None
         self._stopped_since = None
         self._status(result.summary() + f"; segment 1/{len(result.segments)} published")
         self._publish_markers(result, goal)

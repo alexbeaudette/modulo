@@ -102,3 +102,13 @@
     replan_on_goal_miss: true
     max_replans: 3
     stall_replan_s: 10.0
+    # Leaving the plan: while driving, the vehicle is stopped where it is and the
+    # goal replanned from there (same toggle and replan limit as above; with
+    # replanning off it stays stopped) when
+    #   - the truck or trailer comes closer to an obstacle than collision_margin
+    #     or past maximum_articulation_deg (at once; V5 then usually cannot plan
+    #     from there, and ~/status says to move the vehicle clear), or
+    #   - the trailer rear axle has been more than replan_deviation_m from its
+    #     planned path for 0.5 s (<= 0 disables this case). The 2026-10-19 lab
+    #     runs tracked within 0.43 m; the controller warns at 0.5 m.
+    replan_deviation_m: 0.5

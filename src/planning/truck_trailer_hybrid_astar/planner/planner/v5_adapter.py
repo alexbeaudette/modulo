@@ -590,6 +590,37 @@ def segment_progress(segment, x: float, y: float, tangent_chord_m: float = 0.05)
     return SegmentProgress(to_end, math.hypot(first.trailer_x - x, first.trailer_y - y), along)
 
 
+def _polyline_distance(points, x: float, y: float) -> float:
+    """Shortest distance from ``(x, y)`` to the polyline through ``points``."""
+
+    xy = np.asarray(points, dtype=float)
+    start, step = xy[:-1], np.diff(xy, axis=0)
+    squared = np.maximum((step ** 2).sum(axis=1), 1e-12)
+    t = np.clip(((x - start[:, 0]) * step[:, 0] + (y - start[:, 1]) * step[:, 1]) / squared, 0.0, 1.0)
+    return float(np.min(np.hypot(start[:, 0] + t * step[:, 0] - x, start[:, 1] + t * step[:, 1] - y)))
+
+
+def path_deviation(segment, trailer_x: float, trailer_y: float) -> float:
+    """Distance [m] of the trailer rear axle (what the controller tracks) from its path in ``segment``."""
+
+    return _polyline_distance([(s.trailer_x, s.trailer_y) for s in segment], trailer_x, trailer_y)
+
+
+def stop_reference(segment, trailer_x: float, trailer_y: float, samples: int = 6) -> tuple[ReferenceSample, ...]:
+    """The last few samples of ``segment`` up to the trailer's nearest one, ending at speed 0.
+
+    The controller holds stopped at the end of a reference (stop_at_path_end),
+    so publishing this stops the vehicle where it is, in the segment's gear.
+    """
+
+    nearest = min(range(len(segment)),
+                  key=lambda index: math.hypot(segment[index].trailer_x - trailer_x,
+                                               segment[index].trailer_y - trailer_y))
+    end = max(nearest, 1)
+    piece = segment[max(0, end + 1 - samples):end + 1]
+    return (*piece[:-1], replace(piece[-1], velocity_mps=0.0))
+
+
 def goal_error(goal: GoalPose, trailer_x: float, trailer_y: float, trailer_yaw: float) -> tuple[float, float]:
     """(position error [m], absolute heading error [rad]) of the trailer rear axle."""
 
@@ -629,6 +660,6 @@ def occupancy_grid_payload(raster: RasterGrid) -> dict:
 __all__ = [
     "PARAMETER_DEFAULTS", "GoalPose", "ReferenceSample", "RobotGeometry", "RobotPlan", "RobotV5Planner",
     "SegmentProgress", "SignedHitchGeometry", "StartState", "V5RobotSettings", "V5_REFERENCE_TRAILER_WHEELBASE_M",
-    "build_segments", "goal_error", "occupancy_grid_payload", "robot_from_parameters", "robot_v5_config",
-    "scale_factor", "segment_progress", "stopped_action",
+    "build_segments", "goal_error", "occupancy_grid_payload", "path_deviation", "robot_from_parameters",
+    "robot_v5_config", "scale_factor", "segment_progress", "stop_reference", "stopped_action",
 ]

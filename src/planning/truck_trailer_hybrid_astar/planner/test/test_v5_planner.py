@@ -25,9 +25,11 @@ from planner.v5_adapter import (
     V5RobotSettings,
     build_segments,
     goal_error,
+    path_deviation,
     robot_from_parameters,
     robot_v5_config,
     segment_progress,
+    stop_reference,
     stopped_action,
 )
 from planner_core.common import PlannerState, propagate_steering, trailer_rear_axle_position
@@ -276,6 +278,22 @@ def test_stopped_action_advances_finishes_or_replans():
     assert action(short_of_end) == "wait"
     assert action(short_of_end, stalled=True) == "stalled"
     assert action(at_start_of_short_segment) == "wait"
+
+
+def test_path_deviation_is_the_trailer_offset_from_its_path():
+    segment = _line_segment(2.0)
+    assert path_deviation(segment, 1.0, -0.4) == pytest.approx(0.4)
+    assert path_deviation(segment, 1.03, 0.0) == pytest.approx(0.0)                # between samples
+    assert path_deviation(segment, 2.5, 0.0) == pytest.approx(0.5)                 # past the end counts too
+
+
+def test_stop_reference_ends_at_the_trailer_with_zero_speed():
+    reverse = _line_segment(2.0, direction=-1)
+    stop = stop_reference(reverse, -1.02, 0.3)
+    assert len(stop) >= 2 and stop[-1].velocity_mps == 0.0
+    assert all(s.velocity_mps < 0.0 for s in stop[:-1])                           # still the segment's gear
+    assert stop[-1].trailer_x == pytest.approx(-1.0)                               # nearest trailer sample
+    assert stop_reference(reverse, 0.0, 0.0)[-1].trailer_x == pytest.approx(-0.05)  # at the start: two samples
 
 
 def test_goal_error_uses_wrapped_trailer_heading():
