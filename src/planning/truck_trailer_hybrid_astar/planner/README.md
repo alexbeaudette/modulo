@@ -236,13 +236,13 @@ where the vehicle stands, at most `max_replans` (3) times per goal, when
 - it has been stopped short of a segment end for `stall_replan_s` (10 s;
   `<= 0` disables this case), or
 - it left the plan while driving: the truck or trailer came closer to an
-  obstacle than `collision_margin` (or past the articulation limit), or the
+  obstacle than `collision_margin` (the hitch angle is not limited here), or the
   trailer rear axle was more than `replan_deviation_m` (0.5 m; `<= 0` disables
   this case) from its planned path for 0.5 s. The planner first stops the
   vehicle where it is by publishing a short piece of the segment that ends
   there (the controller holds at a reference end), then replans once it has
   stopped. Inside the collision margin V5 usually cannot plan; the status then
-  says to move the vehicle clear and send the goal again.
+  says to move the vehicle and send the goal again.
 
 If the replan finds the vehicle already inside V5's own goal region (the
 `goal_*_margin_m` box), that also counts as `goal reached`. With the toggle off

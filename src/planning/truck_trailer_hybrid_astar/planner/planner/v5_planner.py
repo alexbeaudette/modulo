@@ -35,8 +35,8 @@ Behaviour
     from where the vehicle stands. With it off the vehicle stays stopped and
     ``~/status`` says why.
   * Leaving the plan: while driving, when the truck or trailer is closer to an
-    obstacle than the planner allows (its ``collision_margin``) or past its
-    articulation limit, or the trailer rear axle has been more than
+    obstacle than the planner allows (its ``collision_margin``; the hitch angle
+    is not limited here), or the trailer rear axle has been more than
     ``replan_deviation_m`` from its planned path for ``OFF_PATH_HOLD_S``, a
     short stop reference ending at the vehicle is published (the controller
     holds stopped at a reference end). Once stopped, the goal is replanned
@@ -238,7 +238,7 @@ class V5PlannerNode(PlannerNode):
         x2, y2, _ = self._trailer_pose()
         state = self.planner.start_state(StartState(pose.position.x, pose.position.y, _yaw(pose.orientation),
                                                     float(self.trailer_state.hitch_angle)))
-        unsafe = self.planner.real_checker.state_invalid_reason(state, self.planner.real_geometry)
+        unsafe = self.planner.real_checker.state_map_collision_reason(state, self.planner.real_geometry)
         if unsafe:
             margin = self.planner.robot.collision_margin
             self._stop_here(segment, x2, y2, f"{unsafe} (collision margin {margin:.2f} m)")
@@ -374,7 +374,7 @@ class V5PlannerNode(PlannerNode):
             self.get_logger().info("plan for a superseded goal discarded")
             return
         if not result.success:
-            hint = "; too close to an obstacle to plan from here: move it clear and send the goal again" \
+            hint = "; V5 cannot start from this pose: move the vehicle and send the goal again" \
                 if result.failure_reason.startswith("invalid_start") else ""
             self._status(result.summary() + hint)
             return

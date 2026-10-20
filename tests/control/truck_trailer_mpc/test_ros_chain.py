@@ -82,7 +82,7 @@ def test_v5_stops_when_pushed_off_the_path_or_against_a_wall(tmp_path):
         assert spin_until(lambda: abs(sim.model.state.velocity) > 0.1, 10.0)
         sim.model.state.y = 0.4
         assert spin_until(lambda: said("leaving the plan: truck footprint collides"), 1.0), statuses
-        assert spin_until(lambda: said("move it clear"), 10.0), statuses
+        assert spin_until(lambda: said("move the vehicle"), 10.0), statuses
         assert abs(sim.model.state.velocity) < 0.03
     finally:
         executor.shutdown()
