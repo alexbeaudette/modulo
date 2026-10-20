@@ -151,9 +151,9 @@ ros2 run truck_trailer_mpc truck_trailer_mpc_debug_plotter
 
 The V5 yard planner from `Truck_Trailer_Planner_Controller`, running on the
 AgileX lanelet2 map and publishing the reference pair above. V5 itself is
-vendored **unchanged** in `src/planning/truck_trailer_hybrid_astar/planner_core` (see
-`src/planning/truck_trailer_hybrid_astar/planner_core/VENDORED.md`); everything robot- and AgileX-specific is in
-this package:
+vendored in `src/planning/truck_trailer_hybrid_astar/planner_core` (see
+`src/planning/truck_trailer_hybrid_astar/planner_core/VENDORED.md` for its few local changes); everything robot-
+and AgileX-specific is in this package:
 
 | File | Role |
 |---|---|
@@ -190,7 +190,7 @@ planner-specific is required:
 - Optional tags on a `parking_space`: `occupied=yes` (a parked trailer: hard
   obstacle; or list the way id in `occupied_parking_spaces`),
   `parking_type=parallel` (V5's either-facing/either-gear parallel policy),
-  `arrival_direction=forward|reverse` (override `default_arrival_direction`).
+  `arrival_direction=forward|reverse` (fixes the final gear for that bay).
 - Nodes need `local_x`/`local_y` tags (Local projector, as in
   `maps/tractor_trailer_rl_lab_map`; Vector Map Builder writes them for MGRS
   maps too).
@@ -205,7 +205,8 @@ Send the goal on `/planning/mission_planning/goal` (RViz/Foxglove "2D Goal
 Pose", frame `map`). **The goal is the parked trailer's rear-axle pose, heading
 = trailer heading** (V5's planning point), not the truck pose. The bay that
 contains the parked trailer is the target bay; with no bay the goal is just a
-pose (e.g. on a lane; use `default_arrival_direction: forward` there).
+pose. V5 reaches it in whichever final gear works best
+(`arrival_direction: any`, the default; `forward`/`reverse` fix it).
 `send_pose.sh` goals are truck poses for the old RL stack; don't reuse them
 as-is.
 

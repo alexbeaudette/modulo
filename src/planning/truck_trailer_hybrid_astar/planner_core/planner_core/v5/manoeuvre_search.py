@@ -37,7 +37,7 @@ from .goal_out_shooting import (
     reconstruct,
     solve,
 )
-from .goals import is_flexible_goal, parking_targets
+from .goals import parking_targets
 from .seeds import cache_seeds, exit_seeds, gaussian_seeds, random_seeds, reference_seeds
 
 
@@ -168,8 +168,9 @@ def search_direct_manoeuvres(
         if learning_recorder is not None:
             learning_recorder.emit(event, opportunity_id=opportunity_id, **payload)
 
-    flexible = is_flexible_goal(goal)
     targets = parking_targets(goal)
+    # Several facings/gears (flexible bays, any-gear goals) share one budget.
+    flexible = len(targets) > 1
     if flexible:
         # Prefer reachable body headings without dropping either polarity or gear.
         targets = tuple(sorted(targets, key=lambda target: (

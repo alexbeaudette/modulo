@@ -6,8 +6,8 @@ This folder owns the complete V5 truck-trailer planner:
   package remains `planner`; its main executable is `v5_planner`. The empty
   planner template and straight-line smoke test live with these adapters.
 - `planner_core/`: ROS-independent V5 algorithms. The ROS/Python package remains
-  `planner_core`. Its vendored Python source is unchanged; see
-  [VENDORED.md](planner_core/VENDORED.md) for provenance and update instructions.
+  `planner_core`. See [VENDORED.md](planner_core/VENDORED.md) for provenance,
+  local changes and update instructions.
 
 Keeping the two ROS packages here preserves the upstream import boundary while
 presenting one planner folder. Colcon discovers both packages recursively.

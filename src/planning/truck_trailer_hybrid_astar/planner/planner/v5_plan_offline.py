@@ -65,7 +65,7 @@ def main(argv=None) -> int:
     parser.add_argument("--start", nargs=3, type=float, metavar=("X", "Y", "YAW_DEG"))
     parser.add_argument("--hitch", type=float, default=0.0, help="start hitch angle [deg], psi_truck - psi_trailer")
     parser.add_argument("--goal", nargs=3, type=float, metavar=("X", "Y", "YAW_DEG"))
-    parser.add_argument("--arrival", choices=("forward", "reverse"), help="override default_arrival_direction")
+    parser.add_argument("--arrival", choices=("any", "forward", "reverse"), help="override arrival_direction")
     parser.add_argument("--occupied", nargs="*", default=None, help="occupied parking_space way ids")
     parser.add_argument("--total-seconds", type=float, default=None)
     parser.add_argument("--plot", help="write a PNG of the map, bays and plan")
@@ -76,7 +76,7 @@ def main(argv=None) -> int:
         print("note: set OPENBLAS_NUM_THREADS=1 for representative planning time on the Jetson", file=sys.stderr)
     params = _parameters(args.params or _default_parameter_file())
     if args.arrival:
-        params["default_arrival_direction"] = args.arrival
+        params["arrival_direction"] = args.arrival
     if args.occupied is not None:
         params["occupied_parking_spaces"] = args.occupied or [""]
     if args.total_seconds is not None:
@@ -104,11 +104,8 @@ def main(argv=None) -> int:
 
     start = StartState(args.start[0], args.start[1], math.radians(args.start[2]), math.radians(args.hitch))
     goal = GoalPose(args.goal[0], args.goal[1], math.radians(args.goal[2]))
-    space = planner.target_space(goal)
-    arrival = settings.default_arrival_direction
-    if space is not None and space.arrival_direction is not None:
-        arrival = space.arrival_direction
-    for name, state in (("start", planner.start_state(start)), ("goal", planner.goal_state(goal, arrival))):
+    for name, state in (("start", planner.start_state(start)),
+                        ("goal", planner.goal_state(goal, settings.arrival_direction))):
         reason = planner.real_checker.state_invalid_reason(state, planner.real_geometry)
         if reason:
             print(f"{name} pose is not collision-free: {reason}")
@@ -121,12 +118,12 @@ def main(argv=None) -> int:
         print(f"  segment {index + 1}: {'forward' if segment[0].velocity_mps > 0 else 'reverse'}, "
               f"{len(segment)} points, trailer path {length:.2f} m, max articulation {gamma:.1f} deg")
     if args.plot:
-        _plot(planner, result, start, goal, arrival, args.plot)
+        _plot(planner, result, start, goal, args.plot)
         print(f"plot: {args.plot}")
     return 0 if result.success else 1
 
 
-def _plot(planner, result, start, goal, arrival, path) -> None:
+def _plot(planner, result, start, goal, path) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -148,7 +145,8 @@ def _plot(planner, result, start, goal, arrival, path) -> None:
         axis.plot([s.trailer_x for s in segment], [s.trailer_y for s in segment], "-", color=color, lw=1.6,
                   label=f"segment {index + 1} trailer axle ({'F' if segment[0].velocity_mps > 0 else 'R'})")
         axis.plot([s.truck_x for s in segment], [s.truck_y for s in segment], ":", color=color, lw=0.8)
-    for state, color in ((planner.start_state(start), "tab:blue"), (planner.goal_state(goal, arrival), "gold")):
+    parked = planner.goal_state(goal, result.arrival_direction)
+    for state, color in ((planner.start_state(start), "tab:blue"), (parked, "gold")):
         corners = articulated_footprint_corners(state, planner.real_geometry)
         for body in (corners.truck, corners.trailer):
             axis.plot(*zip(*(*body, body[0])), "-", color=color, lw=1.2)

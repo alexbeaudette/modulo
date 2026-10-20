@@ -1,7 +1,7 @@
 """Run the vendored V5 yard planner for this robot (ROS-independent).
 
-``planner_core.v5`` (vendored unchanged in ``src/planning/truck_trailer_hybrid_astar/planner_core``) is the
-planner. This module only adapts this robot and an AgileX lanelet2 map to
+``planner_core.v5`` (vendored in ``src/planning/truck_trailer_hybrid_astar/planner_core``; local changes are
+listed in its VENDORED.md) is the planner. This module only adapts this robot and an AgileX lanelet2 map to
 it, and turns the result into the reference the truck-trailer MPC tracks. Two
 differences from the research setup V5 was developed for are handled here:
 
@@ -44,13 +44,16 @@ from planner_core.common import (
     wrap_to_pi,
 )
 from planner_core.v4.mission import DirectedParkingGoalRegion
-from planner_core.v5 import CirculationMap, ParkingSpace, SeedCache, V5Config, V5MissionPlanner
+from planner_core.v5 import AnyGearGoalRegion, CirculationMap, ParkingSpace, SeedCache, V5Config, V5MissionPlanner
 
 from .lanelet2_map import LaneletYardMap, RasterGrid, rasterize
 
 # V5's metre-valued defaults were tuned for this trailer wheelbase (the
 # Truck_Trailer_Planner_Controller canonical L2).
 V5_REFERENCE_TRAILER_WHEELBASE_M = 8.0
+
+# arrival_direction parameter values: the goal's final gear (0 = either).
+ARRIVAL_DIRECTIONS = {"any": 0, "forward": 1, "reverse": -1}
 
 
 @dataclass(frozen=True)
@@ -119,7 +122,7 @@ class V5RobotSettings:
     grid_resolution_m: float = 0.05
     map_padding_m: float = 1.0
     body_sample_resolution_m: float = 0.05
-    default_arrival_direction: int = -1                     # reverse into bays
+    arrival_direction: int = 0                              # final gear: 0 either, +1 forward, -1 reverse
     goal_front_margin_m: float = 0.15
     goal_rear_margin_m: float = 0.15
     goal_left_margin_m: float = 0.10
@@ -135,8 +138,8 @@ class V5RobotSettings:
     occupied_space_ids: tuple[str, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
-        if self.default_arrival_direction not in (-1, 1):
-            raise ValueError("default_arrival_direction must be -1 (reverse) or +1 (forward)")
+        if self.arrival_direction not in (-1, 0, 1):
+            raise ValueError("arrival_direction must be 0 (any), +1 (forward) or -1 (reverse)")
         if not 0.0 < self.maximum_steering_rad < math.pi / 2:
             raise ValueError("maximum_steering_rad must be in (0, pi/2)")
         if self.direct_section_steering not in {"stop", "ramp"}:
@@ -154,7 +157,8 @@ class StartState:
     steering: float = 0.0
     # Gear of the motion that ended here (a replan after a reverse segment).
     # V5 counts a gear change from it, and a start already inside the goal
-    # region only counts as parked if it arrived in the goal's gear.
+    # region only counts as parked if it arrived in the goal's gear (when the
+    # goal fixes one).
     arrived_in_reverse: bool = False
 
 
@@ -187,7 +191,7 @@ class RobotPlan:
     solved_by: str
     runtime_seconds: float
     target_space_id: str | None
-    arrival_direction: int
+    arrival_direction: int                    # final gear of the plan; requested one (0 = any) if none
     states: tuple[PlannerState, ...]          # REAL units
     directions: tuple[int, ...]               # per state: gear of the interval into it (V5 timing)
     velocity_mps: tuple[float, ...]           # per state, signed V5 timing, REAL units
@@ -226,7 +230,7 @@ PARAMETER_DEFAULTS = {
     "maximum_acceleration_mps2": 0.25, "maximum_deceleration_mps2": 0.25,
     "maximum_lateral_acceleration_mps2": 0.35, "minimum_reference_speed_mps": 0.1,
     "grid_resolution_m": 0.05, "body_sample_resolution_m": 0.05,
-    "default_arrival_direction": "reverse",
+    "arrival_direction": "any",
     "goal_front_margin_m": 0.15, "goal_rear_margin_m": 0.15,
     "goal_left_margin_m": 0.10, "goal_right_margin_m": 0.10,
     "goal_maximum_trailer_yaw_error_deg": 3.0, "goal_maximum_articulation_deg": 8.0,
@@ -240,9 +244,9 @@ def robot_from_parameters(params) -> tuple[RobotGeometry, V5RobotSettings]:
     """``RobotGeometry`` and ``V5RobotSettings`` from parameter-file values."""
 
     p = {**PARAMETER_DEFAULTS, **dict(params)}
-    arrival = str(p["default_arrival_direction"]).strip().lower()
-    if arrival not in {"forward", "reverse"}:
-        raise ValueError("default_arrival_direction must be 'forward' or 'reverse'")
+    arrival = str(p["arrival_direction"]).strip().lower()
+    if arrival not in ARRIVAL_DIRECTIONS:
+        raise ValueError("arrival_direction must be 'any', 'forward' or 'reverse'")
     lateral = float(p["maximum_lateral_acceleration_mps2"])
     robot = RobotGeometry(
         truck_wheelbase=float(p["l1"]), hitch_behind_rear_axle=float(p["l1c"]), trailer_wheelbase=float(p["l2"]),
@@ -262,7 +266,7 @@ def robot_from_parameters(params) -> tuple[RobotGeometry, V5RobotSettings]:
         minimum_reference_speed_mps=float(p["minimum_reference_speed_mps"]),
         grid_resolution_m=float(p["grid_resolution_m"]),
         body_sample_resolution_m=float(p["body_sample_resolution_m"]),
-        default_arrival_direction=1 if arrival == "forward" else -1,
+        arrival_direction=ARRIVAL_DIRECTIONS[arrival],
         goal_front_margin_m=float(p["goal_front_margin_m"]),
         goal_rear_margin_m=float(p["goal_rear_margin_m"]),
         goal_left_margin_m=float(p["goal_left_margin_m"]),
@@ -420,14 +424,16 @@ class RobotV5Planner:
         s = self.scale
         settings = self.settings
         space = self.target_space(goal)
-        arrival = settings.default_arrival_direction
+        arrival = settings.arrival_direction
         if space is not None and space.arrival_direction is not None:
             arrival = space.arrival_direction
         steering = max(-settings.maximum_steering_rad, min(settings.maximum_steering_rad, float(start.steering)))
         start_scaled = _scale_state(self.start_state(start), 1.0 / s)
-        nominal_scaled = _scale_state(self.goal_state(goal, arrival), 1.0 / s)
-        region = DirectedParkingGoalRegion(
-            nominal_scaled, self.geometry, arrival,
+        # Either gear: V5 searches both; the requested one only goes first.
+        requested = arrival or -1
+        nominal_scaled = _scale_state(self.goal_state(goal, requested), 1.0 / s)
+        region = (AnyGearGoalRegion if arrival == 0 else DirectedParkingGoalRegion)(
+            nominal_scaled, self.geometry, requested,
             front_margin=settings.goal_front_margin_m / s,
             rear_margin=settings.goal_rear_margin_m / s,
             left_margin=settings.goal_left_margin_m / s,
@@ -448,6 +454,8 @@ class RobotV5Planner:
                              result.runtime_seconds, target_id, arrival, (), (), (), (), result)
 
         trajectory = result.trajectory
+        if trajectory.directions:
+            arrival = trajectory.directions[-1]
         states = tuple(_scale_state(state, s) for state in trajectory.states)
         if result.solved_by == "preflight":
             return RobotPlan(True, "", result.solved_by, result.runtime_seconds, target_id, arrival, states,

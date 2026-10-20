@@ -31,6 +31,9 @@ from planner.v5_adapter import (
     stopped_action,
 )
 from planner_core.common import PlannerState, propagate_steering, trailer_rear_axle_position
+from planner_core.v4.mission import DirectedParkingGoalRegion
+from planner_core.v5 import AnyGearGoalRegion
+from planner_core.v5.goals import parking_targets
 
 from yard_fixture import lab_yard_osm
 
@@ -139,6 +142,32 @@ def test_parameter_file_matches_defaults():
     assert robot_from_parameters(values) == robot_from_parameters({})
 
 
+def test_arrival_direction_parameter():
+    assert robot_from_parameters({})[1].arrival_direction == 0          # either gear by default
+    assert robot_from_parameters({"arrival_direction": "Forward"})[1].arrival_direction == 1
+    assert robot_from_parameters({"arrival_direction": "reverse"})[1].arrival_direction == -1
+    with pytest.raises(ValueError, match="arrival_direction"):
+        robot_from_parameters({"arrival_direction": "backwards"})
+
+
+def test_any_gear_goal_accepts_either_final_gear():
+    planner = RobotV5Planner(_map())
+    parked = planner.goal_state(GoalPose(15.0, AISLE / 2, 0.0), -1)
+    nominal = replace(parked, x1=parked.x1 / planner.scale, y1=parked.y1 / planner.scale)
+    any_gear = AnyGearGoalRegion(nominal, planner.geometry, -1)
+    directed = DirectedParkingGoalRegion(nominal, planner.geometry, -1)
+
+    def reached(goal, gear):
+        return goal.evaluate(nominal, steering=0.0, arrival_direction=gear, stopped=True,
+                             collision_checker=planner.checker).parking_region_reached
+
+    assert reached(any_gear, 1) and reached(any_gear, -1)
+    assert reached(directed, -1) and not reached(directed, 1)
+    targets = parking_targets(any_gear)
+    assert [target.arrival_direction for target in targets] == [-1, 1]      # requested gear first
+    assert {target.state for target in targets} == {replace(nominal, reverse=False)}
+
+
 def _straight(x0, distance, direction, geometry, step=0.1):
     states = []
     for index in range(int(round(distance / step)) + 1):
@@ -174,7 +203,8 @@ def test_end_to_end_reverse_parking_plan():
     plan = planner.plan(StartState(4.0, AISLE / 2, 0.0), goal)
     assert plan.success, plan.failure_reason
     assert plan.target_space_id == "1005"
-    assert plan.segments[-1][0].velocity_mps < 0          # backs into the bay
+    assert plan.segments[-1][0].velocity_mps < 0          # backs into the bay (the only way to face out)
+    assert plan.arrival_direction == -1
     end = plan.segments[-1][-1]
     assert math.hypot(end.trailer_x - goal.x, end.trailer_y - goal.y) < 0.3
     assert abs(math.remainder(end.trailer_yaw - goal.yaw, 2 * math.pi)) <= math.radians(3.0) + 1e-9
@@ -192,6 +222,21 @@ def test_end_to_end_parallel_bay_plan():
     assert plan.target_space_id == "2001"
     end = plan.segments[-1][-1]
     assert yard.space("2001").contains(end.trailer_x, end.trailer_y)
+    assert planner.verify_real_world(plan.states) == ""
+
+
+def test_end_to_end_goal_at_a_dead_end_is_driven_into():
+    """Little room past the goal: V5 drives straight in instead of overshooting and backing up."""
+
+    planner = RobotV5Planner(_map())
+    robot = planner.robot
+    nose = robot.trailer_wheelbase + robot.hitch_behind_rear_axle + robot.truck_wheelbase + robot.truck_front_overhang
+    goal = GoalPose(30.0 - 0.3 - nose, AISLE / 2, 0.0)     # truck nose 0.2 m (+ margin) short of the end wall
+    plan = planner.plan(StartState(4.0, AISLE / 2, 0.0), goal)
+    assert plan.success, plan.failure_reason
+    assert plan.arrival_direction == 1 and plan.segments[-1][0].velocity_mps > 0
+    end = plan.segments[-1][-1]
+    assert math.hypot(end.trailer_x - goal.x, end.trailer_y - goal.y) < 0.3
     assert planner.verify_real_world(plan.states) == ""
 
 

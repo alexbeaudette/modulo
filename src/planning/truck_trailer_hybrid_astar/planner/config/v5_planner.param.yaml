@@ -55,9 +55,9 @@
     # --- Goal -----------------------------------------------------------------
     # The goal pose (RViz/Foxglove "2D Goal Pose" on goal_topic) is the PARKED
     # TRAILER REAR-AXLE pose, heading = trailer heading. The bay containing it
-    # is the target bay. Arrival gear unless the bay's arrival_direction tag
-    # says otherwise: "reverse" (back into bays) or "forward".
-    default_arrival_direction: "reverse"
+    # is the target bay. Final gear: "any" (V5 plans both and keeps the
+    # better), "forward" or "reverse"; a bay's arrival_direction tag wins.
+    arrival_direction: "any"
     goal_front_margin_m: 0.15
     goal_rear_margin_m: 0.15
     goal_left_margin_m: 0.10

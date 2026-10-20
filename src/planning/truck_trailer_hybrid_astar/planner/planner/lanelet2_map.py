@@ -22,8 +22,8 @@ Optional tags on a ``parking_space`` way (ignored by AgileX itself):
 * ``occupied=yes``: a parked trailer fills the bay; it becomes a hard obstacle.
 * ``parking_type=parallel``: V5's parallel-bay policy (either facing, either
   arrival gear) is used when this bay is the target.
-* ``arrival_direction=forward|reverse``: overrides the planner's default
-  arrival gear for this bay.
+* ``arrival_direction=forward|reverse``: fixes the final gear for this bay
+  (overrides the planner's ``arrival_direction``, by default either gear).
 
 Node coordinates come from the ``local_x``/``local_y`` tags, which AgileX's
 Local projector uses and Vector Map Builder writes for MGRS maps as well.

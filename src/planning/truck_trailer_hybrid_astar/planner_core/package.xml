@@ -4,9 +4,10 @@
   <name>planner_core</name>
   <version>0.1.0</version>
   <description>
-    ROS-independent truck-trailer planning core, vendored unchanged from
+    ROS-independent truck-trailer planning core, vendored from
     Truck_Trailer_Planner_Controller (src/planner_core) for the V5 yard
-    planner. Only the modules V5 imports are included; see VENDORED.md.
+    planner. Only the modules V5 imports are included; see VENDORED.md
+    (provenance and local changes).
   </description>
   <maintainer email="ben.schnapp@cplaneai.com">Electrans</maintainer>
   <license>Apache-2.0</license>

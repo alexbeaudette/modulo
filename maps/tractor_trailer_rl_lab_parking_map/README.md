@@ -37,8 +37,7 @@ floor; none of the missions below use them.
 
 `v5_planner.param.yaml` here is the package default with
 `collision_margin: 0.35` (body clearance, added to the 0.20 m already inside
-the walls) and `default_arrival_direction: forward` (goals in the corridor are
-driven into, not backed into).
+the walls).
 
 ```bash
 MAP_PATH=$HOME/Alex/maps/tractor_trailer_rl_lab_parking_map \
