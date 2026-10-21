@@ -11,6 +11,7 @@ uint8 STOP_RECORDING = 6  # also stops the sensors of a sensor recording
 uint8 CHECK_SENSORS = 7   # robot, while IDLE: check that the LiDAR, IMU and CAN send data
 uint8 RECORD_SENSORS = 8  # robot, while IDLE: start the sensors and record them for a map
 uint8 MAKE_MAP = 9        # while IDLE: make maps/generated/<map or bag> from the recording below
+uint8 SET_SIM_STEERING_DELAY = 10 # simulation: change steering dead time, idle or running
 
 uint8 command
 string mode               # CONFIGURE only: simulation | robot
@@ -21,6 +22,7 @@ string controller
 string can_interface
 string imu_port
 string bag                # MAKE_MAP: source recording; RECORD/RECORD_SENSORS: optional new bag name
+float64 steer_delay_s 0.09 # CONFIGURE or SET_SIM_STEERING_DELAY, seconds
 ---
 bool accepted
 string message

@@ -227,8 +227,12 @@ def _setup(context) -> list:
                             arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
+            sim_overrides = {"trailer_enabled": trailer}
+            steer_delay = LaunchConfiguration("steer_delay_s", default="").perform(context)
+            if steer_delay:
+                sim_overrides["steer_delay_s"] = float(steer_delay)
             actions.append(Node(package="agilex_sim", executable="sim", name="agilex_sim", output="screen",
-                                parameters=[_share("agilex_sim", "config", "sim.param.yaml"), {"trailer_enabled": trailer}]))
+                                parameters=[_share("agilex_sim", "config", "sim.param.yaml"), sim_overrides]))
         return _supervise(actions)
     if selected("can"):
         actions.append(Node(package="agilex_vehicle", executable="hunter_can", name="hunter_can", output="screen",
@@ -270,6 +274,7 @@ def generate_launch_description() -> LaunchDescription:
         "component": ("all", "all or one independently runnable subsystem"),
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
+        "steer_delay_s": ("", "simulator steering dead time in seconds; empty uses sim.param.yaml"),
         "trailer": ("true", "true: trailer attached (truck-trailer MPC); false: truck only (truck_mpc)"),
         "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner"),
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc (must match trailer setting)"),

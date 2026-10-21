@@ -297,6 +297,26 @@ ros2 launch agilex_bringup agilex.launch.py sim:=true
 RViz opens with the map and the AgileX panel, as in the [GUI](#the-agilex-gui);
 the simulated robot starts at the map origin.
 
+The simulator already models 0.09 s of steering dead time, followed by a
+0.11 s first-order lag and a steering rate limit. In the app, select
+**Simulation** and edit **Steering delay** in the Session card. Press Enter or
+leave the field to apply it; it works before Start and while running. The
+selected value is reused for the next simulation in that app session.
+Override the dead time at
+launch, or change it while running (including sessions started in the app):
+
+```bash
+ros2 launch agilex_bringup agilex.launch.py sim:=true steer_delay_s:=0.2
+ros2 param set /agilex_sim steer_delay_s 0.2
+```
+
+Use `0.0` to disable the dead time; the steering lag and rate limit still apply.
+Live changes affect pending and future steering commands. Set the value before
+starting a maneuver for comparable runs. Persistent defaults are in
+`src/sim/agilex_sim/config/sim.param.yaml`; live edits reset when the simulator
+restarts. Simulated hitch feedback is immediate and does not model the robot's
+LiDAR estimator/filter delay.
+
 1. Optional: move it with **2D Pose Estimate**.
 2. Give a goal with **2D Goal Pose**. For `v5_planner`, the goal is the
    *parked trailer's rear-axle pose*, not the truck's (see

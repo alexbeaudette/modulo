@@ -8,3 +8,4 @@ __pycache__/
 rosbags/
 maps/generated/
 config/hitch_calibration.yaml
+maps/backups

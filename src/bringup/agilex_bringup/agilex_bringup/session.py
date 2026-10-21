@@ -1,5 +1,6 @@
 """Shared simulation/experiment lifecycle, independent of the display."""
 from dataclasses import dataclass, replace
+from math import isfinite
 import os
 from pathlib import Path
 import re
@@ -94,8 +95,11 @@ class SessionConfig:
     controller: str = ""          # empty: the controller for the trailer setting
     can_interface: str = "can0"
     imu_port: str = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+    steer_delay_s: float = 0.09
 
     def __post_init__(self):
+        if not isfinite(self.steer_delay_s) or self.steer_delay_s < 0:
+            raise ValueError("Steering delay must be finite and nonnegative")
         if self.mode not in MODES:
             raise ValueError("Choose simulation or robot")
         if self.planner not in PLANNERS:
@@ -135,7 +139,8 @@ class SessionConfig:
                 f"trailer:={str(self.trailer).lower()}", f"planner:={self.planner}",
                 f"controller:={self.controller}", f"map:={self.map_name}",
                 f"can_interface:={self.can_interface}", f"imu_port:={self.imu_port}",
-                "rviz:=false", f"receive_only:={str(not active_can).lower()}"]
+                "rviz:=false", f"receive_only:={str(not active_can).lower()}",
+                *([f"steer_delay_s:={self.steer_delay_s}"] if self.mode == "simulation" else [])]
 
 
 def can_is_up(interface):

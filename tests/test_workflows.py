@@ -77,6 +77,26 @@ def test_independent_components_do_not_need_a_map(component, monkeypatch, tmp_pa
     assert launch._setup(context)
 
 
+@pytest.mark.parametrize("delay", ["", "0.0", "0.2"])
+def test_sim_steering_delay_launch_override(delay, monkeypatch, tmp_path):
+    from launch import LaunchContext
+
+    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "test_delay_launch")
+    monkeypatch.setattr(launch, "_share", lambda *parts: str(tmp_path / "sim.param.yaml"))
+    monkeypatch.setattr(launch, "_supervise", lambda actions: actions)
+    monkeypatch.setattr(launch, "Node", lambda **kwargs: kwargs)
+    context = LaunchContext()
+    context.launch_configurations.update(dict(component="sim", sim="true", trailer="true",
+                                             rviz="false", steer_delay_s=delay))
+    actions = launch._setup(context)
+    assert len(actions) == 1
+    overrides = actions[0]["parameters"][-1]
+    if delay:
+        assert overrides["steer_delay_s"] == float(delay)
+    else:
+        assert "steer_delay_s" not in overrides  # preserve the YAML default
+
+
 @pytest.mark.parametrize("trailer,controller", [(False, "truck_mpc"), (True, "truck_trailer_mpc")])
 def test_controller_selection_starts_exactly_one_compatible_controller(trailer, controller, monkeypatch, tmp_path):
     from launch import LaunchContext

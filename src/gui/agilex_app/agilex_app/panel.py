@@ -296,6 +296,19 @@ class Panel(QtWidgets.QScrollArea):
         self.robot_io.hide()
         setup.addWidget(self.robot_io)
         session.addWidget(self.setup)
+        self.sim_delay = QtWidgets.QDoubleSpinBox()
+        self.sim_delay.setRange(0.0, 5.0)
+        self.sim_delay.setDecimals(2)
+        self.sim_delay.setSingleStep(0.01)
+        self.sim_delay.setSuffix(" s")
+        self.sim_delay.setValue(0.09)
+        self.sim_delay.setKeyboardTracking(False)
+        self.sim_delay.setToolTip("Time before a steering command reaches the wheels. "
+                                 "Applies when you press Enter or leave this field, including while running.")
+        self.sim_delay.editingFinished.connect(lambda: self.bridge.send(
+            "SET_SIM_STEERING_DELAY", steer_delay_s=self.sim_delay.value()))
+        self.sim_delay_row = self._row("Steering delay", self.sim_delay)
+        session.addWidget(self.sim_delay_row)
         for widget in (self.simulation, self.robot, self.trailer):
             widget.clicked.connect(lambda *_: self._send_setup())
 
@@ -642,7 +655,7 @@ class Panel(QtWidgets.QScrollArea):
         return dict(mode="robot" if self.robot.isChecked() else "simulation", trailer=self.trailer.isChecked(),
                     map=self.map_box.currentData() or "", planner=self.planner_box.currentData() or "",
                     controller=self.controller_box.currentData() or "", can_interface=self.can.text().strip(),
-                    imu_port=self.imu.text().strip())
+                    imu_port=self.imu.text().strip(), steer_delay_s=self.sim_delay.value())
 
     def _send_setup(self):
         self.bridge.send("CONFIGURE", **self._setup_fields())
@@ -724,6 +737,10 @@ class Panel(QtWidgets.QScrollArea):
 
     def _show_session(self, status):
         connected, state = self.connected, self.state
+        self.sim_delay_row.setVisible(connected and status.mode == "simulation")
+        self.sim_delay.setEnabled(connected and state in (IDLE, OBSERVING, ENGAGED))
+        if connected and not self.sim_delay.hasFocus():
+            self.sim_delay.setValue(getattr(status, "steer_delay_s", 0.09))
         if connected:
             index = min(state, len(STATE_NAMES) - 1)
             set_chip(self.state_chip, STATE_NAMES[index], STATE_TONES[index])

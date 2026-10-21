@@ -414,3 +414,36 @@ def test_terminals_button_follows_the_session_logs(app, monkeypatch):
     bridge.status.set(SimpleNamespace(**{**vars(status), "log_dir": ""}))
     panel.refresh()
     assert not panel.terminals.isEnabled()
+
+
+def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    status = SessionStatus(mode='simulation', state=SessionStatus.IDLE,
+        map='lab', planner='v5_planner', controller='truck_trailer_mpc', trailer=True,
+        maps=['lab'], planners=['v5_planner'], planner_labels=['Trailer parking'],
+        controllers=['truck_trailer_mpc'], controller_labels=['Truck-trailer MPC'], steer_delay_s=0.12)
+    bridge.status.set(status)
+    panel.refresh()
+    assert panel.sim_delay_row.isVisible() and panel.sim_delay.isEnabled()
+    assert panel.sim_delay.value() == 0.12
+    panel.sim_delay.setValue(0.2)
+    panel.sim_delay.editingFinished.emit()
+    assert bridge.sent[-1] == ('SET_SIM_STEERING_DELAY', {'steer_delay_s': 0.2})
+    assert panel._setup_fields()['steer_delay_s'] == 0.2
+    status.state = SessionStatus.ENGAGED
+    status.steer_delay_s = 0.2
+    bridge.status.set(status)
+    panel.refresh()
+    assert not panel.setup.isEnabled() and panel.sim_delay.isEnabled()
+    panel.sim_delay.setValue(0.3)
+    panel.sim_delay.editingFinished.emit()
+    assert bridge.sent[-1] == ('SET_SIM_STEERING_DELAY', {'steer_delay_s': 0.3})
+    status.mode = 'robot'
+    panel.refresh()
+    assert not panel.sim_delay_row.isVisible()
+    panel.close()

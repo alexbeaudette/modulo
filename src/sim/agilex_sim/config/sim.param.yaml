@@ -14,7 +14,9 @@
 
     # Steering actuator, measured on the real Hunter 2026-08-03 (step responses,
     # both directions): dead time, then first-order lag, then rate limit.
-    steer_delay_s: 0.09           # CAN + control-loop transport delay
+    # Editable at launch with steer_delay_s:=0.2 or while running:
+    # ros2 param set /agilex_sim steer_delay_s 0.2
+    steer_delay_s: 0.09           # CAN + control-loop transport delay [s], >= 0
     steer_time_constant_s: 0.11   # first-order lag (small, unclipped steps)
     steer_rate_limit: 1.18        # [rad/s] large steps clip here
     max_steer: 0.4363323129985824               # [rad] 25 degrees, matching the planner/MPC limit

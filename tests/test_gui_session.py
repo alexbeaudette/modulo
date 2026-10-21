@@ -585,3 +585,41 @@ def test_nodes_just_stopped_get_time_to_leave_the_graph(manager, monkeypatch):
     node.get_node_names = lambda: ["hunter_can"]  # another session's driver
     command(node, "START")
     assert node.state() == node.Status.IDLE and node.message == "Stop the other session first: hunter_can"
+
+
+def test_sim_delay_is_passed_at_start_and_updated_live_only_after_ack(manager):
+    from concurrent.futures import Future
+    from rcl_interfaces.msg import SetParametersResult
+    from rcl_interfaces.srv import SetParametersAtomically
+
+    node, _ = manager
+    assert command(node, 'SET_SIM_STEERING_DELAY', steer_delay_s=0.2).accepted
+    assert 'steer_delay_s:=0.2' in node.config.arguments('sim')
+    assert command(node, 'START').accepted
+    calls = []
+    future = Future()
+    node._sim_parameters = SimpleNamespace(service_is_ready=lambda: True,
+        call_async=lambda request: calls.append(request) or future)
+    assert command(node, 'SET_SIM_STEERING_DELAY', steer_delay_s=0.35).accepted
+    assert node.config.steer_delay_s == 0.2
+    parameter = calls[0].parameters[0]
+    assert parameter.name == 'steer_delay_s' and parameter.value.double_value == 0.35
+    future.set_result(SetParametersAtomically.Response(result=SetParametersResult(successful=True)))
+    assert node.config.steer_delay_s == node.session.config.steer_delay_s == 0.35
+    assert not command(node, 'SET_SIM_STEERING_DELAY', steer_delay_s=-0.1).accepted
+
+    # Rejection must keep the last acknowledged value in the app and next run.
+    rejected = Future()
+    node._sim_parameters.call_async = lambda request: rejected
+    assert command(node, 'SET_SIM_STEERING_DELAY', steer_delay_s=0.4).accepted
+    rejected.set_result(SetParametersAtomically.Response(result=SetParametersResult(successful=False,
+                                                                                   reason='rejected')))
+    assert node.config.steer_delay_s == 0.35
+    assert 'rejected' in node.message
+
+
+def test_robot_does_not_accept_or_launch_sim_delay(manager):
+    node, _ = manager
+    assert command(node, 'CONFIGURE', mode='robot').accepted
+    assert not command(node, 'SET_SIM_STEERING_DELAY', steer_delay_s=0.3).accepted
+    assert not any(arg.startswith('steer_delay_s:=') for arg in node.config.arguments('can'))

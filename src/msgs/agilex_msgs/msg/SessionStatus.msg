@@ -21,6 +21,7 @@ string planner
 string controller
 string can_interface
 string imu_port
+float64 steer_delay_s 0.09 # selected simulation steering dead time, seconds
 
 # Choices valid for this mode and trailer setting
 string[] maps

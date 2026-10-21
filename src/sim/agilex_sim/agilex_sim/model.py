@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from math import asin, atan, atan2, cos, exp, sin, tan
+from math import asin, atan, atan2, cos, exp, isfinite, sin, tan
 
 
 @dataclass
@@ -74,6 +74,8 @@ class TruckTrailerModel:
     """Fixed-step integrator. Call :meth:`command` on arrival, :meth:`advance` on a timer."""
 
     def __init__(self, params: ModelParams, step_s: float = 0.01) -> None:
+        if not isfinite(params.steer_delay_s) or params.steer_delay_s < 0:
+            raise ValueError("steer_delay_s must be finite and nonnegative")
         self.params = params
         self.step_s = step_s
         self.state = State()

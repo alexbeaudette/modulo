@@ -13,10 +13,9 @@ state, and their ``/control/command/control_cmd`` drives the model.
        /vehicle/status/control_mode     agilex_msgs/ControlModeReport
        /vehicle/trailer_state           agilex_msgs/TrailerState (trailer only)
 
-The odometry is perfect (no noise): stationary localization noise on the robot
-was measured at ~0.09 deg yaw / 4 mm, too small to matter for controller
-tuning. Actuator dynamics are what make sim-tuned gains fail on hardware, and
-those are modelled (see ``model.py``).
+Odometry and hitch feedback are perfect (no noise or estimator/filter delay).
+Steering actuator delay, lag and rate limits are modelled (see ``model.py``).
+Real feedback latency can therefore expose oscillations absent in this sim.
 """
 
 from __future__ import annotations
@@ -58,6 +57,8 @@ class SimNode(Node):
         self.trailer_enabled = bool(params.trailer_enabled)
         rate_hz = float(self.get_parameter("integration_rate_hz").value)
         self.model = TruckTrailerModel(params, step_s=1.0 / rate_hz)
+        self.add_on_set_parameters_callback(self._validate_steering_delay)
+        self.add_post_set_parameters_callback(self._apply_steering_delay)
         x0, y0, yaw0 = (float(v) for v in self.get_parameter("initial_pose").value)
         self.model.reset(x0, y0, yaw0)
         self.map_frame = str(self.get_parameter("map_frame").value)
@@ -73,8 +74,30 @@ class SimNode(Node):
 
         self.get_logger().info(
             f"agilex_sim up: trailer={'on' if self.trailer_enabled else 'off'}, "
-            f"wheel_base {params.wheel_base:.2f} m, start ({x0:.2f}, {y0:.2f}, {yaw0:.2f} rad)"
+            f"wheel_base {params.wheel_base:.2f} m, start ({x0:.2f}, {y0:.2f}, {yaw0:.2f} rad), "
+            f"steering delay {params.steer_delay_s:.3f} s"
         )
+
+    def _validate_steering_delay(self, parameters):
+        from math import isfinite
+        from rcl_interfaces.msg import SetParametersResult
+        from rclpy.parameter import Parameter
+
+        for parameter in parameters:
+            if parameter.name == "steer_delay_s" and (
+                parameter.type_ != Parameter.Type.DOUBLE
+                or not isfinite(parameter.value) or parameter.value < 0
+            ):
+                return SetParametersResult(successful=False,
+                    reason="steer_delay_s must be a finite, nonnegative number of seconds")
+        return SetParametersResult(successful=True)
+
+    def _apply_steering_delay(self, parameters):
+        for parameter in parameters:
+            if parameter.name == "steer_delay_s":
+                # Queue entries contain command arrival times; changing the delay
+                # preserves command order and applies to commands still pending.
+                self.model.params.steer_delay_s = parameter.value
 
     def _setup_interfaces(self) -> None:
         from agilex_msgs.msg import Control

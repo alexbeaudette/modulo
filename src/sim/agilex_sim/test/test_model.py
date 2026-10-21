@@ -150,3 +150,9 @@ def test_reset_clears_everything() -> None:
     assert (s.x, s.y, s.yaw, s.gamma, s.velocity, s.steer) == (1.0, 2.0, 0.5, 0.0, 0.0, 0.0)
     model.advance(1.0)  # no stale command left in the delay queue
     assert model.state.steer == 0.0 and model.state.velocity == 0.0
+
+
+@pytest.mark.parametrize('delay', [-0.1, float('nan'), float('inf')])
+def test_invalid_steering_delay_rejected(delay):
+    with pytest.raises(ValueError, match='steer_delay_s'):
+        TruckTrailerModel(ModelParams(steer_delay_s=delay))

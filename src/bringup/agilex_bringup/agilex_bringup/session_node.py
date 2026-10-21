@@ -56,6 +56,7 @@ class SessionManager(Node):
         from sensor_msgs.msg import Imu, PointCloud2
         from std_msgs.msg import String
         from std_srvs.srv import Trigger
+        from rcl_interfaces.srv import SetParametersAtomically
 
         self.root = Path(root)
         self.session = session or Session(root)
@@ -78,6 +79,9 @@ class SessionManager(Node):
         self._saved_goal = None
         self._goal_pending = False
         self._last_replayed_goal = None
+        self._sim_delay_pending = False
+        self._sim_parameters = self.create_client(SetParametersAtomically,
+                                                  "/agilex_sim/set_parameters_atomically")
         self.Status, self.Command, self.Control = SessionStatus, SessionCommand, Control
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -241,11 +245,48 @@ class SessionManager(Node):
                 raise RuntimeError("Stop the session before changing the setup")
             self.config = self.config.updated(
                 mode=request.mode, trailer=request.trailer, map_name=request.map, planner=request.planner,
-                controller=request.controller, can_interface=request.can_interface, imu_port=request.imu_port)
+                controller=request.controller, can_interface=request.can_interface, imu_port=request.imu_port,
+                steer_delay_s=request.steer_delay_s)
             self._refresh_files()
             self.message = "Ready to start." if self.config.map_name in self.maps else \
                 f"Map {self.config.map_name} not found under maps/."
             return self.message
+        if request.command == C.SET_SIM_STEERING_DELAY:
+            if self.config.mode != "simulation":
+                raise RuntimeError("Steering delay is a simulation setting")
+            updated = self.config.updated(steer_delay_s=request.steer_delay_s)
+            if not active:
+                self.config = updated
+                self.message = f"Simulation steering delay: {updated.steer_delay_s:.2f} s"
+                return self.message
+            if self._sim_delay_pending:
+                raise RuntimeError("Wait for the steering delay update to finish")
+            if not self._sim_parameters.service_is_ready():
+                raise RuntimeError("Simulator is not ready to change steering delay")
+            from rcl_interfaces.srv import SetParametersAtomically
+            from rclpy.parameter import Parameter
+            parameters = SetParametersAtomically.Request(parameters=[
+                Parameter("steer_delay_s", value=float(updated.steer_delay_s)).to_parameter_msg()])
+            session_config = self.session.config
+            self._sim_delay_pending = True
+
+            def done(future):
+                self._sim_delay_pending = False
+                if self.session.config is not session_config or not self.session.processes:
+                    return
+                try:
+                    result = future.result().result
+                    if not result.successful:
+                        raise RuntimeError(result.reason)
+                    self.config = updated
+                    self.session.config = updated
+                    self.message = f"Simulation steering delay: {updated.steer_delay_s:.2f} s"
+                except Exception as error:
+                    self.message = f"Steering delay update failed: {error}"
+                self.publish_status(force=True)
+
+            self._sim_parameters.call_async(parameters).add_done_callback(done)
+            return "Updating simulation steering delay…"
         if request.command == C.START:
             self._check_idle()
             self.seen.clear()
@@ -460,6 +501,7 @@ class SessionManager(Node):
         msg.mode, msg.trailer, msg.map = config.mode, config.trailer, config.map_name
         msg.planner, msg.controller = config.planner, config.controller
         msg.can_interface, msg.imu_port = config.can_interface, config.imu_port
+        msg.steer_delay_s = config.steer_delay_s
         msg.maps = self.maps
         msg.planners = planner_options(config.mode, config.trailer)
         msg.planner_labels = [PLANNERS[name][0] for name in msg.planners]
