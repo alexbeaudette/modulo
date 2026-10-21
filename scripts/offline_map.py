@@ -21,6 +21,19 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def message_stamp(message, received, source):
+    """Use host-clock acquisition stamps without confusing recorder queue delays with gaps."""
+    if source == "receive":
+        return received
+    if source != "header":
+        raise ValueError(f"Unknown timestamp source: {source}")
+    stamp = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
+    if stamp <= 0 or abs(stamp - received) > 2_000_000_000:
+        raise ValueError("Sensor header timestamp is not on the recorder clock (within 2 s). "
+                         "Use timestamp_source: receive for legacy/device-clock bags.")
+    return stamp
+
+
 def read_motion(bag, config):
     from rclpy.serialization import deserialize_message
     from sensor_msgs.msg import Imu
@@ -34,6 +47,11 @@ def read_motion(bag, config):
     if not imu_topic or not wheel_topic:
         raise ValueError("Mapping requires LiDAR, IMU and wheel-speed coverage. Missing IMU or wheel topic; run inspect.")
     raw_can = types[wheel_topic] == "can_msgs/msg/Frame"
+    source = config.get("timestamp_source", "auto")
+    if source == "auto":
+        source = "receive" if raw_can else "header"
+    if source not in ("receive", "header") or (raw_can and source == "header"):
+        raise ValueError("timestamp_source must be auto, receive, or header (header requires VelocityReport)")
     if raw_can:
         expected = ["std_msgs/Header header", "uint32 id", "uint8 dlc", "uint8[8] data", "uint8 err", "uint8 rtr", "uint8 eff"]
         definitions = reader.get_all_message_definitions() if hasattr(reader, "get_all_message_definitions") else []
@@ -56,7 +74,7 @@ def read_motion(bag, config):
         if topic == imu_topic:
             message = deserialize_message(raw, Imu)
             vector = [message.angular_velocity.x, message.angular_velocity.y, message.angular_velocity.z]
-            gyro.append((stamp, float((imu_rotation @ vector)[2])))
+            gyro.append((message_stamp(message, stamp, source), float((imu_rotation @ vector)[2])))
         elif raw_can:
             frame = decode_legacy_frame(raw)
             if frame is not None and frame[0] == ID_MOTION_STATE and len(frame[1]) == 8:
@@ -64,8 +82,8 @@ def read_motion(bag, config):
                 wheel.append((stamp, speed))
         else:
             message = deserialize_message(raw, VelocityReport)
-            wheel.append((stamp, float(message.longitudinal_velocity)))
-    return wheel, gyro, dict(imu_topic=imu_topic, wheel_topic=wheel_topic, timestamp_source="bag receive timestamp",
+            wheel.append((message_stamp(message, stamp, source), float(message.longitudinal_velocity)))
+    return wheel, gyro, dict(imu_topic=imu_topic, wheel_topic=wheel_topic, timestamp_source=source,
                              wheel_source="Hunter motion-state encoder speed" if raw_can else "VelocityReport encoder speed")
 
 
@@ -155,6 +173,17 @@ def filter_cloud(points, config, trailer=False):
     return np.ascontiguousarray(points[~inside], dtype=np.float64)
 
 
+def filter_operator_returns(points, config, elapsed_s, remaining_s):
+    """Exclude the laptop operator near the truck during recording start/stop."""
+    radius = config.get("operator_exclusion_radius_m", 0.0)
+    window = config.get("operator_window_s", 0.0)
+    if not all(np.isfinite(value) and value >= 0 for value in (radius, window)):
+        raise ValueError("Operator exclusion radius and window must be finite and nonnegative")
+    if radius > 0 and window > 0 and min(elapsed_s, remaining_s) <= window:
+        points = points[np.linalg.norm(points[:, :2], axis=1) > radius]
+    return points
+
+
 class VoxelCloud:
     """One representative per map voxel; memory scales with mapped area."""
     def __init__(self, resolution):
@@ -217,11 +246,12 @@ def create_map(args):
     distance = 0.0
     while reader.has_next() and (args.max_scans is None or len(poses) < args.max_scans):
         _, data, stamp = read_next(reader)
+        msg = deserialize_message(data, PointCloud2)
+        stamp = message_stamp(msg, stamp, sensor_report["timestamp_source"])
         if last_stamp is not None:
             gap = (stamp - last_stamp) / 1e9
             if gap <= 0 or gap > config["max_scan_gap_s"]:
                 raise ValueError(f"Scan timestamp discontinuity ({gap:.3f} s). Split the bag into continuous runs.")
-        msg = deserialize_message(data, PointCloud2)
         frames.add(msg.header.frame_id)
         if len(frames) > 1:
             raise ValueError(f"Sensor frame changed during recording: {frames}")
@@ -264,11 +294,14 @@ def create_map(args):
         index = 0
         while reader.has_next() and index < len(poses):
             _, raw, stamp = read_next(reader)
+            message = deserialize_message(raw, PointCloud2)
+            stamp = message_stamp(message, stamp, sensor_report["timestamp_source"])
             if stamp != poses[index][0]:
                 raise ValueError("Bag ordering changed between mapping passes")
-            message = deserialize_message(raw, PointCloud2)
             records = point_cloud2.read_points(message, field_names=("x", "y", "z"), skip_nans=True).reshape(-1)
             points = filter_cloud(np.column_stack([records[name] for name in ("x", "y", "z")]), config, args.trailer)
+            points = filter_operator_returns(points, config, (stamp - first_stamp) / 1e9,
+                                             (last_stamp - stamp) / 1e9)
             yield poses[index][1], transform_points(poses[index][1], points)
             index += 1
 
@@ -288,7 +321,8 @@ def create_map(args):
         write_pcd(staging / "pointcloud_full.pcd", points)
         with (staging / "trajectory.csv").open("w", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow(["receive_stamp_ns", "x", "y", "z"] + [f"T{r}{c}" for r in range(4) for c in range(4)])
+            writer.writerow([f"{sensor_report['timestamp_source']}_stamp_ns", "x", "y", "z"]
+                            + [f"T{r}{c}" for r in range(4) for c in range(4)])
             for stamp, pose in poses:
                 writer.writerow([stamp, *pose[:3, 3], *pose.ravel()])
         np.savez_compressed(staging / "fusion_diagnostics.npz", timestamps_ns=[stamp for stamp, _ in poses],

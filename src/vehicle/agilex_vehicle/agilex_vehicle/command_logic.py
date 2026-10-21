@@ -44,6 +44,16 @@ class CommandArbiter:
         self._deadman = False
         self._auto_enable = False
         self._last_steer = 0.0
+        self._inhibit = False
+        self._inhibit_stamp_s: float | None = None
+
+    def update_inhibit(self, inhibit: bool, now_s: float) -> None:
+        if (inhibit != self._inhibit or (self._inhibit_stamp_s is not None
+                and not 0.0 <= now_s - self._inhibit_stamp_s <= 0.3)):
+            # Never replay a command received before a feedback pause/recovery.
+            self._auto = _Stamped()
+        self._inhibit = inhibit
+        self._inhibit_stamp_s = now_s
 
     def update_auto(self, speed: float, steer: float, now_s: float) -> None:
         self._auto = _Stamped(speed, steer, now_s)
@@ -68,6 +78,12 @@ class CommandArbiter:
         if joy_fresh and self._deadman:
             self._last_steer = self._joy.steer
             return self._joy.speed, self._joy.steer, "joystick"
+        # Standalone driving needs no session manager. Once supervised, loss
+        # of its heartbeat must stop autonomous commands, even if MPC is alive.
+        if self._inhibit_stamp_s is not None and (
+            self._inhibit or not 0.0 <= now_s - self._inhibit_stamp_s <= 0.3
+        ):
+            return 0.0, self._last_steer, "feedback_inhibited"
         if self.require_deadman_for_auto and not (joy_fresh and self._auto_enable):
             return 0.0, self._last_steer, "auto_not_enabled"
         if self._fresh(self._auto, self.cmd_timeout_s, now_s):

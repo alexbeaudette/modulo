@@ -37,6 +37,37 @@ def test_require_deadman_for_auto():
     assert arbiter.select(1.15) == (0.4, 0.2, "auto")
 
 
+def test_feedback_inhibit_blocks_continuing_commands_and_discards_pre_recovery_command():
+    arbiter = CommandArbiter()
+    arbiter.update_auto(0.4, 0.2, 1.0)
+    assert arbiter.select(1.0)[0] == 0.4
+    arbiter.update_inhibit(True, 1.01)
+    arbiter.update_auto(0.4, -0.2, 1.02)
+    assert arbiter.select(1.03) == (0.0, 0.2, "feedback_inhibited")
+    arbiter.update_inhibit(False, 1.04)
+    assert arbiter.select(1.05)[0] == 0.0
+    arbiter.update_auto(0.1, 0.1, 1.06)
+    assert arbiter.select(1.07) == (0.1, 0.1, "auto")
+
+
+def test_lost_supervisor_heartbeat_stops_even_with_fresh_controller_commands():
+    arbiter = CommandArbiter()
+    arbiter.update_inhibit(False, 1.0)
+    arbiter.update_auto(0.4, 0.2, 1.1)
+    assert arbiter.select(1.2)[0] == 0.4
+    arbiter.update_auto(0.4, 0.2, 1.4)
+    assert arbiter.select(1.4)[2] == "feedback_inhibited"
+    arbiter.update_inhibit(False, 1.41)
+    assert arbiter.select(1.42)[0] == 0.0
+
+
+def test_manual_deadman_retains_priority_during_feedback_inhibit():
+    arbiter = CommandArbiter()
+    arbiter.update_inhibit(True, 1.0)
+    arbiter.update_joy(True, False, -0.1, -0.3, 1.0)
+    assert arbiter.select(1.1) == (-0.1, -0.3, "joystick")
+
+
 def test_mode_requests_repeat_until_first_can_control():
     modes = ModeSupervisor(request_period_s=1.0)
     assert modes.should_request(0.0)

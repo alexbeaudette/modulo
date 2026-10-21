@@ -40,6 +40,7 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/planning/planner/trajectory` | `agilex_msgs/Trajectory` (latched) | planner | `truck_trailer_mpc`, `truck_mpc`, viz |
 | `/planning/planner/trailer_path` | `nav_msgs/Path` (latched) | planner | truck-trailer MPC, viz |
 | `/control/command/control_cmd` | `agilex_msgs/Control` | `truck_trailer_mpc` (`trailer:=true`) or `truck_mpc` (`trailer:=false`) | vehicle node, sim |
+| `/vehicle/auto_inhibit` | `std_msgs/Bool` (latched), 20 Hz: true blocks autonomous commands; once received, a heartbeat older than 0.3 s also blocks them | GUI session manager | vehicle command arbiter; joystick deadman retains priority |
 | `/vehicle/status/velocity_status` | `agilex_msgs/VelocityReport` | vehicle node, sim | localization |
 | `/vehicle/status/steering_status` | `agilex_msgs/SteeringReport` | vehicle node, sim | both MPCs, localization |
 | `/vehicle/status/control_mode` | `agilex_msgs/ControlModeReport` | vehicle node, sim | (monitoring) |
@@ -82,8 +83,14 @@ While the GUI session manager is running, each received LiDAR scan produces a
 timing sample. Receive or scan-stamp gaps over 0.3 s and non-increasing scan
 stamps produce a warning when the next scan arrives. Experiment recordings
 include these samples and hitch raw/filtered angles and calibration status;
-raw LiDAR remains in sensor recordings. The motion watchdog still stops on
-feedback older than 0.5 s, including an outage that never recovers.
+raw LiDAR remains in sensor recordings. Feedback older than 0.5 s stops motion.
+On the robot, a LiDAR/hitch-only interruption holds autonomous speed at zero
+at the CAN command arbiter for up to one additional second, retaining the
+planner and controller. Fresh feedback allows the current plan to continue,
+using a new controller command. An interruption that persists, or stale pose,
+steering or IMU, tears down motion and requires Engage again. This does not
+re-request chassis CAN control after an e-stop or RC takeover. Simulation
+keeps the immediate watchdog disengagement.
 
 With dimension priors enabled, the hitch estimator fits finite front and side
 faces about the known physical hinge, using LiDAR mounting and trailer dimensions.

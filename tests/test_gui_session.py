@@ -82,6 +82,38 @@ def test_robot_observation_is_receive_only_and_stop_restores_passive_can(tmp_pat
     assert not session.motion
 
 
+def test_robot_waits_for_restarted_can_before_launching_motion(tmp_path):
+    session = FakeSession(tmp_path)
+    session.config = SessionConfig(mode="robot")
+    session._launch("can")
+
+    def ready():
+        assert session.events[-2:] == [("stop", "can"), ("start", "can", True)]
+        assert "control" not in session.processes and "planning" not in session.processes
+        assert not session.motion
+        session.events.append(("feedback",))
+
+    session.run(wait_for_feedback=ready)
+    assert session.events[-3:] == [("feedback",), ("start", "control", False),
+                                   ("start", "planning", False)]
+    assert session.motion
+
+
+def test_robot_feedback_startup_failure_never_launches_motion(tmp_path):
+    session = FakeSession(tmp_path)
+    session.config = SessionConfig(mode="robot")
+    session._launch("can")
+
+    def timeout():
+        raise RuntimeError("feedback timeout")
+
+    with pytest.raises(RuntimeError, match="feedback timeout"):
+        session.run(wait_for_feedback=timeout)
+    assert not session.motion and not session.processes
+    assert not any(event[0] == "start" and event[1] in ("control", "planning")
+                   for event in session.events)
+
+
 def test_launch_failure_cleans_up_all_started_components(tmp_path, monkeypatch):
     session = FakeSession(tmp_path)
     launch = session._launch
@@ -260,6 +292,43 @@ def test_engage_waits_for_feedback_and_stale_feedback_stops_motion(manager):
     assert "stale feedback" in node.message and ("stop", "control") in node.session.events
 
 
+def test_can_startup_wait_requires_new_feedback_and_holds_stop(manager, monkeypatch):
+    import agilex_bringup.session_node as node_module
+
+    node, stops = manager
+    node.session.config = SessionConfig(mode="robot")
+    now = [10.0]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    feedback(node, "CAN", "Steering", "Pose", "Hitch angle", "LiDAR", "IMU")
+    waits = []
+
+    def deliver_feedback(period):
+        waits.append(period)
+        now[0] += period
+        feedback(node, "CAN", "Pose", "Hitch angle")
+        if len(waits) == 2:
+            feedback(node, "Steering")
+
+    monkeypatch.setattr(node_module.time, "sleep", deliver_feedback)
+    node._wait_for_can_feedback()
+    assert len(waits) == 2  # pre-restart feedback cannot satisfy the gate
+    assert stops and all(msg.longitudinal.velocity == 0.0 for msg in stops)
+
+
+def test_can_startup_wait_times_out_when_feedback_never_returns(manager, monkeypatch):
+    import agilex_bringup.session_node as node_module
+
+    node, stops = manager
+    node.session.config = SessionConfig(mode="robot")
+    now = [10.0]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(node_module, "CAN_START_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(node_module.time, "sleep", lambda period: now.__setitem__(0, now[0] + period))
+    with pytest.raises(RuntimeError, match="Engage failed:.*CAN.*Steering"):
+        node._wait_for_can_feedback()
+    assert stops and not node.session.motion
+
+
 def test_a_component_that_exits_stops_the_session(manager):
     node, stops = manager
     command(node, "START")
@@ -270,6 +339,65 @@ def test_a_component_that_exits_stops_the_session(manager):
     node._worker.join()
     assert not node.session.processes and stops
     assert "Component exited: sim" in node.message
+
+
+@pytest.mark.parametrize("sensor", ["LiDAR", "Hitch angle"])
+def test_robot_sensor_gap_pauses_without_restarting_and_recovers(manager, monkeypatch, sensor):
+    import agilex_bringup.session_node as node_module
+
+    node, stops = manager
+    command(node, "START")
+    feedback(node, "Pose", "Steering", "Hitch angle")
+    command(node, "ENGAGE")
+    node.session.config = SessionConfig(mode="robot")
+    now = [time.monotonic()]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    node.session.motion_since = now[0] - 5.0
+    names = node.required_feedback(node.session.config)
+    feedback(node, *names)
+    node.seen[sensor] = now[0] - 0.55
+    gates = []
+    node.inhibit_pub = SimpleNamespace(publish=lambda msg: gates.append(msg.data))
+    node.session.events.clear()
+    node._tick()
+    assert gates[-1] and stops
+    assert node.session.motion and not node.busy
+    assert "Motion paused" in node.message
+    node._planner_status(SimpleNamespace(data="planning"))
+    assert "Motion paused" in node.message
+
+    now[0] += 0.1
+    feedback(node, *names)
+    node._tick()
+    assert not gates[-1] and node.session.motion
+    assert "Feedback recovered" in node.message
+    assert not node.session.events  # no process restarts, no goal replay
+
+
+@pytest.mark.parametrize("sensor", ["LiDAR", "Hitch angle", "Pose", "Steering", "IMU"])
+def test_robot_persistent_gap_disengages_and_other_feedback_stops_immediately(manager, monkeypatch, sensor):
+    import agilex_bringup.session_node as node_module
+
+    node, _ = manager
+    command(node, "START")
+    feedback(node, "Pose", "Steering", "Hitch angle")
+    command(node, "ENGAGE")
+    node.session.config = SessionConfig(mode="robot")
+    now = [time.monotonic()]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    node.session.motion_since = now[0] - 5.0
+    names = node.required_feedback(node.session.config)
+    feedback(node, *names)
+    node.seen[sensor] = now[0] - 0.55
+    node._tick()
+    if sensor in ("LiDAR", "Hitch angle"):
+        assert node.session.motion and not node.busy
+        now[0] += node_module.FEEDBACK_RECOVERY_S + 0.01
+        feedback(node, *(name for name in names if name != sensor))
+        node._tick()
+    node._worker.join()
+    assert not node.session.motion
+    assert "stale feedback (" + sensor + ")" in node.message
 
 
 def test_saving_a_recording_never_blocks_disengage(manager, monkeypatch):

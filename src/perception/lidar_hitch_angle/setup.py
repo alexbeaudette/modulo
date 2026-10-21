@@ -22,7 +22,6 @@ setup(
     maintainer_email='mtuer@uwaterloo.ca',
     description='Lidar hitch-angle estimator',
     license='Apache-2.0',
-    tests_require=['pytest'],
     entry_points={
         'console_scripts': [
         'hitchangle=lidar_hitch_angle.lidar_hitch_angle:main',

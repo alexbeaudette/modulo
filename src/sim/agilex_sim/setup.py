@@ -19,7 +19,6 @@ setup(
     maintainer_email="noreply@example.com",
     description="Kinematic AgileX Hunter + trailer simulator.",
     license="Apache-2.0",
-    tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "sim = agilex_sim.sim_node:main",

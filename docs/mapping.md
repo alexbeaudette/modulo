@@ -66,6 +66,13 @@ localization cloud in RViz instead:
 ./scripts/map.sh preview generated/lab_test --rviz
 ```
 
+Map generation excludes returns within 1.5 m of the truck rear axle during
+the first and last five seconds, so the operator using the onboard laptop
+does not become a start/stop obstacle. Registration and fusion still use all
+scans. Nearby walls can be retained from observations outside those windows.
+Adjust `operator_exclusion_radius_m` and `operator_window_s` in the mapping
+config for your setup; set either to zero to disable this filter.
+
 Optional inspection and configuration commands:
 
 ```bash
@@ -84,7 +91,12 @@ LiDAR, IMU and wheel speed all contribute to the estimated map trajectory:
 
 1. KISS-ICP estimates relative LiDAR motion from successive filtered scans.
 2. Signed encoder speed and IMU gyro measurements are synchronized to each
-   LiDAR interval using bag receive timestamps. The gyro vector is rotated
+   LiDAR interval using message header timestamps for modern VelocityReport
+   bags, or bag receive timestamps for legacy raw CAN bags, selected by
+   `timestamp_source: auto`. All three sensors use the same source. Header stamps must be within
+   two seconds of the recorder clock; use `timestamp_source: receive` in a
+   custom config for device-clock recordings. Header timing avoids treating
+   recorder queue delays as sensor outages. The gyro vector is rotated
    into the truck frame, and wheel/gyro motion is integrated over the interval.
 3. A robust weighted least-squares solve combines LiDAR translation/yaw,
    wheel displacement and integrated gyro yaw. Uncertainties and slip allowance
@@ -186,7 +198,8 @@ Outputs live under `maps/generated/<name>/`:
 - `occupancy.pgm` / `occupancy.yaml`: free, occupied and unknown raster.
 - `display_mask.npz`: presentation crop for the app, including nearby walls.
 - `map_projector_info.yaml`: local map coordinates.
-- `trajectory.csv`: fused transforms with receive timestamps.
+- `trajectory.csv`: fused transforms with header or receive timestamps, identified
+  in the column name and metadata's `fusion.timestamp_source`.
 - `fusion_diagnostics.npz`: both LiDAR and fused trajectories for comparison.
 - `map_metadata.yaml`: sources, sensor coverage, fusion configuration, estimated
   floor height, free area, review status and processing settings.

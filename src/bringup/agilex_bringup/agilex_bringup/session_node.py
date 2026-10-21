@@ -10,7 +10,9 @@ The AgileX panel (in RViz or in the app) is the client:
 The manager also runs the motion watchdog. While engaged it requires fresh pose
 and steering feedback, plus the hitch angle with a trailer and LiDAR/IMU on the
 robot; when any goes stale, or a session process exits, it commands zero speed
-and stops the planner and controller. Closing RViz or Ctrl+C stops the session.
+and stops the planner and controller. Brief robot LiDAR/hitch interruptions
+hold autonomous commands at zero for up to a second before tearing down motion.
+Closing RViz or Ctrl+C stops the session.
 
 With no session running it also checks the robot's sensors (scripts/test_hardware.sh),
 records them (as ./launch_terminals.sh mapping, with scripts/record_bag.sh) and makes a map from
@@ -37,6 +39,8 @@ from .session import CONTROLLERS, DEFAULT_MAP, PLANNERS, SENSORS, MapMaker, Sens
 STATUS_PERIOD_S = 0.25
 STALE_AFTER_S = 0.5
 ENGAGE_GRACE_S = 2.0
+CAN_START_TIMEOUT_S = 10.0
+FEEDBACK_RECOVERY_S = 1.0  # stopped while a brief LiDAR/hitch interruption recovers
 FILES_PERIOD_S = 5.0   # rescan maps/ and rosbags/
 GRAPH_SETTLE_S = 5.0   # stopped nodes can stay in the ROS graph this long
 PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status")
@@ -54,7 +58,7 @@ class SessionManager(Node):
         from nav_msgs.msg import Odometry
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import Imu, PointCloud2
-        from std_msgs.msg import String
+        from std_msgs.msg import Bool, String
         from std_srvs.srv import Trigger
         from rcl_interfaces.srv import SetParametersAtomically
 
@@ -80,6 +84,7 @@ class SessionManager(Node):
         self._goal_pending = False
         self._last_replayed_goal = None
         self._sim_delay_pending = False
+        self._feedback_pause_since = None
         self._sim_parameters = self.create_client(SetParametersAtomically,
                                                   "/agilex_sim/set_parameters_atomically")
         self.Status, self.Command, self.Control = SessionStatus, SessionCommand, Control
@@ -87,6 +92,9 @@ class SessionManager(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.status_pub = self.create_publisher(SessionStatus, "/agilex/session/status", latched)
         self.control_pub = self.create_publisher(Control, "/control/command/control_cmd", 1)
+        self._Bool = Bool
+        self.inhibit_pub = self.create_publisher(Bool, "/vehicle/auto_inhibit", latched)
+        self.inhibit_pub.publish(Bool(data=True))
         self.lidar_timing_pub = self.create_publisher(String, "/sensing/lidar/timing", 10)
         self.create_service(SessionCommand, "/agilex/session/command", self._on_command)
         self.create_service(Trigger, "/agilex/session/clear_goal", self._clear_goal)
@@ -169,8 +177,32 @@ class SessionManager(Node):
         return response
 
     def _engage(self):
-        self.session.run()
+        # Restarting the passive CAN driver invalidates its old feedback. Wait
+        # for the replacement's publishers before starting anything that can
+        # produce motion, rather than racing DDS discovery against the watchdog.
+        if self.session.config.mode == "robot":
+            self.session.run(wait_for_feedback=self._wait_for_can_feedback)
+        else:
+            self.session.run()
         self._goal_pending = self._saved_goal is not None
+
+    def _wait_for_can_feedback(self):
+        started = time.monotonic()
+        names = ("CAN", "Steering")
+        while True:
+            self.stop_command()
+            failures = self.session.failures()
+            if failures:
+                raise RuntimeError("Component exited while engaging: " + ", ".join(failures))
+            missing = [name for name in names
+                       if self.seen.get(name, -math.inf) <= started or not self.fresh(name)]
+            missing += [name for name in self._missing() if name not in missing]
+            if not missing:
+                return
+            if time.monotonic() - started >= CAN_START_TIMEOUT_S:
+                raise RuntimeError("Engage failed: waiting for fresh feedback (" + ", ".join(missing) + ")")
+            self.message = "Engaging: waiting for fresh feedback (" + ", ".join(missing) + ")"
+            time.sleep(0.05)
 
     def _resume_goal(self):
         if not (self._goal_pending and self._saved_goal is not None
@@ -193,7 +225,8 @@ class SessionManager(Node):
                 if self.session.config.mode == "robot" else "Initial pose set."
 
     def _planner_status(self, msg):
-        if self._observing() and self.session.motion and msg.data:
+        if (self._observing() and self.session.motion and msg.data
+                and self._feedback_pause_since is None):
             self.message = "Planner: " + msg.data
 
     def fresh(self, name):
@@ -423,6 +456,8 @@ class SessionManager(Node):
 
     def _work(self, action, success, stopping=False):
         self.busy, self.stopping = True, stopping
+        if stopping:
+            self.inhibit_pub.publish(self._Bool(data=True))
         self.message = "Stopping…" if stopping else "Starting…"
 
         def run():
@@ -443,6 +478,13 @@ class SessionManager(Node):
         session = self.session
         active = bool(session.processes)
         failures = session.failures() if active and not self.busy else []
+        if active and session.config.mode == "robot":
+            # Enforce the stop at command arbitration: publishing zeros alone
+            # races with the controller's own commands during a sensor pause.
+            inhibit = self.busy or not session.motion or not self.ready() or bool(failures)
+            self.inhibit_pub.publish(self._Bool(data=inhibit))
+        if not session.motion or self.busy:
+            self._feedback_pause_since = None
         if self.stopping or failures:
             self.stop_command()
         if failures:
@@ -452,8 +494,21 @@ class SessionManager(Node):
         elif (active and session.motion and not self.busy and not self.ready()
                 and time.monotonic() - session.motion_since > ENGAGE_GRACE_S):
             self.stop_command()
-            stale = "Motion stopped: stale feedback (" + ", ".join(self._missing()) + ")"
-            self._work(session.stop_motion, stale, stopping=True)
+            missing = self._missing()
+            recoverable = session.config.mode == "robot" and set(missing) <= {"LiDAR", "Hitch angle"}
+            now = time.monotonic()
+            if self._feedback_pause_since is None:
+                self._feedback_pause_since = now
+                self.get_logger().warning("Feedback interruption: " + ", ".join(missing))
+            if recoverable and now - self._feedback_pause_since < FEEDBACK_RECOVERY_S:
+                self.message = "Motion paused: waiting for feedback (" + ", ".join(missing) + ")"
+            else:
+                stale = "Motion stopped: stale feedback (" + ", ".join(missing) + ")"
+                self.get_logger().warning(stale)
+                self._work(session.stop_motion, stale, stopping=True)
+        elif self._feedback_pause_since is not None and self.ready():
+            self._feedback_pause_since = None
+            self.message = "Feedback recovered; continuing the current plan."
         if session.recorder is not None and not self.busy and not self._saving():
             if session.recorder.poll() is not None:
                 if session.sensor_recording:
@@ -525,6 +580,7 @@ class SessionManager(Node):
 
     def shutdown(self):
         """Finish any step in progress, then stop everything this manager started."""
+        self.inhibit_pub.publish(self._Bool(data=True))
         if self._task_running():
             self.task.stop()
         for thread in (self._worker, self._saver, self._tasker):

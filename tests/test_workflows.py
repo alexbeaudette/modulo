@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,6 +21,28 @@ def load(path, name):
 
 mapper = load(ROOT / "scripts/offline_map.py", "mapper")
 LAUNCHER = ROOT / "launch_terminals.sh"
+
+
+def test_mapping_header_timing_survives_recorder_stall():
+    origin = 1_792_611_950_000_000_000
+    # Recorder stalls for 0.7 s, then drains scans acquired every 0.1 s.
+    received = [origin, origin + 737_000_000, origin + 737_200_000]
+    stamps = []
+    for index, receive in enumerate(received):
+        stamp = origin + index * 100_000_000
+        sec, nanosec = divmod(stamp, 1_000_000_000)
+        message = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=nanosec)))
+        stamps.append(mapper.message_stamp(message, receive, "header"))
+        assert mapper.message_stamp(message, receive, "receive") == receive
+    np.testing.assert_array_equal(np.diff(stamps), [100_000_000, 100_000_000])
+
+
+@pytest.mark.parametrize("stamp", [0, 1_000_000_000, 20_000_000_000])
+def test_mapping_rejects_headers_on_different_clock(stamp):
+    sec, nanosec = divmod(stamp, 1_000_000_000)
+    message = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=nanosec)))
+    with pytest.raises(ValueError, match="recorder clock"):
+        mapper.message_stamp(message, 10_000_000_000, "header")
 
 
 def test_mapping_launch_is_passive_and_has_no_planner():
@@ -61,6 +84,23 @@ def test_cloud_filter_uses_recorded_mounting_and_drops_robot():
                   trailer_exclusion_radius_m=3.8)
     points = mapper.filter_cloud(np.array([[0, 0, 0], [2, 0, 0], [np.nan, 0, 0]]), config)
     np.testing.assert_allclose(points, [[3, 0, 0.5]])
+
+
+@pytest.mark.parametrize("elapsed,remaining", [(0.0, 80.0), (4.0, 76.0), (76.0, 4.0), (80.0, 0.0)])
+def test_operator_filter_removes_nearby_start_stop_returns(elapsed, remaining):
+    points = np.array([[0.6, -0.35, 0.8], [0.0, 1.4, 1.0], [2.0, 0.0, 0.8]])
+    config = dict(operator_exclusion_radius_m=1.5, operator_window_s=5.0)
+    np.testing.assert_array_equal(mapper.filter_operator_returns(points, config, elapsed, remaining), points[2:])
+
+
+def test_operator_filter_preserves_midrun_obstacles_and_can_be_disabled():
+    points = np.array([[0.6, -0.35, 0.8], [2.0, 0.0, 0.8]])
+    config = dict(operator_exclusion_radius_m=1.5, operator_window_s=5.0)
+    np.testing.assert_array_equal(mapper.filter_operator_returns(points, config, 20.0, 60.0), points)
+    for disabled in ({}, dict(config, operator_window_s=0), dict(config, operator_exclusion_radius_m=0)):
+        np.testing.assert_array_equal(mapper.filter_operator_returns(points, disabled, 0.0, 80.0), points)
+    with pytest.raises(ValueError, match="Operator exclusion"):
+        mapper.filter_operator_returns(points, dict(config, operator_window_s=-1), 0.0, 80.0)
 
 
 @pytest.mark.parametrize("component", ["tf", "can", "imu", "lidar", "hitch", "control", "sim", "joy"])

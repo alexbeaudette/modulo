@@ -81,6 +81,39 @@ def test_command_then_timeout(node):
     assert last[0] == 0 and last[3] == node.cal.steering_to_raw(0.1)
 
 
+def test_session_feedback_inhibit_reaches_can_and_requires_new_command_after_recovery(node):
+    from agilex_msgs.msg import Control
+    from rclpy.qos import DurabilityPolicy, QoSProfile
+    from std_msgs.msg import Bool
+
+    gate = node.create_publisher(
+        Bool, "/vehicle/auto_inhibit",
+        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    command = Control()
+    command.longitudinal.velocity = 0.3
+    node._on_control(command)
+    spin_for(node, 0.08)
+    assert motion_frames(node.bus)[-1][0] > 0
+
+    gate.publish(Bool(data=True))
+    spin_for(node, 0.08)
+    node._on_control(command)  # MPC keeps publishing while feedback is missing
+    spin_for(node, 0.08)
+    assert motion_frames(node.bus)[-1][0] == 0
+
+    gate.publish(Bool(data=False))
+    spin_for(node, 0.08)
+    assert motion_frames(node.bus)[-1][0] == 0  # old command discarded
+    node._on_control(command)
+    spin_for(node, 0.08)
+    assert motion_frames(node.bus)[-1][0] > 0
+
+    spin_for(node, 0.3)  # supervisor heartbeat disappears
+    node._on_control(command)
+    spin_for(node, 0.08)
+    assert motion_frames(node.bus)[-1][0] == 0
+
+
 @pytest.mark.parametrize("node", [{"manual_only": True}], indirect=True)
 def test_manual_only_ignores_auto_and_stops_on_deadman_release_and_timeout(node):
     from agilex_msgs.msg import Control

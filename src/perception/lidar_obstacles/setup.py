@@ -19,7 +19,6 @@ setup(
     maintainer_email="noreply@example.com",
     description="LiDAR points around the rig that are not the floor, the truck or the trailer.",
     license="Apache-2.0",
-    tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "lidar_obstacles = lidar_obstacles.node:main",

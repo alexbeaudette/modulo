@@ -119,6 +119,8 @@ class HunterCanNode(Node):
         from agilex_msgs.msg import Control
         from agilex_msgs.msg import ControlModeReport, SteeringReport, VelocityReport
         from std_srvs.srv import Trigger
+        from std_msgs.msg import Bool
+        from rclpy.qos import DurabilityPolicy, QoSProfile
 
         self._msg = {
             "ControlModeReport": ControlModeReport,
@@ -127,6 +129,10 @@ class HunterCanNode(Node):
         }
         if not self.receive_only and not bool(self.get_parameter("manual_only").value):
             self.create_subscription(Control, "/control/command/control_cmd", self._on_control, 10)
+            self.create_subscription(
+                Bool, "/vehicle/auto_inhibit",
+                lambda msg: self.arbiter.update_inhibit(msg.data, self._now_s()),
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         if not self.receive_only and bool(self.get_parameter("joy_enabled").value):
             from sensor_msgs.msg import Joy
 

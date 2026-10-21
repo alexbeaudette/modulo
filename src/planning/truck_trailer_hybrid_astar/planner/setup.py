@@ -20,7 +20,6 @@ setup(
     maintainer_email="ben.schnapp@cplaneai.com",
     description="Truck/trailer reference planner for the truck-trailer MPC.",
     license="Apache-2.0",
-    tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "planner = planner.planner_node:main",

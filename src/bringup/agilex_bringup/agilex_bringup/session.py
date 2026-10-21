@@ -261,7 +261,7 @@ class Session:
             self.stop()
             raise
 
-    def run(self):
+    def run(self, wait_for_feedback=None):
         if not self.processes or self.motion:
             raise RuntimeError("Start an observation session first")
         if self.failures():
@@ -272,6 +272,8 @@ class Session:
             if self.config.mode == "robot":
                 self._stop_component("can")
                 self._launch("can", active_can=True)
+                if wait_for_feedback is not None:
+                    wait_for_feedback()
             self._launch("control")
             self._launch("planning")
             self.motion = True

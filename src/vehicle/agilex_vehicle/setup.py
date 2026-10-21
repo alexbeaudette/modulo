@@ -19,7 +19,6 @@ setup(
     maintainer_email="noreply@example.com",
     description="AgileX Hunter SocketCAN vehicle interface and WT905 IMU driver.",
     license="Apache-2.0",
-    tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "hunter_can = agilex_vehicle.hunter_can_node:main",
