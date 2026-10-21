@@ -105,7 +105,7 @@ def build_error_state_prediction(Ax, Bu, D, ref) -> ErrorStatePrediction:
             ]
         )
         offset[row] = np.array(
-            [sin_ref * x_ref - cos_ref * y_ref, -psi_ref, -float(ref.gamma_ref)]
+            [sin_ref * x_ref - cos_ref * y_ref, -psi_ref, -float(ref.gamma_des[stage])]
         )
     return ErrorStatePrediction(
         error_Ax=Cbar @ Ax,

@@ -52,8 +52,9 @@ The stack uses a 40-step horizon at 0.05 s, ±0.5 m/s speed and ±25° steering.
 
 `gamma_reference_mode: planned` uses the planner's truck and trailer headings.
 The ROS adapter computes `wrap(truck_yaw - trailer_yaw)` per paired sample;
-the core selects the sample at the trailer's path projection and clamps it
-to `gamma_max_rad`. The alternative `lookahead` mode computes articulation
+the core reads it at the trailer's path projection and, for each horizon
+step, where the trailer will be at the planned speed, clamped to
+`gamma_max_rad`. The alternative `lookahead` mode computes articulation
 from a target ahead on the trailer path, using virtual path continuation
 near the endpoint. Changing modes is a tuning decision.
 

@@ -34,6 +34,29 @@ def test_planned_mode_uses_the_planned_angle_at_the_projection():
     assert ref.gamma_ref == pytest.approx(gamma[40])
 
 
+def test_planned_mode_reads_the_plan_ahead_at_each_horizon_stage():
+    gamma = np.linspace(0.0, 0.5, 101)            # 0.05 rad per metre
+    config = replace(TruckTrailerMpcConfig(), gamma_reference_mode="planned")
+    ref = _reference(config, _straight_path(gamma), 4.0)
+    # No path velocity: the horizon advances at |V1| = 0.3 m/s from the projection at 4 m.
+    stations = 4.0 + 0.3 * config.Ts * np.arange(1, config.N + 1)
+    np.testing.assert_allclose(ref.gamma_des, 0.05 * stations, atol=1e-9)
+
+
+def test_planned_horizon_follows_the_planned_speed_and_stops_at_the_path_end():
+    gamma = np.linspace(0.0, 0.5, 101)
+    config = replace(TruckTrailerMpcConfig(), gamma_reference_mode="planned")
+    path = replace(_straight_path(gamma), velocity=np.full(101, -2.0))   # reverse, fast
+    ref = _reference(config, path, 9.0)
+    assert ref.gamma_des[0] == pytest.approx(0.05 * (9.0 + 2.0 * config.Ts))
+    assert ref.gamma_des[-1] == pytest.approx(0.5)
+
+
+def test_lookahead_mode_repeats_its_reference_over_the_horizon():
+    ref = _reference(TruckTrailerMpcConfig(), _straight_path(np.full(101, 0.4)), 4.0)
+    np.testing.assert_allclose(ref.gamma_des, ref.gamma_ref)
+
+
 def test_planned_mode_is_clamped_to_the_articulation_limit():
     config = replace(TruckTrailerMpcConfig(), gamma_reference_mode="planned", gamma_max_rad=0.3)
     path = _straight_path(np.full(101, -1.2))

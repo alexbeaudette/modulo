@@ -31,6 +31,7 @@ def test_error_projection_has_three_errors_per_physical_stage():
         Y_des=np.array([0.0, 0.0]),
         theta_des=np.array([0.0, 0.0]),
         gamma_ref=0.1,
+        gamma_des=np.array([0.1, 0.1]),
     )
     prediction = build_error_state_prediction(Ax, Bu, D, ref)
     assert prediction.error_Ax.shape == (3 * horizon, 4)

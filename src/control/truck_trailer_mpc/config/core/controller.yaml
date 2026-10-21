@@ -17,8 +17,10 @@ gamma_max_rad: 1.396263
 
 # Hitch-angle reference. "planned" uses the planner's own hitch angle (truck yaw
 # minus trailer yaw of the published reference pair) at the trailer's projection
-# on the path, so the truck body follows the planned path as well as the
-# trailer; the planners in this stack publish complete articulated plans.
+# on the path and, for each horizon step, where the trailer will be at the
+# planned speed, so the truck body follows the planned path as well as the
+# trailer and turns in on time; the planners in this stack publish complete
+# articulated plans.
 # "lookahead" is the gamma law above (Llook distance, virtually extended past
 # the path end). Offline closed-loop results are under the weights below.
 gamma_reference_mode: planned

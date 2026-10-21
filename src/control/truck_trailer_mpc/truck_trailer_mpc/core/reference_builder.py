@@ -26,6 +26,8 @@ class ReferenceHorizon:
     Y_des: np.ndarray
     theta_des: np.ndarray
     gamma_ref: float
+    # Hitch-angle reference per horizon stage (gamma_ref repeated in lookahead mode).
+    gamma_des: np.ndarray
     theta_h: float
     s_rem: float
     sT: float
@@ -47,7 +49,10 @@ def generate_reference(X0, Ad, Bd, Wd, U0, V1: float, label: float, path: PathRe
     mode = str(getattr(config, "gamma_reference_mode", "lookahead"))
     if mode == "planned":
         gamma_data["gamma_ref"] = planned_gamma_reference(i0, path, config)
-    elif mode != "lookahead":
+        gamma_des = planned_gamma_horizon(i0, label, V1, path, config)
+    elif mode == "lookahead":
+        gamma_des = np.full(config.N, gamma_data["gamma_ref"])
+    else:
         raise ValueError(f"Unknown gamma_reference_mode {mode!r}; expected 'lookahead' or 'planned'.")
     return ReferenceHorizon(
         errors=errors,
@@ -59,6 +64,7 @@ def generate_reference(X0, Ad, Bd, Wd, U0, V1: float, label: float, path: PathRe
         Y_des=Y_des,
         theta_des=theta_des,
         gamma_ref=gamma_data["gamma_ref"],
+        gamma_des=gamma_des,
         theta_h=gamma_data["theta_h"],
         s_rem=gamma_data["s_rem"],
         sT=gamma_data["sT"],
@@ -78,7 +84,7 @@ def stacked_reference(ref: ReferenceHorizon, config: TruckTrailerMpcConfig):
     X_ref = np.zeros(config.nx * config.N)
     for idx in range(config.N):
         row = slice(config.nx * idx, config.nx * (idx + 1))
-        X_ref[row] = [ref.X_des[idx], ref.Y_des[idx], ref.theta_des[idx], ref.gamma_ref]
+        X_ref[row] = [ref.X_des[idx], ref.Y_des[idx], ref.theta_des[idx], ref.gamma_des[idx]]
     return X_ref
 
 
@@ -235,6 +241,39 @@ def planned_gamma_reference(i0: int, path: PathReference, config: TruckTrailerMp
     gamma_limit = abs(float(getattr(config, "gamma_max_rad", np.deg2rad(80.0))))
     index = int(np.clip(i0, 0, path.length - 1))
     return clamp(wrap_to_pi_float(float(path.gamma[index])), -gamma_limit, gamma_limit)
+
+
+# Slowest the horizon advances along the path, so a zero planned speed (a
+# segment's final sample) still looks ahead.
+MIN_HORIZON_SPEED_MPS = 0.05
+
+
+def planned_gamma_horizon(i0: int, label: float, V1: float, path: PathReference,
+                          config: TruckTrailerMpcConfig) -> np.ndarray:
+    """Planner hitch angle for each horizon stage, clamped to gamma_max_rad.
+
+    Stage k reads the plan k+1 steps of Ts ahead of the trailer's projection,
+    advancing along the path at the planned speed (path.velocity, else |V1|).
+    A single value at the projection hid every upcoming change: on a turn entry
+    the MPC turned in late, then stalled or folded the trailer (2026-10-21 sim).
+    The planned speed is the truck's; the trailer moves slower in tight turns,
+    so the reference there reads slightly further ahead.
+    """
+    idx = np.flatnonzero(path.label == label)
+    if idx.size < 2:
+        return np.full(config.N, planned_gamma_reference(i0, path, config))
+    s_seg = path.s[idx]
+    gamma_seg = np.unwrap(path.gamma[idx])
+    speed_seg = np.abs(path.velocity[idx]) if path.velocity is not None else np.full(idx.size, abs(float(V1)))
+    station = float(path.s[int(np.clip(i0, 0, path.length - 1))])
+    stations = np.empty(config.N)
+    for stage in range(config.N):
+        speed = max(float(np.interp(station, s_seg, speed_seg)), MIN_HORIZON_SPEED_MPS)
+        station = min(station + speed * config.Ts, float(s_seg[-1]))
+        stations[stage] = station
+    gamma = np.interp(stations, s_seg, gamma_seg)
+    gamma_limit = abs(float(getattr(config, "gamma_max_rad", np.deg2rad(80.0))))
+    return np.clip(np.arctan2(np.sin(gamma), np.cos(gamma)), -gamma_limit, gamma_limit)
 
 
 def terminal_gamma_scale(s_rem: float, lookahead: float) -> float:
