@@ -43,8 +43,17 @@ max_steer_rate_radps: 0.523599
 # reverse (3x3, as normalize_error_state_weight expects). Reverse weighs the
 # hitch-angle error strongly: with the planned gamma that is the feed-forward
 # that keeps the truck on its planned path.
+#
+# The reverse hitch weight was 1010 from that sweep, which assumed a lag-free
+# hitch angle. On the robot it arrived ~0.3 s late (LiDAR + the estimator's
+# Kalman filter, since retuned to ~0.1 s), and with 1010 the steering
+# oscillation grew on an 11.6 m straight reverse until the MPC drove forward to
+# recover (bag 2026-10-20). 200 tracked every reverse case of a 2026-10-21 sim
+# sweep (straight legs, 88-92 deg reverse corners, steering dead time up to
+# 0.2 s, hitch noise 0.8 deg) without a forward move; 100 was worse on corners,
+# and 300 stalled on one with the whole-segment gear lock below.
 Q_fwd: [[90.0, 0.0, 0.0], [0.0, 190.0, 0.0], [0.0, 0.0, 12.5]]
-Q_rev: [[73.0, 0.0, 0.0], [0.0, 205.0, 0.0], [0.0, 0.0, 1010.0]]
+Q_rev: [[73.0, 0.0, 0.0], [0.0, 205.0, 0.0], [0.0, 0.0, 200.0]]
 
 # Input order is [steering, signed truck rear-axle speed].
 R: [5.8, 80.0]
@@ -67,11 +76,14 @@ max_V1_rate_mps2: 0.5
 # the segment (AgileX sim 2026-10-07: +0.4 m/s forward bursts for 13 s,
 # 0.2 m before the end of a reverse leg). The node's stop_at_path_end then
 # stops it at the end, and the planner checks the goal or replans.
-# Only the last 0.5 m: at the start of a reverse leg the MPC sometimes needs a
-# short forward move to recover an overshot hitch angle. Locked over whole
-# segments it stalled there instead (offline V5 yard parks).
+# Whole segments: gear changes are the planner's job. Locked only over the
+# last 0.5 m (the previous setting), the MPC drove forward mid-leg whenever the
+# hitch error grew, back and forth on the robot. If the MPC cannot recover in
+# the planned gear it slows or stops, and the planner replans (stall_replan_s,
+# replan_deviation_m). With the old reverse hitch weight of 1010 the full lock
+# stalled at the start of bent reverse legs; with 200 it did not (sim, 2026-10-21).
 lock_speed_to_path_direction: true
-speed_direction_lock_distance_m: 0.5
+speed_direction_lock_distance_m: null
 
 # Continue the path past its endpoint with a curve fit so the gamma
 # (hitch-angle) reference keeps a full look-ahead all the way to the goal.

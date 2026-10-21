@@ -57,9 +57,10 @@ to `gamma_max_rad`. The alternative `lookahead` mode computes articulation
 from a target ahead on the trailer path, using virtual path continuation
 near the endpoint. Changing modes is a tuning decision.
 
-Near the last 0.5 m, `lock_speed_to_path_direction` constrains speed to the
-segment's direction. The adapter's `stop_at_path_end` holds zero speed once
-the trailer reaches the endpoint threshold (0.03 m along the endpoint tangent).
+Over each whole segment, `lock_speed_to_path_direction` constrains speed to the
+segment's direction: the MPC never changes gear, the planner does. The
+adapter's `stop_at_path_end` holds zero speed once the trailer reaches the
+endpoint threshold (0.03 m along the endpoint tangent).
 A different reference releases the hold. These checks do not establish
 collision clearance.
 
