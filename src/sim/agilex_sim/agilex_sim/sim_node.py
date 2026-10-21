@@ -57,8 +57,12 @@ class SimNode(Node):
         self.trailer_enabled = bool(params.trailer_enabled)
         rate_hz = float(self.get_parameter("integration_rate_hz").value)
         self.model = TruckTrailerModel(params, step_s=1.0 / rate_hz)
+        # Humble has no post-set callback; there the delay is applied when a change
+        # is accepted, which is equivalent (it reads the new value from the request).
+        self._apply_on_accept = not hasattr(self, "add_post_set_parameters_callback")
         self.add_on_set_parameters_callback(self._validate_steering_delay)
-        self.add_post_set_parameters_callback(self._apply_steering_delay)
+        if not self._apply_on_accept:
+            self.add_post_set_parameters_callback(self._apply_steering_delay)
         x0, y0, yaw0 = (float(v) for v in self.get_parameter("initial_pose").value)
         self.model.reset(x0, y0, yaw0)
         self.map_frame = str(self.get_parameter("map_frame").value)
@@ -90,6 +94,8 @@ class SimNode(Node):
             ):
                 return SetParametersResult(successful=False,
                     reason="steer_delay_s must be a finite, nonnegative number of seconds")
+        if self._apply_on_accept:
+            self._apply_steering_delay(parameters)
         return SetParametersResult(successful=True)
 
     def _apply_steering_delay(self, parameters):
