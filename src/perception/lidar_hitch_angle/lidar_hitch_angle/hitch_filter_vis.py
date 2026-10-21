@@ -158,7 +158,10 @@ class HitchAngleEstimatorFiltered(Node):
         self.kf_P = np.diag([100.0, 10.0])   # initial covariance (deg², (deg/s)²)
         self.kf_H = np.array([[1.0, 0.0]])    # observe angle only
         self.kf_R = np.array([[4.0]])         # measurement noise (deg²)  – ↑ = trust model more
-        self.kf_Q = np.diag([0.05, 0.5])      # process noise             – ↑ = faster tracking
+        self.kf_Q = np.diag([0.5, 5.0])       # process noise             – ↑ = faster tracking
+        # Q was diag(0.05, 0.5): the output lagged the raw angle by ~0.3 s, which
+        # made the trailer MPC oscillate in reverse (robot bag 2026-10-20). Now
+        # ~0.08 s lag; noise while driving 0.19 deg (raw 0.39 deg).
 
         # Innovation gating: reject measurement if Mahalanobis distance > gate
         # chi2(1) 99.7% confidence = 9.0  →  ~3σ gate on the innovation

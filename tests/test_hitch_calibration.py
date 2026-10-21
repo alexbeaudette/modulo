@@ -164,7 +164,7 @@ def test_repeated_kalman_rejects_cannot_extrapolate_or_admit_wrong_axis(estimato
     for _ in range(100):
         assert estimator._kalman_update(-102., 0.1) is None
     assert estimator.kf_x[:, 0] == pytest.approx([-12., 0.])
-    assert estimator._kalman_update(-13., 0.1) == pytest.approx(-12.2079, abs=0.01)
+    assert estimator._kalman_update(-13., 0.1) == pytest.approx(-12.2740, abs=0.01)
 
 
 @pytest.mark.parametrize('sign', [-1., 1.])
