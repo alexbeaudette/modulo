@@ -22,8 +22,8 @@
     occupied_parking_spaces: [""]
 
     # --- Vehicle (must match config/core/vehicle.yaml) -------------
-    l1: 0.70     # truck wheelbase [m]
-    l1c: 0.20    # truck rear axle -> hitch, positive REARWARD [m]
+    l1: 0.65     # truck wheelbase [m]
+    l1c: 0.28    # truck rear axle -> hitch, positive REARWARD [m]
     l2: 2.75     # hitch -> trailer rear axle [m]
     # Body outline used for collision checking [m]. Same values as the lidar
     # hitch estimator / trailer self-filter configs.
@@ -31,7 +31,7 @@
     truck_front_overhang: 0.30   # front axle -> front of truck
     truck_rear_overhang: 0.15    # rear axle -> rear of truck
     trailer_width: 0.62
-    trailer_front_overhang: 0.39 # hitch -> front of trailer
+    trailer_front_overhang: 0.395 # hitch -> front of trailer
     trailer_rear_overhang: 0.51  # trailer rear axle -> rear of trailer
     collision_margin: 0.35       # added around both bodies
     body_sample_resolution_m: 0.05
