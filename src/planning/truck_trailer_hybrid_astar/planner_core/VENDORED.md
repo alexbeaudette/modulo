@@ -26,6 +26,17 @@ for changes to V5 itself, and list each one under "Local changes".
   the approach region, the direct connector (R/FR and F/RF families) and the
   Hybrid A* fallback search both gears under one budget; the connector keeps
   the best valid manoeuvre. The adapter uses it unless a bay fixes the gear.
+- **Gentler exit seeds** (`v5/config.py`, `v5/seeds.py`):
+  `V5DirectConnectorConfig.exit_rs_steering_deg` (default `(25.0,)`, the
+  upstream behaviour) lists the steering angles of the Reeds-Shepp prefixes
+  in the exit seeds; the seeds of each angle take turns. The adapter uses
+  25 and 15 deg (`direct_seed_steering_deg`).
+- **Longer manoeuvres second** (`v5/config.py`, `v5/planner.py`):
+  `V5DirectConnectorConfig.longer_families` (default empty, the upstream
+  behaviour) is searched with a fresh evaluation budget only when `families`
+  found nothing; the last `longer_families_seconds` of the direct time budget
+  are kept for it. The adapter uses `("RFR", "FRF")` with 60 s
+  (`direct_three_gear_s`).
 - `common/geometry.py`: `trailer_front_overhang` default 0.395 (was 0.39).
 - `cpp_hybrid_astar_v1/native.py`, `cpp_hybrid_astar_v2/native.py`: native
   library names `agilex_*` instead of `autoware_*` (the library is not

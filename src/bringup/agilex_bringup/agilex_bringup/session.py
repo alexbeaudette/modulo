@@ -24,7 +24,7 @@ CONTROLLERS = {
     "truck_trailer_mpc": ("Truck-trailer MPC", True),
     "truck_mpc": ("Truck MPC", False),
 }
-DEFAULT_MAP = "tractor_trailer_rl_lab_parking_map"
+DEFAULT_MAP = "lab_T_map_oct_21"
 # Everything needed to replay and analyse a run; raw LiDAR is left out (~20 MB/s).
 RECORD_TOPICS = (
     "/localization/kinematic_state", "/localization/scan_matching/score",

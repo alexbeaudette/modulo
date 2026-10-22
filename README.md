@@ -64,7 +64,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `src/gui/agilex_rviz` | `agilex_rviz` | The AgileX RViz panel: session controls, vehicle dashboard, goal tools, cameras and layers. |
 | `src/gui/agilex_app` | `agilex_app` | The AgileX app: the same panel beside a top-down map, in Python without RViz. |
 | `src/vehicle/agilex_description` | `agilex_description` | Hunter 2.0 and trailer model (URDF, meshes) shown in RViz. |
-| `maps/` | | `tractor_trailer_rl_lab_parking_map` (default, made for V5), `tractor_trailer_rl_lab_map`, `tractor_trailer_rl_3d_map`. |
+| `maps/` | | `lab_T_map_oct_21` (default: the lab T junction, recorded 2026-10-21). `scripts/map.sh` writes new maps to `maps/generated/`. |
 | `docs/interfaces.md` | | Every topic, frame and convention. Read this before swapping in your own nodes. |
 
 ## Bring-up order
@@ -384,10 +384,10 @@ settings from the map's `map_metadata.yaml`:
 
 - `localization_mode: 2d` (lab maps, walls only): x/y/yaw matching on the
   0–2 m wall band.
-- `3d` (the 3D map with ramps): full 6-DoF.
+- `3d` (a full 3D map, ground and ramps kept): full 6-DoF.
 
 Replay test on the 2026-07-30 recording (266 s, 271 m, up to 1.5 m/s) against
-the 3D map:
+the 3D map of that drive (no longer in the repo):
 
 | Measure | Result |
 |---|---|
@@ -414,8 +414,8 @@ sensor or CAN nodes):
 
 ```bash
 ./scripts/run_component.sh tf use_sim_time:=true
-./scripts/run_component.sh localization map:=tractor_trailer_rl_3d_map use_sim_time:=true
-./scripts/run_component.sh visualization map:=tractor_trailer_rl_3d_map use_sim_time:=true
+./scripts/run_component.sh localization map:=lab_T_map_oct_21 use_sim_time:=true
+./scripts/run_component.sh visualization map:=lab_T_map_oct_21 use_sim_time:=true
 ros2 bag play <bag> --clock 100 --remap /rslidar_points_front:=/rslidar_points /imu:=/sensing/imu/imu_data
 ```
 

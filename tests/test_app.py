@@ -146,9 +146,19 @@ def test_model_outlines_match_the_stack_geometry_and_steer(urdf):
     assert steered["trailer"][:, 1].max() > deck[:, 1].max() + 0.5  # positive hitch: the trailer swings left
 
 
-def test_lanelet_ways_and_map_raster():
-    ways = lanelet_ways(ROOT / "maps/tractor_trailer_rl_lab_parking_map/lanelet2_map.osm")
+def test_lanelet_ways_and_map_raster(tmp_path):
+    # A floor polygon with one obstacle inside, as scripts/map.sh exports them.
+    nodes = "".join(f'<node id="{i}" lat="0" lon="0"><tag k="local_x" v="{x}"/><tag k="local_y" v="{y}"/></node>'
+                    for i, (x, y) in enumerate([(0, 0), (6, 0), (6, 4), (0, 4), (2, 1), (3, 1), (3, 2), (2, 2)]))
+    def way(way_id, refs, tags):
+        return (f'<way id="{way_id}">' + "".join(f'<nd ref="{ref}"/>' for ref in (*refs, refs[0]))
+                + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags) + "</way>")
+    osm = tmp_path / "lanelet2_map.osm"
+    osm.write_text(f'<osm version="0.6">{nodes}{way(10, (0, 1, 2, 3), (("type", "parking_lot"), ("area", "yes")))}'
+                   f'{way(11, (4, 5, 6, 7), (("type", "obstacle"), ("area", "yes")))}</osm>')
+    ways = lanelet_ways(osm)
     assert sorted(kind for _, kind in ways) == ["area", "obstacle"]
+    assert sorted(kind for _, kind in lanelet_ways(ROOT / "maps/lab_T_map_oct_21/lanelet2_map.osm")) == ["area"]
     assert all(points.shape[1] == 2 and len(points) > 3 for points, _ in ways)
     points = np.array([[0.0, 0.0, 0.0], [2.0, 1.0, 1.5], [2.0, 1.0, 0.2]], dtype=np.float32)
     image, (x, y, w, h) = raster(points)

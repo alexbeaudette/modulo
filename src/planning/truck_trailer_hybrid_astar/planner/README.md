@@ -192,7 +192,7 @@ planner-specific is required:
   `parking_type=parallel` (V5's either-facing/either-gear parallel policy),
   `arrival_direction=forward|reverse` (fixes the final gear for that bay).
 - Nodes need `local_x`/`local_y` tags (Local projector, as in
-  `maps/tractor_trailer_rl_lab_map`; Vector Map Builder writes them for MGRS
+  `maps/lab_T_map_oct_21`; Vector Map Builder writes them for MGRS
   maps too).
 
 Bays must fit the rig: the trailer body is 3.655 m long and 0.62 m wide, plus
@@ -282,6 +282,22 @@ OPENBLAS_NUM_THREADS=1 ros2 run planner v5_plan_offline --map ~/Alex/maps/<map> 
   search only accepts a 30° steering limit. `parking_type=parallel` bays use
   V5's staged lane/direct/fallback path with the flexible (either facing,
   either gear) parallel goal instead.
+- **Search tuned on the lab T junction** (`maps/lab_T_map_oct_21`,
+  2026-10-21; the "V5 search" block of the parameter file). The forward-only
+  lane stage is off, so every plan starts with the direct connector from the
+  vehicle pose in either gear (a straight reverse took 23–25 s, 20 s of it in
+  the lane's start recovery; now 4–5 s). The connector checks wall clearance
+  at 12 points per section (V5: 4, which let it cut corners and lose its
+  plans to the collision check), rolls out at 0.35 m, seeds turns at 25° and
+  15° (full-lock seeds swing the trailer into the inside corner), and tries
+  R-F-R / F-R-F in its last 60 s only when no 1–2 gear manoeuvre is found.
+  Eight T cases (bottom of the T to the left arm and back, start and goal
+  facing either way), each also with start/goal moved up to 0.25 m / 6°:
+  six plan every time, mostly in 3–15 s. Reversing out of the bottom into
+  the left arm needs R-F-R (30 s; half of the moved starts fail). Forward
+  into the bottom does not plan in the budget: one forward drive leaves the
+  trailer at least 10° off (the corridor is too short to straighten it), and
+  an F-R-F took 165 s to find.
 
 ### Status and known limitations
 
@@ -291,7 +307,7 @@ Verified off-robot on the Jetson (2026-10-06):
   kinematics, scaling, segment splitting, end-to-end reverse bay and
   parallel bay plans, segment-end/goal/replan decisions, replan from inside
   the goal region).
-- V5 plans on `maps/tractor_trailer_rl_lab_map` (forward through the corner,
+- V5 plans on the old lab map (removed 2026-10-21; forward through the corner,
   11.6 s) and on a synthetic lab-scale yard (reverse into a bay, 5–15 s; a
   9 m parallel bay, 17 s; a 5.5 m parallel bay did not plan within 90 s).
 - ROS: `v5_planner` → `truck_trailer_mpc` → kinematic plant, synthetic
@@ -317,7 +333,7 @@ forward-then-reverse into a bay in 10.9 s and the MPC parked the trailer axle
 0.09 m / 1.7 deg from the goal without touching the map (largest trailer path
 error 0.50 m, during the reverse swing).
 
-End stop and replanning (2026-10-07, `maps/tractor_trailer_rl_lab_parking_map`,
+End stop and replanning (2026-10-07, the old lab parking map, removed 2026-10-21;
 start at the origin, trailer goal (3.5, 7.0) facing north): the first forward
 pass stopped cleanly at the path end, 0.27 m / 6.0 deg from the goal (before
 this change the MPC rocked there indefinitely). Two replans (RFRF 5.5 m, then

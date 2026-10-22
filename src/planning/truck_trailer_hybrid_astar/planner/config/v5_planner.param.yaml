@@ -74,6 +74,31 @@
     # copy of the world scaled by l2 / this value (see v5_adapter.py).
     reference_trailer_wheelbase_m: 8.0
 
+    # --- V5 search (tuned on the lab T junction, maps/lab_T_map_oct_21) --------
+    # V5's lane stage drives forward along yard aisles to a bay before parking,
+    # and starts that cannot drive off forward first spent 20 s in a recovery
+    # search. Off, every plan starts with the direct connector, which plans
+    # R, FR, F and RF manoeuvres from the vehicle pose (either start gear).
+    lane_stage: false
+    # The direct connector shoots 1-3 gear manoeuvres with a least-squares
+    # optimiser; the Hybrid A* fallback gets what is left of total_seconds.
+    direct_time_budget_s: 80.0
+    # The last part of it is kept for R-F-R / F-R-F, tried only when no 1-2
+    # gear manoeuvre was found (e.g. reversing out of the bottom of the T into
+    # an arm, or driving forward into the bottom). 0 = no three-gear manoeuvres.
+    direct_three_gear_s: 60.0
+    # Optimiser evaluations per stage; the times above normally stop it first.
+    direct_evaluations: 20000
+    # Wall-clearance samples per manoeuvre section. With V5's 4 the optimiser
+    # cut corners between samples and its plans failed the collision check.
+    direct_clearance_samples: 12
+    # Step of the optimiser's rollout [m] (V5: 0.17). Every plan is rebuilt and
+    # checked at the replay resolution before it is used.
+    direct_rollout_step_m: 0.35
+    # Steering of the turns in the seed manoeuvres [deg]: full lock, and a
+    # gentler one that swings the trailer less across the inside corner.
+    direct_seed_steering_deg: [25.0, 15.0]
+
     # --- Segment hand-over --------------------------------------------------------
     # The next single-gear segment is published once the vehicle has been
     # stopped (|v| < stopped_speed_mps for stopped_hold_s) with its trailer

@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from planner.lanelet2_map import FREE, OCCUPIED, parse_lanelet2_osm, rasterize
+from planner.lanelet2_map import FREE, OCCUPIED, load_lanelet2_map, parse_lanelet2_osm, rasterize
 from planner.v5_adapter import (
     PARAMETER_DEFAULTS,
     GoalPose,
@@ -136,6 +136,31 @@ def test_v5_config_uses_robot_limits_in_scaled_units():
     assert max(config.approach.out_turn_steering_deg) == pytest.approx(25.0)
     assert config.timing.maximum_forward_speed_mps * scale == pytest.approx(0.3)
     assert config.replay.maximum_articulation == pytest.approx(math.radians(68.75))
+
+
+def test_v5_search_settings_reach_the_v5_config():
+    scale = 2.75 / 8.0
+    config = robot_v5_config(V5RobotSettings(), scale)
+    assert not config.stages.enable_lane_stage
+    assert config.direct.samples_per_section == 12
+    assert config.direct.residual_step_m * scale == pytest.approx(0.35)
+    assert config.direct.exit_rs_steering_deg == (25.0, 15.0)
+    assert config.direct.longer_families == ("RFR", "FRF") and config.direct.longer_families_seconds == 60.0
+    assert robot_v5_config(V5RobotSettings(direct_three_gear_s=0.0), scale).direct.longer_families == ()
+
+
+def test_lab_t_map_turn_right_then_reverse_into_the_left_arm():
+    """The default map: from the bottom of the T, forward into the right arm, then back into the left one."""
+
+    osm = Path(__file__).resolve().parents[5] / "maps" / "lab_T_map_oct_21" / "lanelet2_map.osm"
+    planner = RobotV5Planner(load_lanelet2_map(str(osm)))
+    goal = GoalPose(7.0, 6.5, -math.pi / 2)
+    plan = planner.plan(StartState(3.2, -0.3, 0.0), goal)
+    assert plan.success, plan.failure_reason
+    assert "".join("F" if segment[0].velocity_mps > 0 else "R" for segment in plan.segments) == "FR"
+    end = plan.segments[-1][-1]
+    assert math.hypot(end.trailer_x - goal.x, end.trailer_y - goal.y) < 0.3
+    assert planner.verify_real_world(plan.states) == ""
 
 
 def test_parameter_file_matches_defaults():

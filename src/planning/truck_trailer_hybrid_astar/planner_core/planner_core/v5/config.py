@@ -254,6 +254,11 @@ class V5DirectConnectorConfig:
     """
 
     families: tuple[str, ...] = ("R", "FR")
+    # Searched afterwards, with a fresh evaluation budget, only if ``families``
+    # found no valid manoeuvre (e.g. ("RFR", "FRF")). The last
+    # ``longer_families_seconds`` of the time budget are kept for them.
+    longer_families: tuple[str, ...] = ()
+    longer_families_seconds: float = 0.0
     sections_per_phase: int = 3
     # "stop" (default): the imported model, constant steering per section
     # with a stop and steer-in-place at every section change. "ramp":
@@ -271,6 +276,9 @@ class V5DirectConnectorConfig:
     random_candidate_count: int = 8
     random_seed: int = 0
     use_seed_cache: bool = True
+    # Steering angles [deg] of the Reeds-Shepp prefixes in the exit seeds
+    # (each clipped to the steering limit; seeds of the angles take turns).
+    exit_rs_steering_deg: tuple[float, ...] = (25.0,)
     # Imported bounds: at least 1/3 m per section (1 m per gear phase).
     minimum_section_length_m: float = 1.0 / 3.0
     maximum_section_length_wheelbases: float = 3.0
@@ -303,15 +311,17 @@ class V5DirectConnectorConfig:
     def __post_init__(self) -> None:
         if not self.families:
             raise ValueError("at least one manoeuvre family is required")
-        for family in self.families:
+        for family in (*self.families, *self.longer_families):
             if not family or any(char not in FAMILY_GEARS for char in family):
                 raise ValueError(f"family {family!r} must be a string of F/R gear phases")
             if any(left == right for left, right in zip(family, family[1:])):
                 raise ValueError(f"family {family!r} repeats a gear; phases must alternate")
-        if len(set(self.families)) != len(self.families):
+        if any(len(set(names)) != len(names) for names in (self.families, self.longer_families)):
             raise ValueError("families must be unique")
         if self.section_steering not in {"ramp", "stop"}:
             raise ValueError("section_steering must be 'ramp' or 'stop'")
+        if not self.exit_rs_steering_deg or not all(0.0 < value < 90.0 for value in self.exit_rs_steering_deg):
+            raise ValueError("exit_rs_steering_deg must hold angles in (0, 90) degrees")
         for name in (
             "time_budget_seconds", "gaussian_length_sigma_fraction", "gaussian_length_sigma_minimum_m",
             "gaussian_steering_sigma_rad", "minimum_section_length_m", "maximum_section_length_wheelbases",
@@ -322,7 +332,7 @@ class V5DirectConnectorConfig:
             _positive(name, getattr(self, name))
         for name in (
             "clearance_residual_weight", "length_residual_weight", "desired_clearance_m",
-            "articulation_residual_weight",
+            "articulation_residual_weight", "longer_families_seconds",
             "articulation_soft_margin_rad", "distance_close_tolerance_m", "minimum_clearance_m",
             "quality_search_seconds",
         ):

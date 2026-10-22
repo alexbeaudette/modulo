@@ -1,3 +1,0 @@
-# Read by agilex_bringup/launch/agilex.launch.py to pick the localization settings.
-# 2d = walls-only slab map: scan z-cropped to wall band, tight init z/roll/pitch.
-localization_mode: 2d

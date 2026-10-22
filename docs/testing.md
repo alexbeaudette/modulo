@@ -96,7 +96,7 @@ another command-producing CAN session alongside these checks.
 ./scripts/run_component.sh imu imu_port:=/dev/ttyUSB0
 ./scripts/run_component.sh can receive_only:=true
 ./scripts/run_component.sh tf
-./scripts/run_component.sh localization map:=tractor_trailer_rl_lab_parking_map
+./scripts/run_component.sh localization map:=lab_T_map_oct_21
 ./scripts/run_component.sh hitch
 ./scripts/run_component.sh planning sim:=true
 ./scripts/run_component.sh control sim:=true

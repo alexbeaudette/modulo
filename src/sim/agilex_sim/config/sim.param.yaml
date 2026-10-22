@@ -34,7 +34,9 @@
 
     # Start pose [x, y, yaw] in the map frame. RViz "2D Pose Estimate"
     # (/initialpose) teleports the robot later and straightens the trailer.
-    initial_pose: [0.0, 0.0, 0.0]
+    # The bottom of the T on the default map (lab_T_map_oct_21), facing the
+    # junction; at the map origin the trailer would stick out of the map.
+    initial_pose: [3.2, -0.3, 0.0]
 
     map_frame: map
     base_frame: base_link

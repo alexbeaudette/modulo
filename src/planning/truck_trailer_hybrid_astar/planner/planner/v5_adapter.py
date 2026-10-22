@@ -138,6 +138,14 @@ class V5RobotSettings:
     direct_section_steering: str = "stop"
     reference_trailer_wheelbase_m: float = V5_REFERENCE_TRAILER_WHEELBASE_M
     occupied_space_ids: tuple[str, ...] = field(default_factory=tuple)
+    # V5 search tuning (lab T junction, 2026-10-21; see v5_planner.param.yaml).
+    lane_stage: bool = False
+    direct_time_budget_s: float = 80.0
+    direct_clearance_samples: int = 12
+    direct_rollout_step_m: float = 0.35
+    direct_seed_steering_deg: tuple[float, ...] = (25.0, 15.0)
+    direct_three_gear_s: float = 60.0
+    direct_evaluations: int = 20000
 
     def __post_init__(self) -> None:
         if self.arrival_direction not in (-1, 0, 1):
@@ -239,6 +247,9 @@ PARAMETER_DEFAULTS = {
     "total_seconds": 90.0, "random_seed": 0, "direct_section_steering": "stop",
     "reference_trailer_wheelbase_m": V5_REFERENCE_TRAILER_WHEELBASE_M,
     "occupied_parking_spaces": [""],
+    "lane_stage": False, "direct_time_budget_s": 80.0, "direct_clearance_samples": 12,
+    "direct_rollout_step_m": 0.35, "direct_seed_steering_deg": [25.0, 15.0],
+    "direct_three_gear_s": 60.0, "direct_evaluations": 20000,
 }
 
 
@@ -280,6 +291,13 @@ def robot_from_parameters(params) -> tuple[RobotGeometry, V5RobotSettings]:
         direct_section_steering=str(p["direct_section_steering"]),
         reference_trailer_wheelbase_m=float(p["reference_trailer_wheelbase_m"]),
         occupied_space_ids=tuple(str(v) for v in p["occupied_parking_spaces"] if str(v)),
+        lane_stage=bool(p["lane_stage"]),
+        direct_time_budget_s=float(p["direct_time_budget_s"]),
+        direct_clearance_samples=int(p["direct_clearance_samples"]),
+        direct_rollout_step_m=float(p["direct_rollout_step_m"]),
+        direct_seed_steering_deg=tuple(float(v) for v in p["direct_seed_steering_deg"]),
+        direct_three_gear_s=float(p["direct_three_gear_s"]),
+        direct_evaluations=int(p["direct_evaluations"]),
     )
     return robot, settings
 
@@ -299,10 +317,13 @@ def _clip_radians(values, limit: float) -> tuple[float, ...]:
 def robot_v5_config(settings: V5RobotSettings, scale: float, base: V5Config | None = None) -> V5Config:
     """V5 defaults with this robot's physical limits, expressed in scaled units.
 
-    Only physical limits change: steering limit (and the steering values of
+    Physical limits change: steering limit (and the steering values of
     guidance templates/targets clipped to it), articulation limit, speed and
-    acceleration, the time budget and the seed. Every other V5 value keeps its
-    default, which the uniform scaling maps onto this robot's size.
+    acceleration, the time budget and the seed. So do the search settings in
+    ``V5RobotSettings`` (lane stage, direct-connector budget, clearance
+    samples, rollout step, seed steering, three-gear manoeuvres). Every other
+    V5 value keeps its default, which the uniform scaling maps onto this
+    robot's size.
 
     One V5 stage is switched off: the coupled V4 parallel-bay policy
     (``stages.enable_v4_parallel_policy``). Its native search has fixed
@@ -338,11 +359,19 @@ def robot_v5_config(settings: V5RobotSettings, scale: float, base: V5Config | No
     )
     return replace(
         base,
-        stages=replace(base.stages, total_seconds=float(settings.total_seconds), enable_v4_parallel_policy=False),
+        stages=replace(base.stages, total_seconds=float(settings.total_seconds), enable_v4_parallel_policy=False,
+                       enable_lane_stage=bool(settings.lane_stage)),
         approach=approach,
         lane=lane,
         direct=replace(base.direct, random_seed=int(settings.random_seed),
-                       section_steering=settings.direct_section_steering),
+                       section_steering=settings.direct_section_steering,
+                       time_budget_seconds=float(settings.direct_time_budget_s),
+                       samples_per_section=int(settings.direct_clearance_samples),
+                       residual_step_m=float(settings.direct_rollout_step_m) / scale,
+                       exit_rs_steering_deg=tuple(settings.direct_seed_steering_deg),
+                       maximum_total_evaluations=int(settings.direct_evaluations),
+                       longer_families=("RFR", "FRF") if settings.direct_three_gear_s > 0.0 else (),
+                       longer_families_seconds=max(0.0, float(settings.direct_three_gear_s))),
         fallback=replace(base.fallback, search=search),
         timing=timing,
         replay=replay,

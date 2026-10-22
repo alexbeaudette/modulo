@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass
+from itertools import zip_longest
 
 import numpy as np
 
@@ -96,8 +97,13 @@ def exit_seeds(problem, exits, limit: int) -> list[ShootingSeed]:
     seeds = []
     prefix = family.prefix_section_count
     steering_rad = min(math.radians(25.0), problem.maximum_steering)
-    space = ReedsSheppStateSpace(geometry.truck_wheelbase / math.tan(steering_rad))
-    rs_seeds = []
+    # One RS prefix per configured steering angle (``exit_rs_steering_deg``);
+    # gentler arcs swing the trailer less across an inside corner.
+    angles = dict.fromkeys(min(math.radians(value), problem.maximum_steering)
+                           for value in problem.config.exit_rs_steering_deg)
+    spaces = [(angle, "" if len(angles) == 1 else f"{math.degrees(angle):.0f}",
+               ReedsSheppStateSpace(geometry.truck_wheelbase / math.tan(angle))) for angle in angles]
+    rs_seeds = {angle: [] for angle in angles}
     for goal_exit in ranked[:limit]:
         # Keep arrival sections in goal-out order: reconstruction reverses
         # this phase once, after integrating out from the parked state.
@@ -105,8 +111,8 @@ def exit_seeds(problem, exits, limit: int) -> list[ShootingSeed]:
             [(value / steering_rad, length) for length, value in zip(goal_exit.lengths, goal_exit.steering)],
             spp, steering_rad, problem.config.minimum_section_length_m,
         )
-        if prefix:
-            target = goal_exit.end_state
+        target = goal_exit.end_state
+        for angle, tag, space in spaces if prefix else ():
             for path in space.candidate_paths(
                 (problem.start.x1, problem.start.y1, problem.start.psi1),
                 (target.x1, target.y1, target.psi1),
@@ -119,12 +125,12 @@ def exit_seeds(problem, exits, limit: int) -> list[ShootingSeed]:
                 lengths, steering = [], []
                 for _, segments in legs:
                     fitted_lengths, fitted_steering = _fit_sections(
-                        segments, spp, steering_rad, problem.config.minimum_section_length_m,
+                        segments, spp, angle, problem.config.minimum_section_length_m,
                     )
                     lengths.extend(fitted_lengths)
                     steering.extend(fitted_steering)
-                rs_seeds.append((path.length + sum(arrival_lengths), ShootingSeed(
-                    family.name, "exit", f"exit_{goal_exit.exit_id}_{goal_exit.template}_rs",
+                rs_seeds[angle].append((path.length + sum(arrival_lengths), ShootingSeed(
+                    family.name, "exit", f"exit_{goal_exit.exit_id}_{goal_exit.template}_rs{tag}",
                     _clip(problem, lengths + arrival_lengths + steering + arrival_steering),
                 )))
                 break
@@ -136,8 +142,11 @@ def exit_seeds(problem, exits, limit: int) -> list[ShootingSeed]:
             family.name, "exit", f"exit_{goal_exit.exit_id}_{goal_exit.template}",
             _clip(problem, lengths + steering),
         ))
-    rs_seeds.sort(key=lambda item: (item[0], item[1].seed_id))
-    return ([seed for _, seed in rs_seeds] + seeds)[:limit]
+    # Shortest first per steering angle, the angles taking turns.
+    ranked_rs = [[seed for _, seed in sorted(group, key=lambda item: (item[0], item[1].seed_id))]
+                 for group in rs_seeds.values()]
+    interleaved = [seed for row in zip_longest(*ranked_rs) for seed in row if seed is not None]
+    return (interleaved + seeds)[:limit]
 
 
 def geometry_seeds(problem, limit: int) -> list[ShootingSeed]:

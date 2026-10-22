@@ -1,6 +1,6 @@
 # agilex_localization parameters.
 #
-# Defaults suit the full-3D map (tractor_trailer_rl_3d_map). For the walls-only
+# Defaults suit a full 3D map (ground and ramps kept). For the walls-only
 # lab maps, override the three "LAB MAPS" settings below (the bringup launch can
 # do this from the map folder's map_metadata.yaml: localization_mode 2d / 3d).
 /**:

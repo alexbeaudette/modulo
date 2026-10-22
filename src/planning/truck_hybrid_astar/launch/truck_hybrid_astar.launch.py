@@ -1,7 +1,7 @@
 """Truck-only Hybrid A* planner.
 
     ros2 launch truck_hybrid_astar truck_hybrid_astar.launch.py \
-        map_file:=/path/to/maps/tractor_trailer_rl_lab_parking_map/lanelet2_map.osm
+        map_file:=/path/to/maps/lab_T_map_oct_21/lanelet2_map.osm
 
 Arguments: map_file (.osm or .yaml, optional when map_topic is used), map_topic,
 params_file (defaults to the package's config), use_sim_time.

@@ -19,7 +19,7 @@ the 3 misses are poses in a room the truck cannot fit into).
 # Or run only the planner (source /opt/ros/$ROS_DISTRO/setup.bash first):
 source install/$ROS_DISTRO/local_setup.bash
 ros2 launch truck_hybrid_astar truck_hybrid_astar.launch.py \
-    map_file:=$PWD/maps/tractor_trailer_rl_lab_parking_map/lanelet2_map.osm
+    map_file:=$PWD/maps/lab_T_map_oct_21/lanelet2_map.osm
 ```
 
 Send a goal with RViz "2D Goal Pose". **The goal is the truck's rear-axle pose

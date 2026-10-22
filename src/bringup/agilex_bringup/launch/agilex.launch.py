@@ -278,7 +278,7 @@ def generate_launch_description() -> LaunchDescription:
         "trailer": ("true", "true: trailer attached (truck-trailer MPC); false: truck only (truck_mpc)"),
         "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner"),
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc (must match trailer setting)"),
-        "map": ("tractor_trailer_rl_lab_parking_map", "map folder under maps/, or an absolute path"),
+        "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
         "rviz": ("true", "start RViz"),
         "rviz_rendering": ("auto", "auto | hardware | software; auto keeps the computer's own OpenGL driver"),

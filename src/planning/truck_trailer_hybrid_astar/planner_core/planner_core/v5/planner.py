@@ -444,17 +444,29 @@ class V5MissionPlanner:
                     remaining_seconds=max(0.0, min(deadline - time.perf_counter(), config.direct.time_budget_seconds)),
                 )
 
+            direct_deadline = min(deadline, time.perf_counter() + config.direct.time_budget_seconds)
+            longer_seconds = config.direct.longer_families_seconds if config.direct.longer_families else 0.0
             direct = search_direct_manoeuvres(
                 parking.state, parking.steering, parking.direction, goal, geometry, parking_checker, config.direct,
                 limits,
                 exits=region.direct_exits if region is not None else (),
                 seed_cache=self.seed_cache if config.direct.use_seed_cache else None,
-                deadline=min(deadline, time.perf_counter() + config.direct.time_budget_seconds),
+                deadline=direct_deadline - longer_seconds,
                 validate=validate, cancel_requested=cancel_requested,
                 **({"seed_orderer": seed_orderer} if seed_orderer is not None else {}),
                 **({"learning_recorder": learning_recorder, "opportunity_id": "direct:0"}
                    if learning_recorder is not None else {}),
             )
+            if direct.accepted is None and config.direct.longer_families and not cancelled():
+                # Only now: searched together with the shorter families, a
+                # longer manoeuvre is often accepted first and adds shuffling.
+                direct = search_direct_manoeuvres(
+                    parking.state, parking.steering, parking.direction, goal, geometry, parking_checker,
+                    replace(config.direct, families=config.direct.longer_families), limits,
+                    exits=region.direct_exits if region is not None else (),
+                    seed_cache=self.seed_cache if config.direct.use_seed_cache else None,
+                    deadline=direct_deadline, validate=validate, cancel_requested=cancel_requested,
+                )
             record["direct"] = direct
             timings["direct"] = time.perf_counter() - clock
             if direct.accepted is not None:
