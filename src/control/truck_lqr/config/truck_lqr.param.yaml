@@ -1,4 +1,5 @@
-truck_lqr:
+# Match bringup's wildcard overrides so the selected planner can set its format/topic.
+/**:
   ros__parameters:
     reference_format: agilex
     reference_trajectory_topic: /planning/planner/trajectory

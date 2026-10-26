@@ -2,12 +2,43 @@
 
 import numpy as np
 import pytest
+from pathlib import Path
 
 pytest.importorskip("rclpy")
 import rclpy
 from agilex_msgs.msg import SteeringReport, Trajectory, TrajectoryPoint
 from nav_msgs.msg import Odometry
 from truck_lqr.node import TruckLqrNode
+
+
+@pytest.mark.parametrize("reference_format,topic", [
+    ("hybrid_astar", "/planning/hybrid_astar/trajectory"),
+    ("agilex", "/planning/planner/trajectory"),
+])
+def test_launch_parameters_select_planner_subscription(tmp_path, reference_format, topic):
+    # Match launch_ros: node-name remapping, package YAML, then wildcard overrides.
+    # A node-specific YAML key can take precedence over the later wildcard file.
+    config = (Path(__file__).resolve().parents[3]
+              / "src/control/truck_lqr/config/truck_lqr.param.yaml")
+    overrides = tmp_path / "launch_params.yaml"
+    overrides.write_text(
+        f"/**:\n  ros__parameters:\n    reference_format: {reference_format}\n"
+        f"    reference_trajectory_topic: {topic}\n"
+    )
+    rclpy.init(args=["--ros-args", "-r", "__node:=truck_lqr",
+                     "--params-file", str(config), "--params-file", str(overrides)])
+    node = None
+    try:
+        node = TruckLqrNode()
+        assert node.reference_format == reference_format
+        subscription = next(s for s in node.subscriptions if s.topic_name == topic)
+        assert subscription.msg_type.__module__.startswith(
+            "truck_hybrid_astar." if reference_format == "hybrid_astar" else "agilex_msgs."
+        )
+    finally:
+        if node is not None:
+            node.destroy_node()
+        rclpy.shutdown()
 
 
 @pytest.fixture
