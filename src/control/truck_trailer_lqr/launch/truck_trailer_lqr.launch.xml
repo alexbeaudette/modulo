@@ -1,0 +1,8 @@
+<launch>
+  <arg name="param_file" default="$(find-pkg-share truck_trailer_lqr)/config/truck_trailer_lqr.param.yaml"/>
+  <node pkg="truck_trailer_lqr" exec="truck_trailer_lqr" name="truck_trailer_lqr" output="screen">
+    <env name="OPENBLAS_NUM_THREADS" value="1"/>
+    <env name="OMP_NUM_THREADS" value="1"/>
+    <param from="$(var param_file)"/>
+  </node>
+</launch>

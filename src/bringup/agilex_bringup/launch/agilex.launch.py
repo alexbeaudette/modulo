@@ -6,9 +6,9 @@
 
 Arguments (all optional):
     sim           false | true      true: agilex_sim replaces the vehicle, sensors and localization
-    trailer       true  | false     true: truck-trailer MPC + hitch-angle estimator
-                                    false: truck_mpc (truck-only steering/acceleration MPC)
-    controller    auto | truck_mpc | truck_trailer_mpc    must match trailer setting
+    trailer       true  | false     trailer attached, including hitch-angle estimator
+    controller    auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr
+                  must match trailer setting; auto retains the MPC defaults
     planner       auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner
                   auto: V5 with trailer, Hybrid A* without trailer
     map           map folder name under maps/, or an absolute path
@@ -193,20 +193,20 @@ def _setup(context) -> list:
                             parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)}]))
     if selected("control"):
         controller = arg("controller")
-        expected = "truck_trailer_mpc" if trailer else "truck_mpc"
+        expected = ("truck_trailer_mpc", "truck_trailer_lqr") if trailer else ("truck_mpc", "truck_lqr")
         if controller == "auto":
-            controller = expected
-        if controller != expected:
-            raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {expected}")
+            controller = expected[0]
+        if controller not in expected:
+            raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {' or '.join(expected)}")
         if trailer:
             actions.append(Node(
-                package="truck_trailer_mpc", executable="truck_trailer_mpc",
-                name="truck_trailer_mpc", namespace="truck_trailer_mpc", output="screen",
-                parameters=[_share("truck_trailer_mpc", "config", "truck_trailer_mpc.param.yaml")],
+                package=controller, executable=controller,
+                name=controller, namespace=controller, output="screen",
+                parameters=[_share(controller, "config", f"{controller}.param.yaml")],
             ))
         else:
-            actions.append(Node(package="truck_mpc", executable="truck_mpc", name="truck_mpc",
-                                output="screen", parameters=[_share("truck_mpc", "config", "truck_mpc.param.yaml"),
+            actions.append(Node(package=controller, executable=controller, name=controller,
+                                output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
                                     {"reference_format": "hybrid_astar" if planner == "truck_hybrid_astar" else "agilex",
                                      "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory"}]))
     if selected("visualization"):
@@ -275,9 +275,9 @@ def generate_launch_description() -> LaunchDescription:
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
         "steer_delay_s": ("", "simulator steering dead time in seconds; empty uses sim.param.yaml"),
-        "trailer": ("true", "true: trailer attached (truck-trailer MPC); false: truck only (truck_mpc)"),
+        "trailer": ("true", "true: trailer attached; false: truck only"),
         "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner"),
-        "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc (must match trailer setting)"),
+        "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr (must match trailer setting)"),
         "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
         "rviz": ("true", "start RViz"),

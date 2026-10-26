@@ -18,6 +18,7 @@ your installed distribution). Run commands from `agilex_stack/`.
 | All sensors / recording | `./scripts/install_deps.sh sensors` | `./scripts/build.sh sensors` |
 | Localization / map display | `./scripts/install_deps.sh localization` | `./scripts/build.sh localization` |
 | Planner and controllers in simulation, the GUI | `./scripts/install_deps.sh sim` | `./scripts/build.sh sim` |
+| All four controllers and bringup | `./scripts/install_deps.sh sim` | `./scripts/build.sh controller` |
 | Full robot stack | `./scripts/install_deps.sh all` | `./scripts/build.sh all` |
 | Offline map creation | sensor dependencies, then `./scripts/install_mapping_deps.sh` | No workspace build needed to process an existing bag |
 
@@ -25,6 +26,14 @@ The scripts select each package's local dependencies too. The launch package
 declares its own ROS/message dependencies; the optional components are selected
 by the profile. The main launcher checks the selected packages, executables,
 map files, and arguments before opening any terminal.
+
+The `controller` and `sim` profiles include `truck_mpc`, `truck_trailer_mpc`,
+`truck_lqr` and `truck_trailer_lqr`. LQR gains are calculated with SciPy in
+Python; MATLAB and the thesis folders are not needed on the ROS machine.
+Optional controllers remain outside the sensor-only build dependency closure.
+Rebuild after pulling the new packages, then run
+`./scripts/test_software.sh controller`. The LQR additions have not been built
+or run under ROS on the Windows development machine.
 
 `vehicle` is the smallest build. It doesn't include the ROS launch package:
 run its drivers with `ros2 run` after sourcing the overlay, or use `sensors`

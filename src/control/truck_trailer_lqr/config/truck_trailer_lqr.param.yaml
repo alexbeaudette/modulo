@@ -1,0 +1,26 @@
+/**:
+  ros__parameters:
+    reference_format: agilex
+    reference_trajectory_topic: /planning/planner/trajectory
+    reference_trailer_path_topic: /planning/planner/trailer_path
+    current_odometry_topic: /localization/kinematic_state
+    current_steering_topic: /vehicle/status/steering_status
+    trailer_state_topic: /vehicle/trailer_state
+    output_control_cmd_topic: /control/command/control_cmd
+    predicted_path_topic: /control/predicted_path
+    control_period_s: 0.05
+    input_timeout_s: 0.5
+    wheel_base: 0.65
+    hitch_offset_m: 0.28
+    trailer_length_m: 2.75
+    max_articulation_rad: 1.3962634015954636
+    max_speed_mps: 0.5
+    max_steer_rad: 0.4363323129985824
+    max_steer_rate_rad_s: 1.18
+    max_acceleration_mps2: 0.5
+    gain_floor_mps: 0.05
+    stop_distance_m: 0.05
+    stopped_speed_mps: 0.03
+    presteer_tolerance_rad: 0.02
+    q_diagonal: [1.0, 1.4, 0.18, 2.2]
+    r_diagonal: [1.0, 4.0]

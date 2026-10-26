@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>truck_lqr</name><version>0.1.0</version>
+  <description>Two-input truck LQR and common reference execution.</description>
+  <maintainer email="noreply@example.com">agilex_stack</maintainer><license>Apache-2.0</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend><exec_depend>agilex_msgs</exec_depend>
+  <exec_depend>truck_hybrid_astar</exec_depend><exec_depend>nav_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend><exec_depend>python3-scipy</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>agilex_sim</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

@@ -34,17 +34,17 @@ copy of the model under `goal/` that the viz node places at the goal
 |---|---|---|---|
 | `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | App/RViz goal tool; session manager replay on Engage | planner, session manager, viz |
 | `/initialpose` | `geometry_msgs/PoseWithCovarianceStamped` | RViz "2D Pose Estimate" | localization, sim |
-| `/planning/hybrid_astar/trajectory` | `truck_hybrid_astar/Trajectory` (latched) | truck Hybrid A* | `truck_mpc` |
+| `/planning/hybrid_astar/trajectory` | `truck_hybrid_astar/Trajectory` (latched) | truck Hybrid A* | `truck_mpc`, `truck_lqr` |
 | `/planning/hybrid_astar/path` | `nav_msgs/Path` (latched) | truck Hybrid A* | viz (relays to `/viz/truck_reference`) |
 | `/planning/hybrid_astar/status` | `std_msgs/String` (latched) | truck Hybrid A* | monitoring, including reduced-margin fallback |
-| `/planning/planner/trajectory` | `agilex_msgs/Trajectory` (latched) | planner | `truck_trailer_mpc`, `truck_mpc`, viz |
-| `/planning/planner/trailer_path` | `nav_msgs/Path` (latched) | planner | truck-trailer MPC, viz |
-| `/control/command/control_cmd` | `agilex_msgs/Control` | `truck_trailer_mpc` (`trailer:=true`) or `truck_mpc` (`trailer:=false`) | vehicle node, sim |
+| `/planning/planner/trajectory` | `agilex_msgs/Trajectory` (latched) | planner | all four controllers, viz |
+| `/planning/planner/trailer_path` | `nav_msgs/Path` (latched) | planner | `truck_trailer_mpc`, `truck_trailer_lqr`, viz |
+| `/control/command/control_cmd` | `agilex_msgs/Control` | selected `truck_mpc` / `truck_lqr` (`trailer:=false`) or `truck_trailer_mpc` / `truck_trailer_lqr` (`trailer:=true`) | vehicle node, sim |
 | `/vehicle/auto_inhibit` | `std_msgs/Bool` (latched), 20 Hz: true blocks autonomous commands; once received, a heartbeat older than 0.3 s also blocks them | GUI session manager | vehicle command arbiter; joystick deadman retains priority |
 | `/vehicle/status/velocity_status` | `agilex_msgs/VelocityReport` | vehicle node, sim | localization |
-| `/vehicle/status/steering_status` | `agilex_msgs/SteeringReport` | vehicle node, sim | both MPCs, localization |
+| `/vehicle/status/steering_status` | `agilex_msgs/SteeringReport` | vehicle node, sim | controllers, localization |
 | `/vehicle/status/control_mode` | `agilex_msgs/ControlModeReport` | vehicle node, sim | (monitoring) |
-| `/vehicle/trailer_state` | `agilex_msgs/TrailerState` | lidar hitch-angle node, sim | MPC, planner, localization, viz |
+| `/vehicle/trailer_state` | `agilex_msgs/TrailerState` | lidar hitch-angle node, sim | trailer controllers, planner, localization, viz |
 | `/rslidar_points` | `sensor_msgs/PointCloud2`, frame `lidar`, best-effort (sensor-data QoS) | rslidar_sdk | localization, hitch-angle node, `lidar_obstacles` |
 | `/perception/obstacle_points` | `sensor_msgs/PointCloud2`, frame `base_link`, one per scan; without floor, truck and trailer; nothing while the hitch angle is stale | `lidar_obstacles` | V5 planner (collision stop), app |
 | `/safety/collision_stop/map`, `/safety/collision_stop/lidar` | `std_msgs/Bool` (latched): the collision stop switches | app | V5 planner |
@@ -54,7 +54,7 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/localization/scan_matching/aligned_cloud` | `sensor_msgs/PointCloud2`, frame `map` | localization | RViz |
 | `/localization/scan_matching/score` | `std_msgs/Float32MultiArray` `[inlier_ratio, rmse_m, iterations, time_ms, accepted]` | localization | (monitoring) |
 | `/map/pointcloud` | `sensor_msgs/PointCloud2`, frame `map`, latched, downsampled | map cloud publisher | RViz |
-| `/control/predicted_path` | `nav_msgs/Path`, frame `map`; truck rear axle over the MPC horizon, empty while stopped | `truck_mpc`, `truck_trailer_mpc` | RViz |
+| `/control/predicted_path` | `nav_msgs/Path`, frame `map`; MPC truck rear-axle horizon, empty while stopped; LQR publishes an empty path to clear old predictions | selected MPC or LQR controller | RViz |
 | `/joint_states` | `sensor_msgs/JointState`: Ackermann steering, wheel spin, hitch | viz | `robot_state_publisher` |
 | `/robot_description`, `/goal/robot_description` | `std_msgs/String` (latched): model URDF, and its static goal copy | `robot_state_publisher` | RViz |
 | `/viz/truck_reference` | `nav_msgs/Path` (latched) | viz | RViz |
@@ -128,6 +128,32 @@ so model steering = raw × 0.657 / 1000. Feedback and commands use inverse
 conversions; `heading_rate` and all vehicle kinematics use the shared
 0.65 m wheelbase. The protocol retains its curvature conversion for explicit
 wheelbase overrides.
+
+Both LQR packages use this Hunter geometry. Their articulated model uses a
+signed hitch offset to represent the rearward 0.28 m hitch; the thesis vehicle's
+forward hitch and CarSim dimensions do not apply to the robot.
+
+## LQR controller selection
+
+`truck_lqr` and `truck_trailer_lqr` are independent Python ROS packages under
+`src/control/`, each with a same-named executable and
+`config/<package>.param.yaml`. They publish signed velocity and physical front
+steering on the existing control topic. Only the selected controller launches;
+the MPC defaults remain selected by `controller:=auto`.
+
+The truck option accepts the truck Hybrid A* trajectory, or the local
+`agilex_msgs/Trajectory` used by the straight-line and planner slots. Bringup
+sets `reference_format` and `reference_trajectory_topic` to match the selected
+planner. The trailer option consumes the paired truck trajectory and trailer
+rear-axle path, preserving their common stamp and frame. See the
+[truck LQR](../src/control/truck_lqr/README.md) and
+[truck-trailer LQR](../src/control/truck_trailer_lqr/README.md) for model,
+limits, stop/cusp behavior and validation status.
+
+LQR stop confirmation uses the measured signed speed in rear-axle odometry.
+Reaching terminal path progress outside the endpoint position tolerance holds
+zero speed and reports `endpoint_deviation`; it does not advance to another
+gear or count as successful pose convergence. A new reference/replan is needed.
 
 ## Truck-only MPC command adapter
 

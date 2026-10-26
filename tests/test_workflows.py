@@ -137,7 +137,9 @@ def test_sim_steering_delay_launch_override(delay, monkeypatch, tmp_path):
         assert "steer_delay_s" not in overrides  # preserve the YAML default
 
 
-@pytest.mark.parametrize("trailer,controller", [(False, "truck_mpc"), (True, "truck_trailer_mpc")])
+@pytest.mark.parametrize("trailer,controller", [
+    (False, "truck_mpc"), (True, "truck_trailer_mpc"),
+    (False, "truck_lqr"), (True, "truck_trailer_lqr")])
 def test_controller_selection_starts_exactly_one_compatible_controller(trailer, controller, monkeypatch, tmp_path):
     from launch import LaunchContext
     from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
@@ -152,10 +154,36 @@ def test_controller_selection_starts_exactly_one_compatible_controller(trailer, 
         context.launch_configurations["controller"] = selected
         nodes = [action for action in launch._setup(context) if isinstance(action, Node)]
         assert len(nodes) == 1
-        assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == controller
-    context.launch_configurations["controller"] = "truck_mpc" if trailer else "truck_trailer_mpc"
-    with pytest.raises(RuntimeError, match="incompatible"):
-        launch._setup(context)
+        expected = ("truck_trailer_mpc" if trailer else "truck_mpc") if selected == "auto" else controller
+        assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == expected
+        assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_executable)) == expected
+    for incompatible in (("truck_mpc", "truck_lqr") if trailer else ("truck_trailer_mpc", "truck_trailer_lqr")):
+        context.launch_configurations["controller"] = incompatible
+        with pytest.raises(RuntimeError, match="incompatible"):
+            launch._setup(context)
+
+
+@pytest.mark.parametrize("controller", ["truck_mpc", "truck_lqr"])
+@pytest.mark.parametrize("planner,reference_format,topic", [
+    ("truck_hybrid_astar", "hybrid_astar", "/planning/hybrid_astar/trajectory"),
+    ("straight_line_planner", "agilex", "/planning/planner/trajectory"),
+    ("planner", "agilex", "/planning/planner/trajectory")])
+def test_truck_controller_receives_selected_planner_format(controller, planner, reference_format, topic,
+                                                          monkeypatch, tmp_path):
+    from launch import LaunchContext
+
+    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "reference_launch")
+    monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
+    monkeypatch.setattr(launch, "_supervise", lambda actions: actions)
+    monkeypatch.setattr(launch, "Node", lambda **kwargs: kwargs)
+    context = LaunchContext()
+    context.launch_configurations.update(component="control", sim="true", trailer="false",
+                                         controller=controller, planner=planner)
+    actions = launch._setup(context)
+    assert len(actions) == 1
+    assert actions[0]["parameters"][0].endswith(f"config/{controller}.param.yaml".replace("/", os.sep))
+    assert actions[0]["parameters"][-1] == {
+        "reference_format": reference_format, "reference_trajectory_topic": topic}
 
 
 def test_terminal_shutdown_reaps_its_command(tmp_path):

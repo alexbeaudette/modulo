@@ -130,8 +130,20 @@ def test_launch_failure_cleans_up_all_started_components(tmp_path, monkeypatch):
 def test_choices_follow_the_mode_and_trailer():
     assert planner_options("robot", True) == ["v5_planner", "planner"]
     assert planner_options("simulation", False) == ["truck_hybrid_astar", "planner", "straight_line_planner"]
-    assert controller_options(True) == ["truck_trailer_mpc"]
-    assert controller_options(False) == ["truck_mpc"]
+    assert controller_options(True) == ["truck_trailer_mpc", "truck_trailer_lqr"]
+    assert controller_options(False) == ["truck_mpc", "truck_lqr"]
+
+
+@pytest.mark.parametrize("trailer,controller", [(False, "truck_lqr"), (True, "truck_trailer_lqr")])
+def test_lqr_selection_is_retained_until_trailer_setting_changes(trailer, controller):
+    config = SessionConfig(trailer=trailer, planner="planner", controller=controller)
+    assert f"controller:={controller}" in config.arguments("control")
+    assert config.updated(mode="robot").controller == controller
+    assert config.updated(map_name="another_map").controller == controller
+    switched = config.updated(trailer=not trailer)
+    assert switched.controller == ("truck_mpc" if trailer else "truck_trailer_mpc")
+    with pytest.raises(ValueError, match="trailer"):
+        SessionConfig(trailer=not trailer, planner="planner", controller=controller)
 
 
 def test_updated_configuration_swaps_in_choices_that_fit():
@@ -269,7 +281,7 @@ def test_manager_configures_only_while_idle_and_publishes_the_choices(manager):
     node.publish_status(force=True)
     status = published[-1]
     assert status.planners == ["truck_hybrid_astar", "planner", "straight_line_planner"]
-    assert status.controllers == ["truck_mpc"] and status.feedback == ["Pose", "Steering"]
+    assert status.controllers == ["truck_mpc", "truck_lqr"] and status.feedback == ["Pose", "Steering"]
     assert command(node, "START").accepted and node.state() == status.OBSERVING
     rejected = command(node, "CONFIGURE", mode="robot", trailer=False)
     assert not rejected.accepted and "Stop the session" in rejected.message

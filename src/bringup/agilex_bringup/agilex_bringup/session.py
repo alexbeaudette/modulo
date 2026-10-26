@@ -23,6 +23,8 @@ PLANNERS = {
 CONTROLLERS = {
     "truck_trailer_mpc": ("Truck-trailer MPC", True),
     "truck_mpc": ("Truck MPC", False),
+    "truck_trailer_lqr": ("Truck-trailer LQR", True),
+    "truck_lqr": ("Truck LQR", False),
 }
 DEFAULT_MAP = "lab_T_map_oct_21"
 # Everything needed to replay and analyse a run; raw LiDAR is left out (~20 MB/s).

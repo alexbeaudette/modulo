@@ -138,12 +138,29 @@ including flushing the recorder before stopping sensors. Localization tests
 exercise scan matching with synthetic geometry.
 
 Controller regression tests live in the top-level `tests/control/` directory,
-separated into `truck_mpc`, `truck_trailer_mpc` (ROS adapter), and `trailer_core`.
+separated into `truck_mpc`, `truck_trailer_mpc` (ROS adapter), `trailer_core`,
+`truck_lqr` and `truck_trailer_lqr`.
 The controller profile runs these against the source checkout. They cover
 forward/reverse lines and curves, stopping, constraints, reference pairing and
 invalid inputs. Controller folders contain no test suites, demos, or offline
 parameter sweeps. Use the script above for controllers; `colcon test` only
 collects tests that remain inside ROS packages.
+
+After pulling the LQR additions on the ROS machine:
+
+```bash
+./scripts/install_deps.sh sim
+./scripts/build.sh sim
+./scripts/test_software.sh controller
+./launch_terminals.sh sim trailer:=false controller:=truck_lqr planner:=straight_line_planner
+./launch_terminals.sh sim trailer:=true controller:=truck_trailer_lqr planner:=straight_line_planner
+```
+
+Run each simulation separately, inspect the reference and feedback, and send
+a goal. Verify forward and reverse tracking, end stops, direction changes and
+feedback-loss stops before using the robot. `controller:=auto` still selects
+MPC. LQR ROS launch, topic communication and physical operation remain target
+machine checks; offline Python checks alone do not establish robot performance.
 
 For the ROS package test runner after a full build:
 

@@ -32,7 +32,8 @@ robot's Jetson (Humble), and the Python parts were also tested under numpy 2.
                 planner  (v5_planner | your plan() slot | straight_line_planner)
                    │  /planning/planner/trajectory + /planning/planner/trailer_path
                    ▼
-   trailer:=true   truck_trailer_mpc      trailer:=false   truck_mpc
+   trailer:=true   truck_trailer_mpc | truck_trailer_lqr
+   trailer:=false  truck_mpc | truck_lqr
                    │  /control/command/control_cmd
                    ▼
 sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=true   agilex_sim
@@ -53,6 +54,8 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `src/planning/truck_hybrid_astar` | `truck_hybrid_astar` | Truck-only C++ Hybrid A* planner, native signed-speed trajectory and rear-axle goals. |
 | `src/control/truck_trailer_mpc` | `truck_trailer_mpc` | Truck-trailer MPC (OSQP), with its math in the internal `core` subpackage. |
 | `src/control/truck_mpc` | `truck_mpc` | Truck-only steering/acceleration MPC with a signed-velocity ROS adapter (`trailer:=false`), replacing the `truck_controller` placeholder. See its [integration notes](src/control/truck_mpc/README.md). |
+| `src/control/truck_lqr` | `truck_lqr` | Self-contained Python truck-only LQR, signed speed and physical front steering; [integration notes](src/control/truck_lqr/README.md). |
+| `src/control/truck_trailer_lqr` | `truck_trailer_lqr` | Self-contained Python truck-trailer LQR for the Hunter's rearward hitch; [integration notes](src/control/truck_trailer_lqr/README.md). |
 | `src/vehicle/agilex_vehicle` | `agilex_vehicle` | `hunter_can`: CAN vehicle interface. `wt905_imu`: IMU driver. |
 | `src/localization/agilex_localization` | `agilex_localization` | `localization`: dead reckoning + lidar scan-to-map matching. `map_cloud_publisher`: map for RViz. |
 | `src/sim/agilex_sim` | `agilex_sim` | Kinematic truck + trailer simulator with the measured steering delay. |
@@ -432,7 +435,7 @@ raw-CAN-to-status replay adapter is supplied.
   ≤ 0.5 m/s) is in `src/planning/truck_trailer_hybrid_astar/planner/README.md`. For a separate node,
   subclass `PlannerNode` as `straight_line_planner.py` does, and add it to
   `PLANNERS` in `src/bringup/agilex_bringup/launch/agilex.launch.py`.
-- **Truck-only controller:** `truck_mpc` runs whenever `trailer:=false`.
+- **Truck-only MPC:** `truck_mpc` is the default when `trailer:=false`.
   Its ROS adapter is `src/control/truck_mpc/truck_mpc/node.py`; configuration
   is `config/truck_mpc.param.yaml`. It uses the MPC's next-step velocity
   setpoint and front steering angle; acceleration stays inside the optimizer.
@@ -440,27 +443,36 @@ raw-CAN-to-status replay adapter is supplied.
   `src/control/truck_trailer_mpc/config/core/` and
   `config/truck_trailer_mpc.param.yaml`. Its debug recorder:
   `ros2 run truck_trailer_mpc truck_trailer_mpc_debug_plotter`.
+- **LQR options:** select `truck_lqr` without the trailer, or
+  `truck_trailer_lqr` with it. Each package includes its Python mathematics,
+  ROS adapter and configuration; neither imports the thesis `LQR/` folder.
 
-`controller:=auto` selects the controller from `trailer:=...`. Explicit
-`controller:=truck_mpc` and `controller:=truck_trailer_mpc` are also accepted;
+`controller:=auto` retains the MPC defaults for `trailer:=...`. Explicit
+`controller:=truck_mpc`, `controller:=truck_trailer_mpc`,
+`controller:=truck_lqr` and `controller:=truck_trailer_lqr` are accepted;
 an incompatible trailer/controller combination is rejected before startup.
 Only the selected controller launches. For example:
 
 ```bash
 ./launch_terminals.sh sim trailer:=false controller:=truck_mpc planner:=straight_line_planner
+./launch_terminals.sh sim trailer:=false controller:=truck_lqr planner:=straight_line_planner
+./launch_terminals.sh sim trailer:=true controller:=truck_trailer_lqr planner:=straight_line_planner
 ```
 
+The app and RViz controller menus expose the same compatible options. Start
+with the simulation examples above after building; the LQR ROS runtime and
+hardware operation must still be checked on the target ROS machine.
 
 Controller folders contain the algorithm, ROS adapter, configuration, and package
 metadata. Controller checks live centrally in `tests/control/`; standalone demos
 and offline experiments are excluded. Run `./scripts/test_software.sh controller`
-to check both controllers, or `./scripts/build.sh controller` to build them.
+to check all four controllers, or `./scripts/build.sh controller` to build them.
 The scripts load ROS and the workspace environment automatically.
 
 To integrate a standalone controller, put its algorithm under `src/control/`,
 keep ROS message conversion in a thin adapter, and expose a ROS executable with
 package metadata and configuration. Match [the shared interface](docs/interfaces.md).
-The current launch supports the two named controllers above; a new controller
+The current launch supports the four named controllers above; a new controller
 also needs a selection entry in `agilex_bringup/launch/agilex.launch.py`.
 Planners follow the same core/adapter boundary, with their registration described
 above. A folder alone is not discovered and launched automatically.
@@ -468,12 +480,11 @@ above. A folder alone is not discovered and launched automatically.
 ## Things to know
 
 - **Shared vehicle geometry.** The CAN interface, simulator, planners and
-  controllers now use a 0.70 m truck wheelbase, 0.20 m rearward hitch offset,
+  controllers use a 0.65 m truck wheelbase, 0.28 m rearward hitch offset,
   and 2.75 m trailer wheelbase. The RViz truck body matches the planner:
-  0.74 m wide, with 0.30 m front and 0.15 m rear overhang (1.15 m total).
-  Raw CAN steering retains its measured calibration basis and converts
-  through curvature into the shared model, preserving the calibrated turn
-  radius. This updates the software model; it does not physically alter the chassis.
+  0.74 m wide, with 0.30 m front and 0.15 m rear overhang (1.10 m total).
+  Raw CAN steering uses its measured calibration, with the same wheelbase
+  in the command interface and the kinematic models. See [geometry](docs/interfaces.md#geometry).
 - **The MPC doesn't remove a starting offset with its current tuning.**
   `config/core/controller.yaml` sets `gamma_reference_mode:
   planned`. In the simulator, a start 0.25 m and 0.08 rad off a straight
@@ -511,6 +522,6 @@ above. A folder alone is not discovered and launched automatically.
 | `~/agileX/agilex` | rslidar_sdk, rslidar_msg |
 | `~/Electrans_project` | sensor mounting (sensors_calibration.yaml), measured actuator delays |
 | `~/Ben/rl_sim_to_real` | the Hunter meshes in agilex_description (originally from a `hunter_description` package) |
-| new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, agilex_bringup, agilex_rviz, agilex_app, agilex_description |
+| new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, truck_lqr, truck_trailer_lqr, agilex_bringup, agilex_rviz, agilex_app, agilex_description |
 
 Changes made to copied code are marked `agilex_stack:` in comments.
