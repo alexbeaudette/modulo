@@ -112,6 +112,24 @@ def test_autonomous_inhibit_does_not_disable_manual_and_drops_cached_rpm():
     assert selector.select(1.05)[0] == Command()
 
 
+def test_manual_inhibit_heartbeat_preserves_autonomous_enable_until_auto_permission_is_lost():
+    selector = CommandSelector()
+    for i in range(10):
+        now = 1. + i * .05
+        selector.base(True, now)
+        selector.inhibit("manual", True, now)
+        selector.inhibit("auto", False, now)
+        selector.rpm(10., 30., now)
+        selector.joy([0., 0.], [0, 0, 0, 0, 0, int(i > 0)], now)
+        command, source = selector.select(now)
+        assert command == (Command(10., 30.) if i else Command())
+    selector.inhibit("auto", True, now + .01)
+    assert selector.select(now + .01)[0] == Command()
+    selector.inhibit("auto", False, now + .02)
+    selector.rpm(10., 30., now + .02)
+    assert selector.select(now + .02)[0] == Command()
+
+
 @pytest.mark.parametrize("data", ['null', '[]', '{"LEFT":true,"RIGHT":0}',
                                   '{"LEFT":NaN,"RIGHT":0}', '{"LEFT":0}',
                                   '{"LEFT":0,"RIGHT":0,"up":2}'])

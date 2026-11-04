@@ -21,7 +21,7 @@ PLANNERS = {
     "truck_hybrid_astar": ("Truck parking (Hybrid A*)", False, False),
     "planner": ("Hold still (empty planner slot)", None, False),
     "straight_line_planner": ("Straight-line smoke test", None, True),
-    "differential_planner": ("Differential planner (placeholder)", False, False),
+    "differential_planner": ("Differential straight-line / A*", False, False),
     "four_wheel_steering_planner": ("4WS planner (placeholder)", False, False),
 }
 # id: (label, trailer setting)
@@ -30,7 +30,7 @@ CONTROLLERS = {
     "truck_mpc": ("Truck MPC", False),
     "truck_trailer_lqr": ("Truck-trailer LQR", True),
     "truck_lqr": ("Truck LQR", False),
-    "differential_controller": ("Differential controller (placeholder)", False),
+    "differential_controller": ("Differential Pure Pursuit", False),
     "four_wheel_steering_controller": ("4WS controller (placeholder)", False),
 }
 DEFAULT_MAP = "lab_T_map_oct_21"
@@ -50,10 +50,10 @@ RECORD_TOPICS = (
     "/joy", "/vehicle/status/base_ready", "/vehicle/status_json",
     "/vehicle/status/base_diagnostic", "/vehicle/status/command_sent",
     "/vehicle/command_json", "/vehicle/rpm_command", "/vehicle/manual_inhibit", "/vehicle/auto_inhibit",
+    "/planning/differential/path", "/planning/differential/costmap", "/planning/differential/status",
+    "/control/differential/cmd_vel", "/control/differential/status",
+    "/planning/differential/markers",
 )
-# The robot's sensors, test_hardware.sh name: label
-SENSORS = {"lidar": "LiDAR", "imu": "IMU", "can": "CAN"}
-SENSOR_COMPONENTS = ("tf", "can", "lidar", "imu")  # as ./launch_terminals.sh mapping
 
 
 def _compatible(name, kinematics):
@@ -71,6 +71,7 @@ def default_planner(trailer, kinematics="ackermann"):
 def planner_options(mode, trailer, kinematics="ackermann"):
     return [name for name, (_, needs, simulation_only) in PLANNERS.items()
             if _compatible(name, kinematics) and needs in (None, trailer)
+            and (kinematics != "ackermann" or trailer or name == "truck_hybrid_astar")
             and (mode == "simulation" or not simulation_only)]
 
 
@@ -111,28 +112,43 @@ def mapping_bags(root):
 @dataclass(frozen=True)
 class SessionConfig:
     mode: str = "simulation"
-    trailer: bool = True
+    trailer: bool = False
     map_name: str = DEFAULT_MAP
-    planner: str = "v5_planner"
+    planner: str = ""
     controller: str = ""          # empty: the controller for the trailer setting
-    can_interface: str = "can0"
-    imu_port: str = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
-    steer_delay_s: float = 0.09
-    vehicle_profile: str = ""    # empty preserves built-in Hunter behavior
+    can_interface: str = ""  # compatibility fields; connections come from the profile
+    imu_port: str = ""
+    steer_delay_s: float | None = None
+    max_speed_mps: float | None = None
+    vehicle_profile: str = ""    # empty means no vehicle selected
     operation: str = ""          # empty selects the supported default for this vehicle
-    kinematics: str = field(default="ackermann", init=False)
+    kinematics: str = field(default="", init=False)
 
     def __post_init__(self):
         if self.vehicle_profile:
             object.__setattr__(self, "kinematics", load_profile(self.vehicle_profile)["kinematics"])
+        if self.max_speed_mps is None:
+            object.__setattr__(self, "max_speed_mps", load_profile(self.vehicle_profile)["limits"]["forward_speed"]
+                               if self.vehicle_profile else 0.)
+        if (not isfinite(self.max_speed_mps) or self.max_speed_mps < 0
+                or (self.vehicle_profile and self.max_speed_mps == 0)):
+            raise ValueError("Max speed must be finite and positive")
+        if self.steer_delay_s is None:
+            object.__setattr__(self, "steer_delay_s", self.profile["limits"]["steering_delay"] if self.vehicle_profile else 0.)
         if not self.operation:
-            object.__setattr__(self, "operation", "manual" if self.kinematics == "differential" else "autonomy")
+            object.__setattr__(self, "operation", "manual" if self.kinematics == "differential" and self.mode == "robot" else "autonomy")
         if self.operation not in ("manual", "autonomy"):
             raise ValueError("Choose manual driving or autonomy")
         if not isfinite(self.steer_delay_s) or self.steer_delay_s < 0:
             raise ValueError("Steering delay must be finite and nonnegative")
         if self.mode not in MODES:
             raise ValueError("Choose simulation or robot")
+        if not self.vehicle_profile:
+            object.__setattr__(self, "planner", "")
+            object.__setattr__(self, "controller", "")
+            return
+        if not self.planner:
+            object.__setattr__(self, "planner", default_planner(self.trailer, self.kinematics))
         if self.planner not in PLANNERS:
             raise ValueError(f"Unknown planner {self.planner}")
         _, needs, simulation_only = PLANNERS[self.planner]
@@ -158,7 +174,15 @@ class SessionConfig:
         path = values.get("vehicle_profile", self.vehicle_profile)
         if path != self.vehicle_profile and not changes.get("operation"):
             values["operation"] = ""
-        kinematics = load_profile(path)["kinematics"] if path else "ackermann"
+        if path and path != self.vehicle_profile and "steer_delay_s" not in changes:
+            values["steer_delay_s"] = load_profile(path)["limits"]["steering_delay"]
+        if path != self.vehicle_profile and "max_speed_mps" not in values:
+            values["max_speed_mps"] = load_profile(path)["limits"]["forward_speed"] if path else 0.
+        if not path:
+            return replace(self, **{**values, "planner": "", "controller": "", "trailer": False})
+        kinematics = load_profile(path)["kinematics"]
+        if mode == "simulation" and kinematics == "differential" and values.get("operation", self.operation) == "manual":
+            values["operation"] = "autonomy"
         if kinematics != "ackermann":
             trailer = values["trailer"] = False
         if values.get("planner", self.planner) not in planner_options(mode, trailer, kinematics):
@@ -173,30 +197,29 @@ class SessionConfig:
 
     @property
     def runtime(self):
-        return resolve_runtime(self.profile, mode=self.mode, trailer=self.trailer,
-                               operation=self.operation, builtin=not self.vehicle_profile)
+        return self.runtime_for_profile(self.profile if self.vehicle_profile else None)
+
+    def runtime_for_profile(self, profile):
+        return resolve_runtime(profile, mode=self.mode, trailer=self.trailer, operation=self.operation)
 
     @property
     def profile(self):
         profile = load_profile(self.vehicle_profile)
-        if not self.vehicle_profile:
-            # Legacy command fields become normalized adapter configuration.
-            profile["hardware"]["endpoint"] = self.can_interface
-            next(sensor for sensor in profile["sensors"] if sensor["type"] == "imu")["connection"]["endpoint"] = self.imu_port
+        profile["limits"]["forward_speed"] = self.max_speed_mps
+        profile["limits"]["reverse_speed"] = min(profile["limits"]["reverse_speed"], self.max_speed_mps)
         return profile
 
     @property
     def runtime_key(self):
-        return (self.vehicle_profile, self.mode, self.trailer, self.operation)
+        return (self.vehicle_profile, self.mode, self.trailer, self.operation, self.max_speed_mps)
 
     def arguments(self, component, active_can=False):
         # The GUI's own RViz window stays open across sessions.
-        return [*([f"vehicle_profile:={self.vehicle_profile}"] if self.vehicle_profile else []), f"component:={component}",
+        return [f"vehicle_profile:={self.vehicle_profile}", f"component:={component}",
                 f"operation:={self.operation}",
                 f"sim:={str(self.mode == 'simulation').lower()}",
                 f"trailer:={str(self.trailer).lower()}", f"planner:={self.planner}",
                 f"controller:={self.controller}", f"map:={self.map_name}",
-                f"can_interface:={self.can_interface}", f"imu_port:={self.imu_port}",
                 "rviz:=false", f"receive_only:={str(not active_can).lower()}",
                 *([f"steer_delay_s:={self.steer_delay_s}"] if self.mode == "simulation" else [])]
 
@@ -264,6 +287,7 @@ class Session:
         self.recording_path = None
         self.sensor_recording = False  # only the sensors run, to record them
         self.recording_live = False    # record_bag.sh first waits for every sensor
+        self.reverse_speed_limit = None
 
     def _arguments(self, component, active_can=False):
         config = replace(self.config, vehicle_profile=self.profile_snapshot) if self.profile_snapshot else self.config
@@ -279,8 +303,15 @@ class Session:
             result = subprocess.run([sys.executable, str(self.root / "scripts/check_launch.py"),
                                      *self._arguments(component, active_can)],
                                     capture_output=True, text=True, timeout=30)
+            if self.log_dir is not None:
+                with (self.log_dir / "preflight.log").open("a") as log:
+                    log.write(f"[{component}] exit code {result.returncode}\n")
+                    for output in (result.stdout, result.stderr):
+                        if output:
+                            log.write(output.rstrip("\n") + "\n")
             if result.returncode:
-                raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+                reason = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
+                raise RuntimeError(f"{component}: {reason}")
 
     def _launch(self, component, active_can=False):
         # One log per component, appended across restarts, so scripts/watch_logs.sh can follow it.
@@ -300,13 +331,11 @@ class Session:
     def start(self, config, components=None, log_dir=None):
         if self.processes:
             raise RuntimeError("Stop the current session before changing configuration")
-        profile = config.profile
-        runtime = resolve_runtime(profile, mode=config.mode, trailer=config.trailer,
-                                  operation=config.operation, builtin=not config.vehicle_profile)
+        profile = config.profile if config.vehicle_profile else None
+        self.reverse_speed_limit = (load_profile(config.vehicle_profile)["limits"]["reverse_speed"]
+                                    if config.vehicle_profile else None)
+        runtime = config.runtime_for_profile(profile)
         runtime.require_supported()
-        if config.vehicle_profile and config.operation == "autonomy":
-            if config.planner != "truck_hybrid_astar":
-                raise RuntimeError("Custom Ackermann simulation requires the Hybrid A* planner")
         components = components or runtime.components
         self.config = config
         self.runtime = runtime
@@ -339,14 +368,45 @@ class Session:
             self.stop()
             raise
 
+    def set_max_speed(self, speed):
+        """Update the stopped session's snapshot without reloading its geometry."""
+        if not self.processes or self.motion or self.sensor_recording:
+            raise RuntimeError("Pause autonomous motion before updating max speed")
+        updated = self.config.updated(max_speed_mps=speed)
+        profile = load_profile(self.profile_snapshot)
+        profile["limits"]["forward_speed"] = updated.max_speed_mps
+        profile["limits"]["reverse_speed"] = min(self.reverse_speed_limit, updated.max_speed_mps)
+        runtime = updated.runtime_for_profile(profile)
+        runtime.require_supported()
+        import json
+        from dataclasses import asdict
+        snapshot = Path(self.profile_snapshot)
+        pending = snapshot.with_suffix(".json.tmp")
+        pending.write_text(json.dumps(profile, indent=2))
+        pending.replace(snapshot)
+        (self.log_dir / "runtime.json").write_text(json.dumps(asdict(runtime), indent=2))
+        with (self.log_dir / "speed_limits.jsonl").open("a") as log:
+            log.write(json.dumps(dict(stamp_ns=time.time_ns(), previous_max_speed_mps=self.config.max_speed_mps,
+                                      max_speed_mps=updated.max_speed_mps)) + "\n")
+        self.config, self.runtime, self._runtime_key = updated, runtime, updated.runtime_key
+
     def record_sensors(self, config, name=""):
         """Start the sensors, CAN receive-only, and record them for a map, as ./launch_terminals.sh mapping does."""
         if config.mode != "robot":
             raise RuntimeError("Choose Robot to record its sensors")
+        if config.runtime.mapping_problem:
+            raise RuntimeError(config.runtime.mapping_problem)
         name = artifact_name(name)
         if name and (bag_root(self.root) / name).exists():
             raise RuntimeError(f"Recording {name} already exists; choose a new name")
-        self.start(config, (*SENSOR_COMPONENTS, *(("hitch",) if config.trailer else ())))
+        if config.kinematics == "differential":
+            # Mapping needs the established manual deadman control and encoder
+            # velocity, without a map, pose localizer or autonomous controller.
+            config = config.updated(operation="manual")
+            components = config.runtime.components
+        else:
+            components = tuple(dict.fromkeys(("tf", *(node.component for node in config.runtime.nodes))))
+        self.start(config, components)
         self.sensor_recording = True
         try:
             self.start_recording(name)
@@ -499,51 +559,6 @@ class ScriptTask:
             terminate(process)
 
 
-class SensorCheck(ScriptTask):
-    """scripts/test_hardware.sh: each sensor's result as its PASS or FAIL line arrives."""
-
-    def __init__(self, root, config):
-        super().__init__(root, "check")
-        self.config = config
-        self.results = dict.fromkeys(SENSORS.values(), "waiting")  # then "ok", "failed" or "" (not checked)
-
-    def run(self):
-        """Bring up CAN if needed, then check every sensor (up to a few minutes); returns a summary."""
-        names, problems = list(SENSORS), []
-        try:
-            bring_up_can(self.config.can_interface)
-        except RuntimeError as error:
-            self.results["CAN"] = "failed"
-            names.remove("can")
-            problems.append(str(error) + ".")
-        reason, answered = "", False  # the script's last words before any result, if it gives up early
-
-        def read(line):
-            nonlocal reason, answered
-            result = re.match(r"(PASS|FAIL) (\w+):", line)
-            if result and result[2] in SENSORS:
-                self.results[SENSORS[result[2]]] = "ok" if result[1] == "PASS" else "failed"
-                answered = True
-            elif line and not answered:
-                reason = line
-        command = [str(self.root / "scripts/test_hardware.sh"), *names,
-                   f"imu_port:={self.config.imu_port}", f"can_interface:={self.config.can_interface}"]
-        finished = self._run(command, read, env=dict(os.environ, ROS_LOG_DIR=str(self.log_dir)))
-        for name, value in self.results.items():
-            if value == "waiting":
-                self.results[name] = ""
-        if not finished:
-            return "Sensor check stopped."
-        if all(value == "ok" for value in self.results.values()):
-            return "LiDAR, IMU and CAN are sending data."
-        silent = [SENSORS[name] for name in names if self.results[SENSORS[name]] == "failed"]
-        if silent:
-            problems.append(f"No data from {', '.join(silent)}; see Logs.")
-        if "" in self.results.values():
-            problems.append(reason or f"The check stopped early; see {self.log}")
-        return " ".join(problems)
-
-
 class RuntimeSensorCheck(ScriptTask):
     """Check the resolved drivers with motion inhibited by the manager.
 
@@ -561,7 +576,15 @@ class RuntimeSensorCheck(ScriptTask):
         try:
             if self.stopped:
                 return "Sensor check stopped."
-            self.session.start(self.config, log_dir=self.log_dir)
+            config = self.config
+            if config.kinematics == "differential":
+                config = config.updated(operation="manual")
+                components = config.runtime.components
+            else:
+                components = tuple(dict.fromkeys(("tf", *(node.component for node in config.runtime.nodes))))
+            # Check drivers before a map exists. This separate session never
+            # receives manual/autonomous permission from the manager.
+            self.session.start(config, components=components, log_dir=self.log_dir)
             deadline = time.monotonic() + self.timeout
             while not self.stopped:
                 for name in self.results:

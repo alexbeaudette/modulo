@@ -68,7 +68,7 @@ def read_motion(bag, config):
     import rosbag2_py
     reader.set_filter(rosbag2_py.StorageFilter(topics=[imu_topic, wheel_topic]))
     imu_rotation = extrinsic(dict(lidar_xyz_m=[0, 0, 0], lidar_rpy_rad=config["imu_rpy_rad"]))[:3, :3]
-    wheel, gyro = [], []
+    wheel, gyro, wheel_yaw = [], [], []
     while reader.has_next():
         topic, raw, stamp = read_next(reader)
         if topic == imu_topic:
@@ -83,8 +83,23 @@ def read_motion(bag, config):
         else:
             message = deserialize_message(raw, VelocityReport)
             wheel.append((message_stamp(message, stamp, source), float(message.longitudinal_velocity)))
+            wheel_yaw.append((message_stamp(message, stamp, source), float(message.heading_rate)))
+    correction = config.get("wheel_velocity_remap")
+    if correction:
+        if raw_can:
+            raise ValueError("Differential encoder correction requires recorded VelocityReport messages")
+        from mapping_fusion import remap_differential_velocity
+        corrected_wheel, corrected_yaw = [], []
+        for (stamp, speed), (yaw_stamp, yaw_rate) in zip(wheel, wheel_yaw):
+            if stamp != yaw_stamp:
+                raise ValueError("Encoder speed and yaw timestamps do not match")
+            speed, yaw_rate = remap_differential_velocity(speed, yaw_rate, **correction)
+            corrected_wheel.append((stamp, speed))
+            corrected_yaw.append((stamp, yaw_rate))
+        wheel, wheel_yaw = corrected_wheel, corrected_yaw
     return wheel, gyro, dict(imu_topic=imu_topic, wheel_topic=wheel_topic, timestamp_source=source,
-                             wheel_source="Hunter motion-state encoder speed" if raw_can else "VelocityReport encoder speed")
+                             wheel_source="Hunter motion-state encoder speed" if raw_can else "VelocityReport encoder speed",
+                             wheel_calibration_corrected=bool(correction)), wheel_yaw
 
 
 def open_bag(path, topics=None):
@@ -212,6 +227,54 @@ def write_pcd(path, points):
         stream.write(points.tobytes())
 
 
+def mapping_config(config_path, bag, vehicle_profile=None):
+    """Use recorded calibration, or an explicit correction without editing a bag."""
+    config = yaml.safe_load(Path(config_path).read_text())
+    bag = Path(bag).expanduser().resolve()
+    snapshot = (bag if bag.is_dir() else bag.parent) / "vehicle_profile.json"
+    calibration = Path(vehicle_profile).expanduser().resolve() if vehicle_profile else snapshot
+    if vehicle_profile or snapshot.is_file():
+        sys.path.insert(0, str(ROOT / "src/bringup/agilex_bringup"))
+        from agilex_bringup.vehicle_profiles import load_profile, mapping_parameters
+        from agilex_bringup.vehicle_runtime import driver_settings
+        profile = load_profile(calibration)
+        for key, value in mapping_parameters(profile).items():
+            if isinstance(value, dict):
+                config.setdefault(key, {}).update(value)
+            else:
+                config[key] = value
+        config["vehicle_profile_path"] = str(calibration)
+        # Store the applied snapshot in map metadata too, so later edits to a
+        # profile path cannot change the provenance of an exported map.
+        config["vehicle_profile"] = profile
+        lidar = next((sensor for sensor in profile["sensors"] if sensor["type"] == "airy"), None)
+        if lidar is not None:
+            config["lidar_projection_version"] = lidar.get("lidar_projection_version", "legacy_airy_horizontal")
+        if vehicle_profile:
+            config["recorded_vehicle_profile_path"] = str(snapshot) if snapshot.is_file() else None
+            if profile["kinematics"] == "differential":
+                if not snapshot.is_file():
+                    raise ValueError("Differential calibration correction needs the recording's vehicle_profile.json")
+                recorded = load_profile(snapshot)
+                if recorded["kinematics"] != "differential":
+                    raise ValueError("Cannot apply a differential calibration to a different vehicle kinematics model")
+                def motion_settings(p):
+                    settings = driver_settings(p["hardware"])
+                    return {"track_width": p["geometry"]["track_width"], **{key: settings[key] for key in
+                        ("swap_wheels", "left_feedback_sign", "right_feedback_sign")}}
+                previous, current = motion_settings(recorded), motion_settings(profile)
+                if previous != current:
+                    config["wheel_velocity_remap"] = {"recorded": previous, "corrected": current}
+                old_lidar = next((sensor for sensor in recorded["sensors"] if sensor["type"] == "airy"), None)
+                if lidar and old_lidar and (config["lidar_projection_version"] !=
+                                            old_lidar.get("lidar_projection_version", "legacy_airy_horizontal")):
+                    if config["lidar_projection_version"] != "sdk_horizontal_0.01deg":
+                        raise ValueError("Unsupported Airy point-cloud projection correction")
+                    config["lidar_reprojection_calibration_file"] = str(
+                        ROOT / "config/calibrations/airy_horizontal_2026-11-04.json")
+    return config
+
+
 def create_map(args):
     from rclpy.serialization import deserialize_message
     from sensor_msgs.msg import PointCloud2
@@ -221,7 +284,10 @@ def create_map(args):
         from kiss_icp.kiss_icp import KissICP
     except ImportError as error:
         raise ValueError("Install the optional backend: ./scripts/install_mapping_deps.sh") from error
-    config = yaml.safe_load(Path(args.config).read_text())
+    config = mapping_config(args.config, args.bag, getattr(args, "vehicle_profile", None))
+    from airy_reprojection import AiryLegacyReprojection
+    reproject = (AiryLegacyReprojection(config["lidar_reprojection_calibration_file"])
+                 if config.get("lidar_reprojection_calibration_file") else None)
     topic = args.topic or config["topic"]
     name = Path(args.name)
     if name.is_absolute() or ".." in name.parts:
@@ -229,7 +295,7 @@ def create_map(args):
     output = ROOT / "maps" / "generated" / name
     if output.exists():
         raise ValueError(f"Refusing to overwrite {output}")
-    wheel, gyro, sensor_report = read_motion(args.bag, config)
+    wheel, gyro, sensor_report, wheel_yaw = read_motion(args.bag, config)
     reader = open_bag(args.bag, [topic])
     topics = {t.name: t.type for t in reader.get_all_topics_and_types()}
     if topics.get(topic) != "sensor_msgs/msg/PointCloud2":
@@ -257,6 +323,8 @@ def create_map(args):
             raise ValueError(f"Sensor frame changed during recording: {frames}")
         records = point_cloud2.read_points(msg, field_names=("x", "y", "z"), skip_nans=True).reshape(-1)
         points = np.column_stack([records[field] for field in ("x", "y", "z")])
+        if reproject is not None:
+            points = reproject(points)
         points = filter_cloud(points, config, args.trailer)
         if len(points) < 100:
             raise ValueError(f"Scan {len(poses)} has only {len(points)} usable points")
@@ -282,7 +350,7 @@ def create_map(args):
     from mapping_fusion import fuse_trajectory
     from parking_map import make_floor_map, export_parking_map
     fused, fusion_report = fuse_trajectory([stamp for stamp, _ in poses], [pose for _, pose in poses],
-                                           wheel, gyro, config["fusion"])
+                                           wheel, gyro, config["fusion"], wheel_yaw=wheel_yaw or None)
     fusion_report.update(sensor_report)
     lidar_poses = poses
     poses = [(stamp, pose) for (stamp, _), pose in zip(poses, fused)]
@@ -299,7 +367,10 @@ def create_map(args):
             if stamp != poses[index][0]:
                 raise ValueError("Bag ordering changed between mapping passes")
             records = point_cloud2.read_points(message, field_names=("x", "y", "z"), skip_nans=True).reshape(-1)
-            points = filter_cloud(np.column_stack([records[name] for name in ("x", "y", "z")]), config, args.trailer)
+            points = np.column_stack([records[name] for name in ("x", "y", "z")])
+            if reproject is not None:
+                points = reproject(points)
+            points = filter_cloud(points, config, args.trailer)
             points = filter_operator_returns(points, config, (stamp - first_stamp) / 1e9,
                                              (last_stamp - stamp) / 1e9)
             yield poses[index][1], transform_points(poses[index][1], points)
@@ -331,11 +402,12 @@ def create_map(args):
         write_pcd(staging / "pointcloud_map.pcd", floor.walls)
         write_pcd(staging / "walls.pcd", floor.walls)
         report = dict(localization_mode="2d", status="draft_unreviewed", backend="kiss-icp",
+                      lidar_projection_version=config.get("lidar_projection_version"),
                       backend_version=importlib.metadata.version("kiss-icp"), source_bag=str(Path(args.bag).resolve()),
                       lidar_topic=topic, recorded_frame=next(iter(frames)), scans=len(poses), points=len(floor.walls),
                       full_cloud_points=len(points),
                       duration_s=(last_stamp-first_stamp)/1e9, estimated_distance_m=fusion_report["fused_distance_m"],
-                      origin="first truck rear axle, assuming configured sensor mounting",
+                      origin="first base_link pose, using configured sensor mounting",
                       trailer_filter=args.trailer, deskew=False, loop_closure=False, mapping_config=config,
                       fusion=fusion_report, parking=parking_report)
         (staging / "map_metadata.yaml").write_text(yaml.safe_dump(report, sort_keys=False))
@@ -359,6 +431,7 @@ def main():
     create.add_argument("name")
     create.add_argument("--topic")
     create.add_argument("--config", default=str(ROOT / "scripts" / "mapping.yaml"))
+    create.add_argument("--vehicle-profile", help="Explicit corrected calibration; preserves the recording's profile")
     create.add_argument("--trailer", action="store_true")
     create.add_argument("--max-scans", type=int)
     args = parser.parse_args()

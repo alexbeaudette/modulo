@@ -30,3 +30,8 @@ ros2 run airy_lidar airy_lidar_node --ros-args \
 
 The app's Check sensors action verifies cloud arrival; protocol calibration
 and physical mounting still determine the cloud's accuracy.
+
+Cloud coordinates are the native decoder coordinates. A forward-facing Airy
+can require substantial roll/pitch/yaw in its profile; zero rotation means its
+coordinate axes already match `base_link`, not merely that the dome faces
+forward. Inspect floor and wall alignment in the robot frame before mapping.

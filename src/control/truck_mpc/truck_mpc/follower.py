@@ -46,7 +46,7 @@ class PathFollower:
         if points.ndim == 2 and points.shape[1] == 6 and np.any(
                 np.abs(points[:, 4]) > self.config.max_steering):
             raise ValueError("reference steering exceeds configured limits")
-        self.segments = split_path(points, self.config.max_speed, braking)
+        self.segments = split_path(points, self.config.max_speed, braking, self.config.min_speed)
         self.path = points.copy()
 
     def step(self, state, measured_steering, measured_acceleration=0.0):

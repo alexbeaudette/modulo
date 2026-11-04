@@ -1,132 +1,138 @@
-# Modular vehicles
+# Vehicle profiles
 
-The app selects a saved profile, resolves its supported operation, checks
-packages/devices, then starts a supervised session. One vehicle runs per app
-session. Stop before switching vehicles or applying saved profile changes.
+Every app vehicle is a JSON file under `config/vehicles/`. The catalogue contains
+only saved files. An empty selection means no robot is selected; Start is
+unavailable until a valid supported profile is chosen. Deleting all profiles
+leaves an empty catalogue and a usable Vehicle Builder.
 
-## AgileX Hunter 2.0
+The supplied `agilex_hunter_2.json` and `diff_drive_robot.json` are ordinary
+examples. Their names have no effect on capability resolution. Copy either,
+rename it, or create a fresh profile without changing application code.
 
-`config/vehicles/agilex_hunter_2.json` is the saved Hunter tractor profile,
-alongside `diff_drive_robot.json`. Select **AgileX Hunter 2.0** in the app,
-then open **Vehicle Builder…** to edit its geometry, limits, CAN interface,
-IMU device/baud and sensor mounting. Stop and Start after saving changes.
-The profile uses the builder's generated vehicle model so edits also update
-the displayed geometry and sensor transforms.
+## Appearance
 
-The Hunter uses Ackermann kinematics, the existing calibrated `hunter_can`
-driver, Hybrid A* and truck MPC/LQR. Its CAN driver starts receive-only and
-restarts on Engage, with the existing fresh-feedback requirements. The saved
-connections are used for sensor checks, recording and launching; they are
-independent of the legacy CAN/IMU fields. The Helios SDK currently retains its
-`lidar` frame and 6699/7788 ports from `rslidar_helios.yaml`.
+**Vehicle Builder → Appearance** selects visual assets independently of motion
+settings. Choose primitive geometry or a saved appearance preset, change body
+and wheel colours, or import COLLADA (`.dae`) body/wheel meshes. Imported meshes
+are fitted to the current dimensions; they should use X forward, Y left, Z up,
+with Z as a wheel mesh's axle. The tab previews the top and side views.
 
-This profile supports the tractor in Robot and Simulation modes. The existing
-**Hunter 2.0 (built-in)** option remains available for the trailer workflow.
-Other Ackermann profiles can select the Hunter CAN adapter when using that
-hardware; arbitrary custom base protocols still need their own adapter.
+The Hunter example selects its original body/wheel meshes and silver/black
+colours through its saved `appearance` data, and retains its configured hitch.
+No vehicle name is checked to select those visuals. Body/wheel mesh calibration
+and colours survive edits and Save/Save as new. Geometry changes scale the visual
+assets while the planner/controller continue using the profile's dimensions.
 
-## Differential robot: first run
+Appearance presets are JSON files under `config/appearances/`. **Load…** reads
+an appearance or another vehicle profile; **Export…** writes a reusable preset.
+Each vehicle stores its own copy, so editing a preset does not change a running
+or saved vehicle. Local mesh files remain referenced by file URI; package assets
+use `package://` URIs. A fresh profile still has no connected hardware or sensors.
+
+## Configure and select
 
 ```bash
-./scripts/setup.sh manual   # first install; sudo is needed for dependencies
-# Or, with dependencies already installed:
-./scripts/build.sh manual
+./launch_vehicle_builder.sh
 ./launch.sh
 ```
 
-1. Select **Diff drive robot** in the vehicle menu.
-   Stop the sibling workspace's launcher first; both copies use the same devices.
-2. Open **Vehicle Builder… → I/O**, select **ESP32 differential base**, and
-   check the USB device, baud rate, gamepad index/mapping and RPM ceiling.
-   The supplied preset starts with `/dev/ttyACM0`, 115200 baud, gamepad 0,
-   and the working stack's 150 RPM ceiling. Save the profile.
-3. Use **Check sensors** to check the selected base/gamepad without enabling
-   motion, or **Start** to open a manual session.
-4. Wait for Base and Gamepad feedback. Release both bumpers, then hold the
-   manual enable bumper (default left bumper) to drive. Both/neither bumper
-   stops. **Stop** inhibits manual/autonomous input and closes the session.
-5. **Rec** records commands, wheel feedback, gamepad, permissions and available
-   sensor data (raw LiDAR excluded). Stop recording/session to flush the bag;
-   the profile and resolved runtime are copied into the bag directory.
+Create a profile or open a saved one. Set kinematics, axle count, body/wheel
+geometry, motion limits, base connection and sensor placement/connections.
+**Save as new…** creates another independent profile. Select it in the app
+while stopped. Start freezes its contents under `log/gui_*/vehicle_profile.json`;
+later component launches and recordings use that snapshot until Stop.
 
-No map, planner, steering feedback or localization is required for manual
-operation. The view uses `base_link`, so it shows the robot and available
-LiDAR around it without inventing a world pose. The display is not an
-obstacle-stop controller.
+New profiles use editable estimated dimensions and have no connected hardware,
+sensors or hitch. The optional hitch is a coupling geometry, not an implemented
+trailer runtime. The app does not substitute a vehicle model or device path
+when a profile is missing.
 
-Base readiness means current, validated ESP32 communication and a live command
-selector. The firmware's `motor_ok` and `position_ok` flags are shown under
-**Base status** and recorded. They remain diagnostic in manual operation,
-matching the original working driver; false flags do not block joystick input.
-**Check sensors** checks communication, not whether the motors can move.
+## Automatic motion parameters
 
-The preset is deliberately base-only: add the Airy/WT905 after checking their
-connections and physical mounting. A sensor with **Not connected** is placement
-only. The imported IMU protocol is identical to the existing WT905 driver, so
-both robots use `agilex_vehicle/wt905_imu`. Airy uses its own retained Python
-decoder; there is no second IMU package, external workspace overlay, or copied
-build/install/log directory.
+For a two-axle Ackermann vehicle, edit the profile in Vehicle Builder and select
+it before Start. No robot-specific planner/controller YAML is needed:
 
-The body/wheel dimensions in this preset are unmeasured template values.
-Manual commands are capped in RPM. Confirm geometry, motor/feedback signs,
-wheel calibration and effective track width before adding metric motion
-control. The existing feedback alternates wheel-position samples; converting
-it to measured speed requires accounting for sample timing and resets.
+| Profile setting | Applied to |
+|---|---|
+| Wheelbase | Hybrid A* turning radius, MPC/LQR bicycle model, simulator and CAN odometry |
+| Body dimensions, wheel dimensions/track, rear overhang, hitch | Planner footprint and localization/obstacle self filters |
+| Steering angle and rate | Planner curvature/speed profile, controller limits and simulated steering |
+| Forward and reverse speeds | Separate directional caps in planner, controllers, simulator and CAN commands |
+| Acceleration | Planner acceleration/braking and controller acceleration constraints |
+| Steering delay | Simulated actuator delay |
 
-## Implemented capabilities
+The rectangular footprint encloses the body, straight wheels and optional hitch;
+planner collision margin adds clearance. Vehicle parameters are applied after
+package/map tuning, so a map cannot substitute another robot's wheelbase or limits.
+The adapter lives in `vehicle_profiles.parameter_overrides`; each controller
+computes its model from these values. Unsupported kinematics never falls back to
+Ackermann parameters.
 
-| Vehicle | Operation | Simulation | Mapping/autonomous goals |
-|---|---|---|---|
-| Built-in Hunter | Existing observation/Engage workflow | Existing truck/trailer simulation | Existing workflow |
-| Saved AgileX Hunter 2.0 | Hunter CAN observation/Engage workflow | Truck-only Hybrid A* + truck MPC/LQR | Existing tractor localization and goal driving |
-| Custom two-axle Ackermann | Truck-only simulation | Hybrid A* + truck MPC/LQR | Custom hardware unavailable |
-| Differential + ESP32 serial | Manual driving, live base/gamepad/sensors, sensor checks, run recording | Unavailable | Await calibrated odometry and differential planning/control |
-| Four-wheel steering | Profile/preview | Unavailable | Unavailable |
+Model dynamics and LQR gains follow the configured geometry. Search resolution,
+tracking tolerances, cost weights and actuator time constants remain tuning settings;
+qualify them for substantially different robots.
+Hardware still needs a compatible driver adapter. Save changes and Stop/Start to
+apply them; an active session keeps its frozen profile.
 
-Unsupported features stay disabled with a reason. Selecting an installed
-package/executable alone cannot make an arbitrary driver compatible.
+## Drivers and capabilities
 
-## Code responsibilities
+Kinematics and registered adapters determine available operations. A valid
+profile, a supported runtime, installed software, accessible devices and live
+feedback are checked separately.
 
-- `vehicle_profiles.py`: profile storage, geometry/limits, schema validation
-  and generated URDF. Existing version-1 profiles remain supported.
-- `vehicle_runtime.py`: driver registry, typed adapter settings and resolved
-  session plans. A plan declares component/node definitions, connections,
-  operation-specific feedback, engage/restart behavior and feature limits.
-- `session.py`: device/package preflight, process ownership, log/profile
-  snapshots, recording and cleanup. Hardware-specific restart requirements
-  come from the plan. The serial bridge is not restarted to Engage/Disengage.
-- `session_node.py`: shared service/status API, live feedback and permission
-  heartbeats. The required feedback comes from the resolved plan. The same
-  plan drives status choices, sensor checks and launch construction.
-- `vehicle_serial`: ESP32 wire protocol and one command selector. The selector
-  owns manual/ROS source selection; the bridge owns the final RPM/timeout/
-  feedback boundary. The GUI never writes directly to serial.
-- `airy_lidar`: reusable Airy driver. Sensor geometry/frames come from the
-  same profile used to build the displayed model.
+| Configuration | Supported operation |
+|---|---|
+| Two-axle Ackermann | Simulation with Hybrid A* and truck MPC/LQR |
+| Ackermann + Hunter CAN adapter | Robot autonomy with configured LiDAR/IMU adapters; RC handles manual driving |
+| Single-axle differential | Differential simulation with geometric/A* planning and continuous Pure Pursuit |
+| Differential + ESP32 serial adapter | Robot manual/autonomous driving, sensor checks and run recording |
+| Four-wheel steering, multi-axle Ackermann, trailer attachments | Profile/preview; compatible runtime adapter still required |
 
-The legacy empty profile path still selects Hunter. Its CAN/IMU UI fields
-are normalized into its adapter configuration. Its existing receive-only
-startup and engage-time CAN restart remain intact.
+The Hunter protocol is one explicit base adapter. Its CAN wheelbase/speed caps,
+model, planner/controller geometry, sensor transforms and self filters come
+from the saved profile. It has no alternate application startup path.
 
-At Start, the profile and resolved plan are frozen under `log/gui_*/`.
-Later component launches use the snapshot, so editing the saved profile cannot
-change an active run. A valid profile, available software, accessible devices
-and live feedback are checked separately.
+Helios, Airy and WT905 connections resolve through the same sensor registry for
+all vehicle types. The Helios SDK adapter currently requires its configured
+`lidar` frame and 6699/7788 ports. A sensor with **Not connected** is placement
+only. Unknown connected protocols require a driver adapter.
 
-## Adding another vehicle
+For ESP32, **I/O** sets the USB device, baud rate, gamepad mapping, RPM limit,
+physical/wire wheel swap and command/encoder signs. Manual driving requires
+Base and Gamepad feedback. Autonomy additionally requires measured Pose and
+configured LiDAR feedback. The serial bridge remains the only USB writer.
+See [differential driving](differential.md) for the current estimates, wheel
+odometry limitations and bumper controls.
 
-For an existing supported combination, use New vehicle/Save as new in the
-builder, set geometry and driver/sensor settings, save and select it. No source
-changes or per-profile compilation are needed. Its drivers must be built.
+## App workflow
 
-For a new base protocol, implement a small ROS driver/adapter under
-`src/vehicle/`, register its typed settings and node definitions in
-`vehicle_runtime.py`, and declare its feedback and lifecycle behavior there.
-Reuse sensors and kinematics independently. Extend the shared runtime tests;
-do not add robot-name branches to the GUI/session supervisor.
+**Simulation / Autonomous driving:** Start, place Initial pose, Engage, Set goal.
+**Robot / Autonomous driving:** check the profile's devices, Start, wait for its
+required feedback, place Initial pose, Engage, Set goal. ESP32 requires the ROS
+enable bumper while driving. **Robot / Manual driving:** Start, release both
+bumpers, then hold the manual enable bumper.
 
-A new kinematic arrangement also needs appropriate simulation and compatible
-planning/control modules before autonomous operation can be advertised. The
-next differential milestone is calibrated feedback/state estimation and
-profile-based mapping, followed by differential simulation and goal driving.
+Disengage inhibits autonomous input and stops planning/control. Stop inhibits
+motion before shutting down the session. Feedback/heartbeat loss stops commands.
+A goal is not carried across a change to a different vehicle profile.
+
+**Check sensors** uses the same profile and resolved runtime as normal operation,
+with motion inhibited. **Rec** stores commands, state, feedback and profile/runtime
+snapshots. Raw LiDAR is excluded from ordinary run recording. **Record rosbag**
+includes the mapping sensors; **Make map** uses the saved profile's sensor
+mounting and geometry. Both LiDAR and IMU adapters are required. Differential
+mapping runs manual gamepad control and encoder velocity without a localizer;
+autonomy uses the completed, reviewed map.
+
+## Extend the app
+
+Implement a protocol adapter under `src/vehicle/`, register its settings/node
+specifications in `vehicle_runtime.py`, and declare its feedback and lifecycle
+requirements. Reuse sensor adapters and kinematics independently. A new motion
+model also needs compatible simulation, planning and control before autonomy is
+advertised. Add checks covering profiles with arbitrary names and dimensions;
+do not add manufacturer/name branches to the GUI or supervisor.
+
+Direct launch requires `vehicle_profile:=/path/to/profile.json`. Connections are
+read from that file; legacy CAN/IMU message fields do not override a profile.
+The terminal launcher derives its panes and device checks from the same runtime.

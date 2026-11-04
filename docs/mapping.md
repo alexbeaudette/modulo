@@ -1,5 +1,41 @@
 # Mapping: one recording command
 
+For profile-based recording in the app, select the robot with its calibrated
+LiDAR and IMU, then **Record rosbag → Stop → Make map**. On the differential
+robot, recording starts manual gamepad driving and measured encoder velocity;
+release both bumpers and hold the manual enable bumper to drive. No existing
+map or initial pose is needed. Use this app workflow for differential recording
+so the session manager supervises manual permission.
+
+App recordings save `vehicle_profile.json`. The offline mapper automatically
+uses that snapshot's LiDAR position/orientation, IMU orientation, body bounds
+and width, overriding those fields in the mapper YAML. Other mapping tuning
+still comes from the YAML. Bags without a snapshot retain the explicit YAML
+calibration workflow below. Differential recordings also use measured wheel
+yaw rate to prevent an in-place turn being learned as stationary gyro bias.
+
+If a recording's sensor mounting or differential encoder calibration was wrong,
+reprocess it under a new name with an explicit corrected profile:
+
+```bash
+./scripts/map.sh create rosbags/diff_drive_map_test diff_drive_map_test_recovered \
+  --vehicle-profile config/vehicles/diff_drive_robot.json
+```
+
+This leaves the bag and its saved profile untouched. The map metadata includes
+the applied profile and any encoder conversion. For differential VelocityReport
+bags, the mapper reconstructs individual wheel velocities using the recorded
+track/signs, then reapplies the corrected swap/signs/track before fusion.
+Ordinary app **Make map** still uses the recording's original snapshot; new
+recordings use the corrected current profile. Select the recovered map for
+review after the command completes.
+
+An Airy facing forward does not imply zero rotation of its native cloud frame.
+If floor estimation fails, first check that transformed floor returns lie near
+the ground. Forcing `ground_z_m` or widening filters cannot repair an incorrect
+sensor rotation. The 2026-11-04 differential recovery corrected this rotation
+and one encoder sign without reducing the existing filter/clearance settings.
+
 Run this once to install dependencies and build the mapping subset:
 
 ```bash
@@ -203,6 +239,20 @@ Outputs live under `maps/generated/<name>/`:
 - `fusion_diagnostics.npz`: both LiDAR and fused trajectories for comparison.
 - `map_metadata.yaml`: sources, sensor coverage, fusion configuration, estimated
   floor height, free area, review status and processing settings.
+
+For generated 2D maps, bringup reads `parking.wall_band_m` from this metadata
+and crops localization scans to the same heights as `pointcloud_map.pcd`.
+Including floor or ceiling returns absent from that cloud can reject an
+otherwise well-aligned initial pose by lowering the matching-point fraction.
+Legacy 2D maps without this field retain their 0–2 m crop; 3D maps keep their
+full height range. Restart the robot session after changing these settings.
+
+The Airy decoder's horizontal angle calibration was fixed on 2026-11-04.
+The existing `diff_drive_test_2` bag was projected by the older decoder;
+`generated/diff_drive_test_2_calibrated` rebuilds its points with the captured
+DIFOP calibration and the revised sensor mount. Use this map with the current
+robot profile. Bringup rejects older maps whose projection version does not
+match that profile. The original bag and older maps remain available for review.
 
 A failed run does not become a selectable partial map. Large LiDAR gaps,
 changing frames, insufficient points, large registration jumps and missing

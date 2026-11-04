@@ -25,6 +25,11 @@
     imu_timeout_s: 0.3
     # Speed older than this is treated as zero in the published twist.
     velocity_timeout_s: 0.5
+    # Differential sensor sessions enable these gates. Stale inputs suppress
+    # pose/TF output so the existing session/controller watchdogs stop motion.
+    require_velocity: false
+    require_imu: false
+    scan_match_timeout_s: 0.0  # 0 disables the accepted-match age gate
     # Learn the gyro z bias while the robot stands still (speed 0 for > 1 s).
     gyro_bias_estimation: true
 
@@ -50,9 +55,10 @@
     scan_max_points: 3000
     scan_min_range_m: 1.0
     scan_max_range_m: 40.0
-    # LAB MAPS: scan_min_z_m 0.0, scan_max_z_m 2.0. That matches the lab maps'
-    # wall band and removes the floor and ceiling returns that the map does not
-    # have; left in, they drag the match to a wrong pose. 3D map: no limits.
+    # LAB MAPS: legacy wall band 0.0..2.0. For generated 2D maps, bringup reads
+    # parking.wall_band_m from map_metadata.yaml instead. Scans must exclude
+    # floor/ceiling heights absent from the map or their inlier score is diluted.
+    # 3D map: no limits.
     scan_min_z_m: -100.0
     scan_max_z_m: 100.0
     # Truck body, removed from every scan: [x_min, x_max, y_min, y_max] in base_link.

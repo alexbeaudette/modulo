@@ -45,25 +45,6 @@ def bag_label(name):
         return name
 
 
-def set_elided(label, text, lines):
-    """Fixed-height text: at most `lines` lines, the last elided; the full text in the tooltip."""
-    metrics, width = label.fontMetrics(), max(label.width(), 50)
-    words, rows = " ".join(text.split()), []
-    while words and len(rows) < lines - 1:
-        fit = len(words)
-        while fit > 0 and metrics.horizontalAdvance(words[:fit]) > width:
-            space = words.rfind(" ", 0, fit)
-            fit = space if space > 0 else fit - 1
-        rows.append(words[:fit])
-        words = words[fit:].strip()
-    if words:
-        rows.append(metrics.elidedText(words, QtCore.Qt.ElideRight, width))
-    shown = "\n".join(rows)
-    if label.text() != shown:
-        label.setText(shown)
-    label.setToolTip("" if shown == " ".join(text.split()) else text)
-
-
 class ToggleSwitch(QtWidgets.QAbstractButton):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -285,6 +266,7 @@ class Panel(QtWidgets.QScrollArea):
     def _refresh_profiles(self):
         self.vehicle_selector.blockSignals(True)
         self.vehicle_selector.clear()
+        self.vehicle_selector.addItem("Select a vehicle…", "")
         for label, path in available_profiles():
             self.vehicle_selector.addItem(label, path)
         if self.vehicle_selector.findData(self._vehicle_path) < 0:
@@ -315,7 +297,7 @@ class Panel(QtWidgets.QScrollArea):
             self.bridge.reply = (False, "Stop the session before selecting a vehicle profile.")
             return
         try:
-            profile = load_profile(path)
+            profile = load_profile(path) if path else None
         except (ValueError, OSError) as error:
             self.bridge.reply = (False, str(error))
             self._refresh_profiles()
@@ -324,14 +306,10 @@ class Panel(QtWidgets.QScrollArea):
         fields = self._setup_fields()
         fields["vehicle_profile"] = path
         if path:
-            fields.update(trailer=False, planner="truck_hybrid_astar", controller="truck_mpc",
-                          steer_delay_s=profile['limits']['steering_delay'])
-            if profile['kinematics'] == 'differential':
-                fields.update(mode="robot", operation="manual")
-            else:
-                fields['operation'] = 'autonomy'
+            fields.update(trailer=False, operation="", steer_delay_s=profile['limits']['steering_delay'],
+                          max_speed_mps=profile['limits']['forward_speed'])
         else:
-            fields['operation'] = 'autonomy'
+            fields["max_speed_mps"] = 0.
         self.bridge.send("CONFIGURE", **fields)
 
     def _session(self, layout):
@@ -371,6 +349,19 @@ class Panel(QtWidgets.QScrollArea):
         self.robot_io.hide()
         setup.addWidget(self.robot_io)
         session.addWidget(self.setup)
+        self.max_speed = QtWidgets.QDoubleSpinBox()
+        self.max_speed.setRange(.05, 3.)
+        self.max_speed.setDecimals(2)
+        self.max_speed.setSingleStep(.1)
+        self.max_speed.setSuffix(" m/s")
+        self.max_speed.setValue(.5)
+        self.max_speed.setKeyboardTracking(False)
+        self.max_speed.setToolTip("Autonomous speed limit. Press Enter or leave this field to apply. "
+                                  "While running, pauses motion and replans the saved goal at the new limit.")
+        self.max_speed.editingFinished.connect(lambda: self.bridge.send(
+            "SET_MAX_SPEED", max_speed_mps=self.max_speed.value()))
+        self.max_speed_row = self._row("Max speed", self.max_speed)
+        session.addWidget(self.max_speed_row)
         self.sim_delay = QtWidgets.QDoubleSpinBox()
         self.sim_delay.setRange(0.0, 5.0)
         self.sim_delay.setDecimals(2)
@@ -405,9 +396,11 @@ class Panel(QtWidgets.QScrollArea):
         session.addWidget(self.actions)
         self.message = QtWidgets.QLabel()
         self.message.setObjectName("message")
-        self.message.setFixedHeight(2 * self.message.fontMetrics().lineSpacing() + 2)
+        self.message.setTextFormat(QtCore.Qt.PlainText)
+        self.message.setWordWrap(True)
+        self.message.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse | QtCore.Qt.TextSelectableByKeyboard)
         self.message.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
-        self.message.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.message.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         session.addWidget(self.message)
         chips = QtWidgets.QHBoxLayout()
         chips.setSpacing(6)
@@ -438,9 +431,7 @@ class Panel(QtWidgets.QScrollArea):
         self.record_sensors = QtWidgets.QPushButton("●  Record rosbag")
         self.record_sensors.setObjectName("recordSensors")
         self.record_sensors.setCheckable(True)
-        self.record_sensors.setToolTip("Start the LiDAR, IMU and CAN (receive-only) and record them to "
-                                       "rosbags/mapping_<time>/ while you drive with the RC remote, "
-                                       "as ./launch_terminals.sh mapping does")
+        self.record_sensors.setToolTip("Record LiDAR, IMU and measured wheel speed while driving manually.")
         self.record_sensors.clicked.connect(self._record_sensors)
         for button in (self.check_sensors, self.record_sensors):
             button.setCursor(QtCore.Qt.PointingHandCursor)
@@ -623,9 +614,17 @@ class Panel(QtWidgets.QScrollArea):
         self.hitch_row = self._row("Hitch", self.hitch)
         vehicle.addWidget(self.hitch_row)
         self.planner_status = QtWidgets.QLabel("—")
+        self.planner_status.setTextFormat(QtCore.Qt.PlainText)
+        self.planner_status.setWordWrap(True)
         self.planner_status.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.planner_row = self._row("Planner", self.planner_status)
         vehicle.addWidget(self.planner_row)
+        self.controller_status = QtWidgets.QLabel("—")
+        self.controller_status.setTextFormat(QtCore.Qt.PlainText)
+        self.controller_status.setWordWrap(True)
+        self.controller_status.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.controller_row = self._row("Controller", self.controller_status)
+        vehicle.addWidget(self.controller_row)
         self.command = QtWidgets.QLabel("—")
         vehicle.addWidget(self._row("Command", self.command))
         tips = {"map": "Stop when the truck or trailer would come within the collision margin of a mapped wall "
@@ -749,7 +748,8 @@ class Panel(QtWidgets.QScrollArea):
                     operation=self.operation_box.currentData() or "",
                     map=self.map_box.currentData() or "", planner=self.planner_box.currentData() or "",
                     controller=self.controller_box.currentData() or "", can_interface=self.can.text().strip(),
-                    imu_port=self.imu.text().strip(), steer_delay_s=self.sim_delay.value())
+                    imu_port=self.imu.text().strip(), steer_delay_s=self.sim_delay.value(),
+                    max_speed_mps=self.max_speed.value())
 
     def _send_setup(self):
         self.bridge.send("CONFIGURE", **self._setup_fields())
@@ -800,10 +800,11 @@ class Panel(QtWidgets.QScrollArea):
                     profile = load_profile(profile_path)
                     kind = profile['kinematics']
                     runtime = resolve_runtime(profile, mode="robot" if self.robot.isChecked() else "simulation",
-                                              operation="manual" if kind == "differential" else "autonomy",
+                                              operation=getattr(status, "operation", "autonomy") if self.connected else
+                                              ("manual" if kind == "differential" and self.robot.isChecked() else "autonomy"),
                                               trailer=self.trailer.isChecked())
                     self.profile_hint.setText(KINEMATICS[kind] + " · " + CONNECTIONS[profile["hardware"]["transport"]] +
-                                              " · " + (runtime.problem or ("Manual gamepad driving" if kind == "differential" else "Truck-only simulation")))
+                                              " · " + (runtime.problem or ("Manual / Pure Pursuit autonomy" if kind == "differential" else "Truck-only simulation")))
                 except (ValueError, OSError) as error:
                     self.profile_hint.setText(str(error))
             else:
@@ -846,7 +847,7 @@ class Panel(QtWidgets.QScrollArea):
                    getattr(status, "operation", "autonomy"))
         self.operation_box.blockSignals(False)
         manual = getattr(status, "operation", "autonomy") == "manual"
-        self.trailer_row.setVisible(not manual)
+        self.trailer_row.setVisible(not manual and status.controller != "differential_controller")
         for row in self.autonomy_rows:
             row.setVisible(not manual)
         self._fill(self.map_box, list(status.maps), list(status.maps), status.map)
@@ -858,14 +859,22 @@ class Panel(QtWidgets.QScrollArea):
             self.can.setText(status.can_interface)
         if not self.imu.hasFocus():
             self.imu.setText(status.imu_port)
-        self.robot_io.setVisible(status.mode == "robot" and not getattr(status, "vehicle_profile", ""))
+        self.robot_io.setVisible(False)
 
     def _show_session(self, status):
         connected, state = self.connected, self.state
         manual = connected and getattr(status, "operation", "autonomy") == "manual"
         self.fit_button.setText("Fit view" if manual else "Fit map")
         self.goal_card.setVisible(not manual)
-        self.sim_delay_row.setVisible(connected and status.mode == "simulation" and not manual)
+        self.max_speed_row.setVisible(connected and not manual)
+        self.max_speed.setEnabled(connected and bool(getattr(status, "vehicle_profile", ""))
+                                  and state in (IDLE, OBSERVING, ENGAGED))
+        if connected and not self.max_speed.hasFocus():
+            speed = getattr(status, "max_speed_mps", 0.)
+            if speed > 0:
+                self.max_speed.setValue(speed)
+        self.sim_delay_row.setVisible(connected and status.mode == "simulation" and not manual
+                                      and status.controller != "differential_controller")
         self.sim_delay.setEnabled(connected and state in (IDLE, OBSERVING, ENGAGED))
         if connected and not self.sim_delay.hasFocus():
             self.sim_delay.setValue(getattr(status, "steer_delay_s", 0.09))
@@ -939,7 +948,8 @@ class Panel(QtWidgets.QScrollArea):
             message = "Display only. Start ./launch.sh for session controls."
         else:
             message = problem if state == IDLE and problem else status.message
-        set_elided(self.message, message, 2)
+        if self.message.text() != message:
+            self.message.setText(message)
         set_tone(self.message, "bad" if bad else "")
 
     def _show_sensors(self, status):
@@ -960,18 +970,15 @@ class Panel(QtWidgets.QScrollArea):
         for chip, name, code in zip(self.sensor_chips, status.sensors, status.sensor_states):
             set_chip(chip, name, SENSOR_TONES[min(code, 3)])
             chip.setToolTip(SENSOR_TIPS[min(code, 3)])
-        custom = bool(getattr(status, "vehicle_profile", ""))
         self.check_sensors.setEnabled(self.state == IDLE and not getattr(status, "runtime_problem", ""))
-        if custom:
-            self.check_sensors.setToolTip("Check this vehicle's configured base, gamepad and sensors with motion inhibited.")
+        self.check_sensors.setToolTip("Check this vehicle's configured base, gamepad and sensors with motion inhibited.")
         text = "Checking…" if self.state == CHECKING else "Check sensors"
         if self.check_sensors.text() != text:
             self.check_sensors.setText(text)
         recording = self.state == RECORDING
         mapping_problem = getattr(status, "mapping_problem", "")
-        self.record_sensors.setEnabled((self.state == IDLE and not custom and not mapping_problem) or recording)
-        if custom:
-            self.record_sensors.setToolTip(mapping_problem or "Use Rec during the session to record this run.")
+        self.record_sensors.setEnabled((self.state == IDLE and not mapping_problem) or recording)
+        self.record_sensors.setToolTip(mapping_problem or "Record LiDAR, IMU and measured wheel speed while driving manually.")
         self.record_sensors.setChecked(recording)
         seconds = int(time.monotonic() - self.recording_since)
         text = "●  Record rosbag" if not recording else \
@@ -987,9 +994,8 @@ class Panel(QtWidgets.QScrollArea):
             if not bags:
                 self.bag_box.addItem("No recordings yet", None)
         self.bag_box.setEnabled(self.state == IDLE and bool(bags))
-        self.make_map.setEnabled(self.state == IDLE and bool(bags) and not custom and not mapping_problem)
-        if custom:
-            self.make_map.setToolTip(mapping_problem or "Mapping is unavailable for this profile.")
+        self.make_map.setEnabled(self.state == IDLE and bool(bags) and not mapping_problem)
+        self.make_map.setToolTip(mapping_problem or "Create a map from the selected recording.")
         text = "Making…" if self.state == MAPPING else "Make map"
         if self.make_map.text() != text:
             self.make_map.setText(text)
@@ -997,12 +1003,14 @@ class Panel(QtWidgets.QScrollArea):
     def _show_vehicle(self, status, trailer):
         bridge = self.bridge
         manual = self.connected and getattr(status, "operation", "autonomy") == "manual"
+        differential = self.connected and status.controller == "differential_controller"
         for widget in (self.speed, self.speed_unit, self.direction):
             widget.setVisible(not manual)
-        self.steering_row.setVisible(not manual)
-        self.wheel_feedback_row.setVisible(manual)
-        self.base_diagnostic_row.setVisible(manual)
+        self.steering_row.setVisible(not manual and not differential)
+        self.wheel_feedback_row.setVisible(manual or differential and status.mode == "robot")
+        self.base_diagnostic_row.setVisible(manual or differential and status.mode == "robot")
         self.planner_row.setVisible(not manual)
+        self.controller_row.setVisible(differential and not manual)
         for row in self.collision_rows:
             row.setVisible(not manual)
         if bridge.odometry.fresh(0.5):
@@ -1027,7 +1035,7 @@ class Panel(QtWidgets.QScrollArea):
         self.hitch_row.setVisible(trailer)
         self.hitch.set(math.degrees(bridge.hitch.value) if bridge.hitch.fresh(0.5) else None, None)
         text = f"{bridge.command.value[0]:+.2f} m/s   {math.degrees(bridge.command.value[1]):+.1f}°" if commanded else "—"
-        if manual:
+        if manual or differential:
             diagnostic = getattr(bridge, "base_diagnostic", None)
             self.base_diagnostic.setText(diagnostic.value if diagnostic is not None and diagnostic.fresh(.5) else "—")
             wheels = getattr(bridge, "wheel_feedback", None)
@@ -1035,6 +1043,9 @@ class Panel(QtWidgets.QScrollArea):
                                        if wheels is not None and wheels.fresh(.5) else "—")
             command = getattr(bridge, "wheel_command", None)
             text = f"L {command.value[0]:+.0f} · R {command.value[1]:+.0f} RPM" if command is not None and command.fresh(.5) else "—"
+            if differential:
+                command = getattr(bridge, "differential_command", None)
+                text = f"{command.value[0]:+.2f} m/s   {math.degrees(command.value[1]):+.1f}°/s" if command is not None and command.fresh(.5) else "—"
         if self.command.text() != text:
             self.command.setText(text)
         planner = "Not running"
@@ -1042,4 +1053,17 @@ class Panel(QtWidgets.QScrollArea):
             planner = bridge.planner_status.get(status.planner, "") or "Waiting for a goal"
         elif self.connected:
             bridge.planner_status.clear()  # a planner's latched status belongs to its own run
-        set_elided(self.planner_status, planner, 1)
+            getattr(bridge, "controller_status", {}).clear()
+        if self.planner_status.text() != planner:
+            self.planner_status.setText(planner)
+        if differential:
+            control = getattr(bridge, "controller_status", {}).get(status.controller, "Not running")
+            if self.state == ENGAGED and status.mode == "robot":
+                if not bridge.control_mode.fresh(.3):
+                    control = "Motion paused: waiting for fresh command selector feedback."
+                elif bridge.control_mode.value == 6:
+                    control = "Motion paused: command selector is waiting for the base/gamepad."
+                elif bridge.control_mode.value != 1:
+                    control = "Motion paused: release both bumpers, then hold ROS enable (right bumper by default) to drive."
+            if self.controller_status.text() != control:
+                self.controller_status.setText(control)

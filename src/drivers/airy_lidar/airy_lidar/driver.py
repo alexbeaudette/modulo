@@ -53,6 +53,8 @@ class AiryLidarNode(Node):
             "last_cloud": None,
             "cloud_rate": None,
             "cloud_points": 0,
+            "clouds": 0,
+            "max_cloud_gap_s": 0.0,
             "mode": "unknown",
         }
         self._cloud_times: list[float] = []
@@ -62,6 +64,21 @@ class AiryLidarNode(Node):
         self._running = True
         self._receiver = threading.Thread(target=self._receive_loop, daemon=True)
         self._receiver.start()
+        self._diagnostic_timer = self.create_timer(5.0, self._log_stream)
+
+    def _log_stream(self) -> None:
+        """Distinguish source/assembly gaps from downstream cloud delivery loss."""
+        stats = self.snapshot()
+        rate = stats["cloud_rate"]
+        self.get_logger().info(
+            f"Airy stream: packets={stats['msop_packets']}, clouds={stats['clouds']}, "
+            f"rate={rate:.1f} Hz, points={stats['cloud_points']}, "
+            f"max publish gap={stats['max_cloud_gap_s']:.3f} s, "
+            f"packet age={stats['msop_age']}, cloud age={stats['cloud_age']}"
+            if rate is not None else
+            f"Airy stream: waiting for complete scans; packets={stats['msop_packets']}, "
+            f"calibrated={stats['calibrated']}, mode={stats['mode']}"
+        )
 
     def snapshot(self) -> dict:
         now = time.monotonic()
@@ -144,6 +161,9 @@ class AiryLidarNode(Node):
         self._publisher.publish(msg)
         now = time.monotonic()
         with self._lock:
+            if self._stats["last_cloud"] is not None:
+                self._stats["max_cloud_gap_s"] = max(self._stats["max_cloud_gap_s"], now - self._stats["last_cloud"])
+            self._stats["clouds"] += 1
             self._cloud_times.append(now)
             self._cloud_times = self._cloud_times[-12:]
             rate = None

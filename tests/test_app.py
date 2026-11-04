@@ -66,6 +66,7 @@ class FakeBridge:
         self.control_mode, self.command, self.lidar = Latest(), Latest(), Latest()
         self.paths = {name: Latest() for name in ("planned", "trailer", "prediction")}
         self.planner_status, self.markers, self.descriptions = {}, {}, {"vehicle": None, "goal": None}
+        self.controller_status = {}
         self.map_cloud, self.map_version, self.goal_sent, self.reply = None, 0, False, None
         self.sent, self.poses = [], []
         self.obstacles, self.collision_stop = Latest(), {"map": True, "lidar": True}
@@ -233,6 +234,85 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     assert panel.planner_box.currentData() == "truck_hybrid_astar" and not panel.hitch_row.isVisible()
     panel.primary.click()
     assert bridge.sent[-1][0] == "START"
+
+
+@pytest.mark.parametrize("source", ["status", "reply"])
+def test_panel_displays_complete_selectable_launch_error(app, source):
+    from agilex_app import theme
+    from agilex_app.panel import Panel
+
+    error = ("Launch preflight failed: /home/alexbeaudette/Documents/agilex_stack/"
+             "maps/generated/diff_drive_test_2 uses Airy projection legacy_airy_horizontal; "
+             "this robot uses sdk_horizontal_0.01deg.\n"
+             "Select the map rebuilt with the corrected Airy calibration. <details>")
+    bridge = FakeBridge()
+    bridge.status.set(SimpleNamespace(
+        state=0, ready=False, message=error if source == "status" else "Ready.",
+        mode="simulation", trailer=False, map="lab", planner="truck_hybrid_astar",
+        controller="truck_mpc", can_interface="can0", imu_port="/dev/ttyUSB0",
+        maps=["lab"], planners=["truck_hybrid_astar"], planner_labels=["Hybrid A*"],
+        controllers=["truck_mpc"], controller_labels=["Truck MPC"],
+        feedback=[], feedback_fresh=[], recording=False, log_dir=""))
+    if source == "reply":
+        bridge.reply = (False, error)
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    panel.setStyleSheet(theme.STYLESHEET)
+    panel.resize(330, 600)
+    panel.show()
+    panel.refresh()
+    app.processEvents()
+    try:
+        assert panel.message.text() == error
+        assert panel.message.textFormat() == QtCore.Qt.PlainText
+        assert panel.message.textInteractionFlags() & QtCore.Qt.TextSelectableByMouse
+        # The entire wrapped label fits inside the scrollable panel, including
+        # long paths and the final recovery instruction, at either panel width.
+        for width in (330, 380):
+            panel.resize(width, 600)
+            app.processEvents()
+            assert panel.message.height() >= panel.message.heightForWidth(panel.message.width())
+            assert panel.message.height() > 2 * panel.message.fontMetrics().lineSpacing()
+            assert panel.widget().width() <= panel.viewport().width()
+    finally:
+        panel.close()
+        view.close()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_differential_planner_failure_survives_controller_updates_and_shows_permission(app, enabled):
+    from agilex_app.panel import Panel
+    bridge = FakeBridge()
+    status = SimpleNamespace(
+        state=3, ready=True, message="", mode="robot", trailer=False, map="lab",
+        planner="differential_planner", controller="differential_controller", can_interface="", imu_port="",
+        maps=["lab"], planners=["differential_planner"], planner_labels=["Differential A*"],
+        controllers=["differential_controller"], controller_labels=["Pure Pursuit"],
+        feedback=[], feedback_fresh=[], recording=False, log_dir="", sensors=[], sensor_states=[], bags=[])
+    bridge.status.set(status)
+    error = "Planning stopped: Goal lacks footprint clearance; choose a goal farther from walls and unknown space"
+    bridge.planner_status[status.planner] = error
+    bridge.controller_status[status.controller] = "Idle · segment 0/0"
+    bridge.control_mode.set(1 if enabled else 5)
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    panel.show()
+    try:
+        panel.refresh()
+        assert panel.planner_status.text() == error
+        assert panel.planner_status.wordWrap()
+        assert panel.controller_row.isVisible()
+        bridge.controller_status[status.controller] = "Track · segment 1/22"
+        panel.refresh()
+        assert panel.planner_status.text() == error
+        if enabled:
+            assert panel.controller_status.text() == "Track · segment 1/22"
+        else:
+            assert "hold ROS enable" in panel.controller_status.text()
+            assert "Track" not in panel.controller_status.text()
+    finally:
+        panel.close()
+        view.close()
 
 
 def test_collision_stop_switches_publish_the_setting(app):
@@ -426,6 +506,45 @@ def test_terminals_button_follows_the_session_logs(app, monkeypatch):
     assert not panel.terminals.isEnabled()
 
 
+@pytest.mark.parametrize("vehicle,planner,controller", [
+    ("agilex_hunter_2", "truck_hybrid_astar", "truck_mpc"),
+    ("diff_drive_robot", "differential_planner", "differential_controller"),
+])
+@pytest.mark.parametrize("mode", ["robot", "simulation"])
+def test_app_max_speed_is_editable_before_and_during_both_vehicle_sessions(app, vehicle, planner, controller, mode):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    panel.show()
+    status = SessionStatus(mode=mode, operation="autonomy", state=SessionStatus.IDLE,
+        vehicle_profile=str(ROOT / f"config/vehicles/{vehicle}.json"), max_speed_mps=.8,
+        map="lab", planner=planner, controller=controller, maps=["lab"],
+        planners=[planner], planner_labels=["Planner"], controllers=[controller], controller_labels=["Controller"])
+    try:
+        for state in (SessionStatus.IDLE, SessionStatus.OBSERVING, SessionStatus.ENGAGED):
+            status.state = state
+            bridge.status.set(status)
+            panel.refresh()
+            assert panel.max_speed_row.isVisible() and panel.max_speed.isEnabled()
+            assert panel.max_speed.value() == .8
+            panel.max_speed.setValue(.35)
+            panel.max_speed.editingFinished.emit()
+            assert bridge.sent[-1] == ("SET_MAX_SPEED", {"max_speed_mps": .35})
+            assert panel._setup_fields()["max_speed_mps"] == .35
+        status.state = SessionStatus.STARTING
+        bridge.status.set(status)
+        panel.refresh()
+        assert not panel.max_speed.isEnabled()
+        status.operation = "manual"
+        panel.refresh()
+        assert not panel.max_speed_row.isVisible()
+    finally:
+        panel.close()
+        view.close()
+
+
 def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
     from agilex_app.panel import Panel
     from agilex_msgs.msg import SessionStatus
@@ -472,7 +591,8 @@ def test_vehicle_selector_sends_profile_and_keeps_active_session_configuration(a
     command, fields = bridge.sent[-1]
     assert command == 'CONFIGURE'
     assert fields['vehicle_profile'] == path and not fields['trailer']
-    assert fields['planner'] == 'truck_hybrid_astar'
+    assert fields['planner'] == ''  # supervisor resolves the selected profile's compatible planner
+    assert fields['mode'] == 'simulation'  # selecting a profile preserves the user's mode
     assert panel._vehicle_path == ''  # selection waits for the manager's status
     panel.state = ENGAGED
     panel._select_profile(panel.vehicle_selector.findData(path))

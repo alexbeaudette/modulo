@@ -3,7 +3,13 @@
 ## PS4 gamepad without the robot
 
 This checks the input part of stage 1 of the [bring-up order](../README.md#bring-up-order).
-Connect the PS4 controller using a USB data cable. The ROS `joy` package is
+Connect the PS4 controller using a USB data cable or pair it over Bluetooth.
+For Bluetooth, disconnect its USB cable, turn the controller off, then hold
+**SHARE + PS** until the light bar flashes. In Ubuntu **Settings → Bluetooth**,
+select **Wireless Controller** (the name may include DUALSHOCK 4). See
+[Sony's pairing instructions](https://www.playstation.com/en-us/support/hardware/ps4-pair-dualshock-4-wireless-with-pc-or-mac/).
+Pair before starting the app session; the same ROS joystick driver handles
+the paired device. The ROS `joy` package is
 required (included by `./scripts/install_deps.sh sim`). In a terminal at the
 workspace root:
 
@@ -17,6 +23,10 @@ ros2 run joy joy_node --ros-args -p device_id:=0 -p autorepeat_rate:=20.0 -p dea
 ```
 
 Select the controller's device ID from the enumeration if it is not `0`.
+For the differential robot, save this under **Vehicle Builder → I/O → Gamepad
+device**, then Stop and Start the session. Verify the stick/button mapping
+after switching from USB to Bluetooth, including L1/R1 release and connection
+loss. Pairing alone does not verify these inputs.
 In a second terminal:
 
 ```bash
@@ -90,6 +100,22 @@ units, calibration, emergency stops, or actuator behaviour. Do not run
 another command-producing CAN session alongside these checks.
 
 ## Watch one component
+
+For a profile-based WT905 connection, edit its sensor connection in Vehicle
+Builder. The USB device path and baud rate are separate settings. A log saying
+`opened ... @ 115200 baud` followed by `no valid IMU packets` means the serial
+device opened but usable sensor packets did not arrive; selecting a port alone
+does not resolve that. Stop the session and other IMU readers, then run the
+read-only baud probe against the IMU's actual device path:
+
+```bash
+python3 scripts/probe_imu.py --port /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
+```
+
+The probe sends no sensor commands. Save a detected baud rate in the sensor
+connection; the current driver needs gyro (`0x52`) and angle (`0x53`) output.
+No valid packets at any tested baud calls for checking the selected USB device,
+wiring/power and continuous-output configuration.
 
 ```bash
 ./scripts/run_component.sh lidar
@@ -217,6 +243,10 @@ Engage, goal and arrival, recording, the 3D camera, layer toggles, robot-mode
 preflight without CAN, and RViz from `./launch_terminals.sh` without the session manager.
 `tests/test_gui_session.py` covers the session manager's configuration rules,
 feedback gating and watchdog without ROS hardware.
+`tests/test_live_speed.py` starts isolated simulated sessions for Hunter and
+the differential robot, changes max speed down and up while moving, and checks
+the commands after replanning. Run it with `RUN_ROS_INTEGRATION=1` on a separate
+`ROS_DOMAIN_ID`; it needs local DDS sockets and starts no hardware drivers.
 
 The app (`./launch.sh`) was exercised the same way with PyQt5 (system) and
 PySide6 6.8 (in a virtual environment): idle map preview, Start, the pose tool,

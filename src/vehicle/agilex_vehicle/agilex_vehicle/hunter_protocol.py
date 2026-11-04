@@ -59,10 +59,17 @@ class Calibration:
     steering_reference_wheelbase: float = 0.65
     max_speed_mps: float = 0.5
     max_steer_raw: int = 640
+    max_reverse_speed_mps: float | None = None
+
+    def __post_init__(self):
+        if self.max_reverse_speed_mps is None:
+            object.__setattr__(self, "max_reverse_speed_mps", self.max_speed_mps)
+        if any(not math.isfinite(v) or v <= 0 for v in (self.max_speed_mps, self.max_reverse_speed_mps)):
+            raise ValueError("Speed limits must be finite and positive")
 
     @property
     def max_speed_raw(self) -> int:
-        return min(int(self.max_speed_mps * 1000.0 / self.speed_scale), RAW_SPEED_HW_MAX)
+        return min(int(max(self.max_speed_mps, self.max_reverse_speed_mps) * 1000.0 / self.speed_scale), RAW_SPEED_HW_MAX)
 
     @property
     def max_steer_rad(self) -> float:
@@ -91,7 +98,7 @@ def encode_motion_command(speed_mps: float, steer_rad: float, cal: Calibration) 
         speed_mps = 0.0
     if not math.isfinite(steer_rad):
         steer_rad = 0.0
-    speed_mps = max(-cal.max_speed_mps, min(cal.max_speed_mps, speed_mps))
+    speed_mps = max(-cal.max_reverse_speed_mps, min(cal.max_speed_mps, speed_mps))
     speed_raw = int(speed_mps * 1000.0 / cal.speed_scale)  # truncates toward zero
     speed_raw = max(-cal.max_speed_raw, min(cal.max_speed_raw, speed_raw))
     steer_raw = cal.steering_to_raw(steer_rad)

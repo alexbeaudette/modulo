@@ -14,7 +14,7 @@ uint8 state
 string message                # result of the last command, or the reason motion stopped
 
 # Configuration of the current (or next) session
-string vehicle_profile        # empty: built-in Hunter; otherwise profile JSON path
+string vehicle_profile        # selected profile JSON path; empty means no vehicle selected
 string operation              # autonomy | manual
 string[] operations           # operations implemented for the selected vehicle/mode
 string runtime_problem        # unsupported configuration; package/device checks follow at Start
@@ -27,6 +27,7 @@ string controller
 string can_interface
 string imu_port
 float64 steer_delay_s 0.09 # selected simulation steering dead time, seconds
+float64 max_speed_mps      # selected autonomous forward speed limit, metres/second
 
 # Choices valid for this mode and trailer setting
 string[] maps

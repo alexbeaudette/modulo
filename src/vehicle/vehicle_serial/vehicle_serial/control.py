@@ -15,6 +15,16 @@ class Command:
         return json.dumps(dict(LEFT=self.left, RIGHT=self.right, up=self.up, down=self.down), allow_nan=False)
 
 
+def physical_to_wire(left, right, *, swap_wheels=True, left_command_sign=1., right_command_sign=1.):
+    """Map physical forward-positive RPM to the ESP32's legacy protocol labels.
+
+    Manual stick mixing is deliberately unchanged. These configurable signs
+    apply only to typed physical-wheel autonomous commands.
+    """
+    left, right = left * left_command_sign, right * right_command_sign
+    return (right, left) if swap_wheels else (left, right)
+
+
 def parse_command(data, limit=250.0):
     value = json.loads(data)
     if not isinstance(value, dict):
@@ -112,7 +122,9 @@ class CommandSelector:
         self.inhibits[source] = (inhibited, now)
         if source == "auto" and inhibited:
             self.rpm_at = -math.inf
-        if source == "manual" and inhibited:
+        if inhibited and self._button(self.manual_button if source == "manual" else self.auto_button):
+            # Inhibiting the other source must not continuously disarm the
+            # enabled one (autonomy sessions heartbeat manual_inhibit=True).
             self.released = False
 
     def _allowed(self, source, now):

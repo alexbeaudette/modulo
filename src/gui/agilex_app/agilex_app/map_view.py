@@ -15,11 +15,11 @@ from . import theme
 from .model import VehicleModel
 from .qt import QtCore, QtGui, QtWidgets, Signal, event_position
 
-LAYERS = ("Map", "LiDAR", "Vehicle", "Goal", "Paths", "MPC", "Debug")
+LAYERS = ("Map", "LiDAR", "Vehicle", "Goal", "Paths", "Prediction", "Debug")
 RASTER = 0.05            # [m] map cloud cell
 FRAME_WIDTH = 14.0       # [m] across the view when framing the vehicle
 SCAN_WIDTH = 30.0        # [m] across the live scan while recording
-DEBUG_TOPICS = ("/planner/markers", "/planning/hybrid_astar/markers")
+DEBUG_TOPICS = ("/planner/markers", "/planning/hybrid_astar/markers", "/planning/differential/markers")
 
 
 def lanelet_ways(path):
@@ -304,7 +304,7 @@ class MapView(QtWidgets.QWidget):
             self._lanelets(painter, areas=False)
         if self.layers["Paths"] and overlays:
             self._path(painter, "trailer", theme.TRAILER, 3.0)
-            self._path(painter, "planned", theme.ACCENT, 3.0)
+            self._path(painter, "planned", theme.REFERENCE, 3.0)
         if self.layers["Debug"] and overlays:
             self._markers(painter, DEBUG_TOPICS)
         if self.layers["LiDAR"]:
@@ -315,7 +315,7 @@ class MapView(QtWidgets.QWidget):
         if self.layers["Vehicle"] and self.show_vehicle:
             self._model(painter, "vehicle", "", alpha=1.0)
             self._markers(painter, ("/viz/vehicle",))
-        if self.layers["MPC"] and overlays:
+        if self.layers["Prediction"] and overlays:
             self._path(painter, "prediction", theme.PREDICTION, 4.0)
 
     def _grid(self, painter, low, high):

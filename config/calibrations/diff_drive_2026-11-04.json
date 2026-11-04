@@ -1,0 +1,108 @@
+{
+  "source_bag": "rosbags/diff_drive_map_test",
+  "recorded_profile_sha256": "8b1e066d3bbb3171dc1c3107462838f83609893e01a6cc71066e87eff0d3e57b",
+  "method": "Near-sensor plane RANSAC on scans 0, 50, 100, 150, 200, 250; floor-up normal averaged approximately; project sensor +z (forward-facing hemisphere) onto floor for forward axis.",
+  "status": "Estimated from recording; requires live scan/robot alignment review before autonomy.",
+  "floor_normals_in_sensor_frame": [
+    [
+      -0.4172,
+      -0.87955,
+      -0.22876
+    ],
+    [
+      -0.41669,
+      -0.87258,
+      -0.25489
+    ],
+    [
+      -0.39505,
+      -0.89747,
+      -0.19616
+    ],
+    [
+      -0.41858,
+      -0.87629,
+      -0.23855
+    ],
+    [
+      -0.40747,
+      -0.87702,
+      -0.25458
+    ],
+    [
+      -0.40521,
+      -0.881,
+      -0.24422
+    ]
+  ],
+  "plane_distances_m": [
+    0.28414,
+    0.28732,
+    0.25057,
+    0.28573,
+    0.2929,
+    0.27297
+  ],
+  "plane_fit_residual_std_m": [
+    0.0138,
+    0.0139,
+    0.0116,
+    0.0142,
+    0.0129,
+    0.0133
+  ],
+  "applied_floor_normal_before_normalization": [
+    -0.412,
+    -0.88,
+    -0.24
+  ],
+  "applied_lidar_rpy_deg": [
+    -105.255,
+    24.308,
+    -96.406
+  ],
+  "revised_lidar_rpy_deg_after_horizontal_angle_fix": [-105.115, 21.795, -95.727],
+  "horizontal_angle_correction": {
+    "error": "Airy DIFOP corrections were in degrees but had been added to MSOP hundredth-degree azimuths without multiplying by 100.",
+    "calibration": "config/calibrations/airy_horizontal_2026-11-04.json",
+    "verification": "Recovered corrected XYZ from legacy clouds and compared with packet decoding: max error 0.0000014 m across 79,308 captured points.",
+    "corrected_map": "maps/generated/diff_drive_test_2_calibrated"
+  },
+  "translation_m": [
+    0.38,
+    0.0,
+    0.28
+  ],
+  "encoder_change": {
+    "right_feedback_sign_before": 1.0,
+    "right_feedback_sign_after": -1.0,
+    "left_feedback_sign": -1.0,
+    "track_width_m": 0.2,
+    "corrected_wheel_yaw_vs_imu_correlation": 0.93565
+  },
+  "obstacle_filter": {
+    "source_bag": "rosbags/diff_drive_test_2",
+    "legacy_ground_plane_base": [-0.02199931, -0.00720368, 0.99973206, 0.01511978],
+    "corrected_ground_plane_base": [0.0, 0.0, 1.0, -0.00875],
+    "self_return_boxes_base_m": [
+      [0.395, 0.435, -0.32, -0.235, 0.075, 0.215],
+      [0.395, 0.435, 0.235, 0.32, 0.075, 0.215]
+    ],
+    "evidence": "Close front-corner returns persisted in scans 0, 50, 100, 150, 200 and 250 across 8.55 m of driving. All 213 close points in those scans were inside the narrow boxes. Three stationary live scans showed the same returns. The fitted floor plane removed 95-98 distant floor points per scan that survived the old height cutoff; none of the close returns lay on the floor plane.",
+    "limitation": "Clamps are a plausible but unconfirmed physical source. Revalidate these calibrated exclusions if the Airy or clamps move."
+  },
+  "autonomous_command_correction": {
+    "session": "log/gui_1793815252366189620",
+    "evidence": "User confirmed physically backward travel. Goal (1.78, -0.06) from approximately (0.63, -0.58); localization then moved toward negative x while yaw increased from -42.5 degrees in the requested positive-turn direction.",
+    "inference": "Reverse translation while preserving turn direction by negating both command signs and undoing the command-channel swap. Encoder channel mapping is independent and unchanged.",
+    "swap_command_wheels": false,
+    "left_command_sign": -1.0,
+    "right_command_sign": -1.0,
+    "status": "Inferred from observed motion; requires low-speed physical forward and positive-turn verification after restart."
+  },
+  "limitations": [
+    "Floor planes constrain tilt, not heading; heading uses the user-confirmed forward-facing hemisphere.",
+    "This is a rigid planar approximation; vibration/tilt and wheel slip remain.",
+    "The original bag and profile snapshot have not been modified."
+  ]
+}

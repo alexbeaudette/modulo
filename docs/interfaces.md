@@ -19,9 +19,11 @@ separate conversion before replay into this stack.
 | `lidar` | RoboSense Helios. Static `base_link → lidar`: x 0.82, y 0, z 0.305, no rotation. |
 | `imu_link` | WT905 IMU. Static `base_link → imu_link`: x 0, y 0, z 0.15, no rotation. |
 
-`map → base_link` comes from `agilex_localization` on the robot, or from
-`agilex_sim` in simulation. The static transforms are published by
-`agilex_bringup`. There is no `odom` frame in the TF tree.
+`map → base_link` comes from the selected state-estimation/simulation adapter.
+Sensor mounts and the displayed model come from the selected saved profile
+through `robot_state_publisher`. No vehicle is selected implicitly. There is no `odom` frame in the TF tree.
+Differential profiles instead use `differential_drive` for measured wheel
+dead reckoning or differential simulation, with the same map/base frames.
 
 For display only, `robot_state_publisher` adds the vehicle model's links below
 `base_link` (`chassis`, wheels, `trailer` on the `hitch` joint), and a static
@@ -46,13 +48,17 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/vehicle/status/base_diagnostic` | `std_msgs/String`: USB connection, reply/selector freshness and raw firmware `motor_ok`/`position_ok` reports | ESP32 serial bridge | session manager, app, run recording |
 | `/vehicle/command_json`, `/vehicle/status_json` | `std_msgs/String`: ESP32 command and feedback wire fields; wheel feedback positions are cm | ESP32 selector / serial bridge | serial bridge / app |
 | `/vehicle/status/command_sent` | `std_msgs/String`: exact command JSON including sequence, published only after a complete serial write; compare reply sequence to confirm receipt | ESP32 serial bridge | diagnostics, run recording |
-| `/vehicle/rpm_command` | `agilex_msgs/WheelRpm`: logical LEFT/RIGHT RPM, reserved for a supported ROS-control operation | external motion adapter | ESP32 selector; manual sessions inhibit this input |
+| `/vehicle/rpm_command` | `agilex_msgs/WheelRpm`: physical left/right wheel RPM, forward positive; adapter maps wire labels/signs | differential controller | ESP32 selector; manual sessions inhibit this input |
+| `/planning/differential/path` | `nav_msgs/Path` (latched), map-frame axle path; empty cancels | differential planner | differential controller, viz |
+| `/planning/differential/costmap` | `nav_msgs/OccupancyGrid` (latched), already inflated for the enclosing footprint | differential planner | differential controller |
+| `/planning/differential/status`, `/control/differential/status` | `std_msgs/String` (latched) | differential planner/controller | session manager, app |
+| `/control/differential/cmd_vel` | `geometry_msgs/TwistStamped`, axle linear speed / yaw rate in base_link | differential controller | differential simulator, app |
 | `/vehicle/status/velocity_status` | `agilex_msgs/VelocityReport` | vehicle node, sim | localization |
 | `/vehicle/status/steering_status` | `agilex_msgs/SteeringReport` | vehicle node, sim | controllers, localization |
 | `/vehicle/status/control_mode` | `agilex_msgs/ControlModeReport` | vehicle node, sim | (monitoring) |
 | `/vehicle/trailer_state` | `agilex_msgs/TrailerState` | lidar hitch-angle node, sim | trailer controllers, planner, localization, viz |
-| `/rslidar_points` | `sensor_msgs/PointCloud2`, frame `lidar`, best-effort (sensor-data QoS) | rslidar_sdk | localization, hitch-angle node, `lidar_obstacles` |
-| `/perception/obstacle_points` | `sensor_msgs/PointCloud2`, frame `base_link`, one per scan; without floor, truck and trailer; nothing while the hitch angle is stale | `lidar_obstacles` | V5 planner (collision stop), app |
+| `/rslidar_points` | `sensor_msgs/PointCloud2`, configured sensor frame, reliable; localization, obstacle filtering and session watchdog use depth 1 reliable readers | rslidar_sdk / airy_lidar | localization, hitch-angle node, `lidar_obstacles`, session watchdog |
+| `/perception/obstacle_points` | `sensor_msgs/PointCloud2`, frame `base_link`, reliable depth 1, one per scan; without floor, truck and trailer; nothing while the hitch angle is stale | `lidar_obstacles` | V5 planner / differential controller (collision stop), app |
 | `/safety/collision_stop/map`, `/safety/collision_stop/lidar` | `std_msgs/Bool` (latched): the collision stop switches | app | V5 planner |
 | `/sensing/lidar/timing` | `std_msgs/String` JSON: `stamp_ns`, `arrival_gap_s`, `stamp_gap_s`, `age_s`, `points`; first intervals and age for a missing stamp are null | GUI session manager | experiment recorder |
 | `/sensing/imu/imu_data` | `sensor_msgs/Imu`, frame `imu_link` | WT905 IMU node | localization |
@@ -81,7 +87,9 @@ vehicle's feedback/sensor list. Manual ESP32 sessions require Base and Gamepad,
 without Pose or Steering; they publish no fabricated steering/odometry. Their
 view is in `base_link` (the drive-axle midpoint for a single-axle differential
 profile). Driver details and capability limits are in [vehicles.md](vehicles.md).
-Rebuild message consumers, including the RViz panel, after this interface update.
+The profile path is required for vehicle launches; empty means no vehicle selected.
+Legacy `can_interface`/`imu_port` message fields do not override profile connections.
+Rebuild message consumers, including the RViz panel, after interface changes.
 
 The manager retains the latest goal across feedback stops and Disengage. On
 Engage, it waits for the planner subscription and fresh feedback, then resends
@@ -123,7 +131,12 @@ Out-of-range estimates are withheld rather than clamped to a plausible angle.
 - **Steering** is the front tire angle in radians, positive to the left.
 - **Hitch angle** is `yaw_truck - yaw_trailer`, positive when the trailer
   swings to the left of the truck heading.
-- **Limits.** The vehicle node clamps speed to ±0.5 m/s and the steering
+- **Limits.** Autonomous speed limits come from the selected profile and the
+  Session card's Max speed setting (m/s). A live update pauses motion and
+  replans the saved goal. The session service accepts `SET_MAX_SPEED` with
+  `max_speed_mps`; status reports the acknowledged limit. Reverse speed is
+  capped by both this setting and the profile's reverse limit. The vehicle
+  node clamps speed to these session limits and the steering
   command to the physical lock (±640 CAN units, about ±0.45 rad in the shared model). The
   truck-trailer MPC's own V1 bound is also ±0.5 m/s.
 

@@ -20,7 +20,6 @@ import time
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 
 from agilex_localization.localization_node import _matrix_from_transform, xyz_from_cloud
@@ -38,7 +37,8 @@ class LidarObstaclesNode(Node):
 
         defaults = {"lidar_topic": "/rslidar_points", "trailer_state_topic": "/vehicle/trailer_state",
                     "output_topic": "/perception/obstacle_points", "base_frame": "base_link", "trailer": True,
-                    "trailer_state_timeout_s": 0.5, "voxel_m": 0.05}
+                    "trailer_state_timeout_s": 0.5, "voxel_m": 0.05,
+                    "ground_plane": [0.0, 0.0, 1.0, 0.0], "self_return_boxes": [0.0]}
         for name, value in {**defaults, **RigGeometry().__dict__, **ObstacleFilter().__dict__}.items():
             self.declare_parameter(name, value)
         parameter = lambda name: self.get_parameter(name).value  # noqa: E731
@@ -48,15 +48,30 @@ class LidarObstaclesNode(Node):
         self.trailer = bool(parameter("trailer"))
         self.hitch_timeout_s = float(parameter("trailer_state_timeout_s"))
         self.voxel_m = float(parameter("voxel_m"))
+        plane = tuple(float(v) for v in parameter("ground_plane"))
+        if len(plane) != 4 or not np.isfinite(plane).all() or not 0.9 <= np.linalg.norm(plane[:3]) <= 1.1 or plane[2] < .9:
+            raise ValueError("ground_plane must be a near-unit upward plane [nx, ny, nz, offset]")
+        self.ground_plane = plane
+        values = tuple(float(v) for v in parameter("self_return_boxes"))
+        if values == (0.0,):
+            values = ()
+        if len(values) % 6 or not np.isfinite(values).all():
+            raise ValueError("self_return_boxes must contain finite 6-value boxes")
+        self.self_return_boxes = tuple(values[i:i+6] for i in range(0, len(values), 6))
+        if any(not (box[0] < box[1] and box[2] < box[3] and box[4] < box[5]) for box in self.self_return_boxes):
+            raise ValueError("self_return_boxes limits must increase")
         self.hitch: tuple[float, float] | None = None   # (angle, monotonic arrival)
         self.extrinsics: dict[str, np.ndarray] = {}
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.publisher = self.create_publisher(PointCloud2, str(parameter("output_topic")), qos_profile_sensor_data)
+        self.publisher = self.create_publisher(PointCloud2, str(parameter("output_topic")), 1)
         self.create_subscription(TrailerState, str(parameter("trailer_state_topic")),
                                  lambda msg: setattr(self, "hitch", (float(msg.hitch_angle), time.monotonic())), 10)
-        self.create_subscription(PointCloud2, str(parameter("lidar_topic")), self._on_scan, qos_profile_sensor_data)
+        # Both bundled LiDAR drivers publish reliably. Large clouds fragmented
+        # over DDS were dropped by best-effort readers, causing false watchdog
+        # stops despite a steady 10 Hz source. Retain only the latest sample.
+        self.create_subscription(PointCloud2, str(parameter("lidar_topic")), self._on_scan, 1)
         self.get_logger().info(f"lidar_obstacles up: trailer={'on' if self.trailer else 'off'}, "
                                f"{self.config.min_height_m:.2f}-{self.config.max_height_m:.2f} m above the floor")
 
@@ -88,7 +103,9 @@ class LidarObstaclesNode(Node):
         if extrinsic is None:
             return
         points = xyz_from_cloud(msg) @ extrinsic[:3, :3].T + extrinsic[:3, 3]
-        points = voxel_downsample(obstacle_points(points, self.rig, self.config, hitch), self.voxel_m)
+        points = voxel_downsample(obstacle_points(points, self.rig, self.config, hitch,
+                                                  ground_plane=self.ground_plane,
+                                                  self_return_boxes=self.self_return_boxes), self.voxel_m)
         header = msg.header
         header.frame_id = self.base_frame
         self.publisher.publish(point_cloud2.create_cloud_xyz32(header, points.astype(np.float32)))

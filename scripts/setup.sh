@@ -15,9 +15,9 @@ case "$profile" in
     "$STACK_ROOT/scripts/install_deps.sh" all
     "$STACK_ROOT/scripts/build.sh" all
     "$STACK_ROOT/scripts/install_mapping_deps.sh" ;;
-  sensors|sim|manual)
+  sensors|sim|manual|differential)
     "$STACK_ROOT/scripts/install_deps.sh" "$profile"
     "$STACK_ROOT/scripts/build.sh" "$profile" ;;
-  --help|-h) echo "Usage: $0 [all|mapping|sensors|sim|manual]" ;;
+  --help|-h) echo "Usage: $0 [all|mapping|sensors|sim|differential|manual]" ;;
   *) echo "Unknown setup profile: $profile" >&2; exit 2 ;;
 esac

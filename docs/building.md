@@ -4,7 +4,8 @@ For one-time mapping setup, run `./scripts/setup.sh mapping`. It installs depend
 builds the sensor/localization subset and installs the offline backend.
 `./scripts/setup.sh sensors`, `./scripts/setup.sh sim` and `./scripts/setup.sh all` cover other uses.
 Normal runs need no repeated setup: `./scripts/map.sh record <name>` records
-and creates a map, while `./launch_terminals.sh sim` starts simulation.
+and creates a map with an explicitly calibrated offline mapping setup. Terminal simulation requires
+`./launch_terminals.sh sim vehicle_profile:=/path/to/vehicle.json`. The app's profile-based map creation is not integrated.
 
 The table below is for selective builds and troubleshooting. Scripts source
 ROS and their overlay automatically. For direct `ros2` commands, source
@@ -19,6 +20,7 @@ your installed distribution). Run commands from `agilex_stack/`.
 | Localization / map display | `./scripts/install_deps.sh localization` | `./scripts/build.sh localization` |
 | Planner and controllers in simulation, the GUI | `./scripts/install_deps.sh sim` | `./scripts/build.sh sim` |
 | Differential manual driving, Airy, WT905 and app | `./scripts/install_deps.sh manual` | `./scripts/build.sh manual` |
+| Differential autonomy + simulation, geometric/A* and Pure Pursuit | `./scripts/install_deps.sh differential` | `./scripts/build.sh differential` |
 | All four controllers and bringup | `./scripts/install_deps.sh sim` | `./scripts/build.sh controller` |
 | Full robot stack | `./scripts/install_deps.sh all` | `./scripts/build.sh all` |
 | Offline map creation | sensor dependencies, then `./scripts/install_mapping_deps.sh` | No workspace build needed to process an existing bag |

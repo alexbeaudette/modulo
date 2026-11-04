@@ -34,7 +34,7 @@ import time
 import rclpy
 from rclpy.node import Node
 
-from .session import CONTROLLERS, DEFAULT_MAP, PLANNERS, SENSORS, MapMaker, SensorCheck, Session, \
+from .session import CONTROLLERS, DEFAULT_MAP, PLANNERS, MapMaker, Session, \
     SessionConfig, RuntimeSensorCheck, controller_options, map_names, mapping_bags, planner_options, terminate
 
 STATUS_PERIOD_S = 0.25
@@ -44,19 +44,20 @@ CAN_START_TIMEOUT_S = 10.0
 FEEDBACK_RECOVERY_S = 1.0  # stopped while a brief LiDAR/hitch interruption recovers
 FILES_PERIOD_S = 5.0   # rescan maps/ and rosbags/
 GRAPH_SETTLE_S = 5.0   # stopped nodes can stay in the ROS graph this long
-PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status")
+PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status", "/planning/differential/status")
 # Nodes of a session this manager did not start (another GUI or ./launch_terminals.sh).
 FOREIGN_NODES = {"hunter_can", "agilex_sim", "planner", "localization", "truck_mpc",
                  "truck_trailer_mpc", "truck_lqr", "truck_trailer_lqr", "agilex_viz",
-                 "vehicle_serial", "vehicle_control", "gamepad", "vehicle_lidar", "vehicle_imu"}
+                 "vehicle_serial", "vehicle_control", "gamepad", "vehicle_lidar", "vehicle_imu",
+                 "differential_state", "differential_controller"}
 
 
 class SessionManager(Node):
     def __init__(self, root, session=None):
         super().__init__("agilex_session")
-        from agilex_msgs.msg import Control, SessionStatus, SteeringReport, TrailerState, VelocityReport
+        from agilex_msgs.msg import Control, SessionStatus, SteeringReport, TrailerState, VelocityReport, WheelRpm
         from agilex_msgs.srv import SessionCommand
-        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamped
         from nav_msgs.msg import Odometry
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import Imu, Joy, PointCloud2
@@ -72,11 +73,14 @@ class SessionManager(Node):
         self.config = SessionConfig(map_name=DEFAULT_MAP if DEFAULT_MAP in self.maps or not self.maps
                                     else self.maps[0])
         self.busy = self.stopping = False
-        self.message = "Choose a setup, then Start."
+        self.message = "Select a saved vehicle profile, then Start."
         self.seen = {}
         self._diagnostics = {}
+        self._differential_plan_status = ""
+        self._differential_control_status = ""
         self._manual_feedback_waiting = False
         self._last_lidar_timing = None
+        self._motion_feedback = None
         self._worker = None
         self._saver = None  # flushes a finished recording without blocking other commands
         self.check = None   # the running or last sensor check, until a session starts
@@ -91,11 +95,16 @@ class SessionManager(Node):
         self._feedback_pause_since = None
         self._sim_parameters = self.create_client(SetParametersAtomically,
                                                   "/agilex_sim/set_parameters_atomically")
+        self._differential_parameters = self.create_client(SetParametersAtomically,
+                                                          "/differential_state/set_parameters_atomically")
         self.Status, self.Command, self.Control = SessionStatus, SessionCommand, Control
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.status_pub = self.create_publisher(SessionStatus, "/agilex/session/status", latched)
         self.control_pub = self.create_publisher(Control, "/control/command/control_cmd", 1)
+        self._WheelRpm, self._TwistStamped = WheelRpm, TwistStamped
+        self.rpm_stop_pub = self.create_publisher(WheelRpm, "/vehicle/rpm_command", 1)
+        self.twist_stop_pub = self.create_publisher(TwistStamped, "/control/differential/cmd_vel", 1)
         self._Bool = Bool
         self.inhibit_pub = self.create_publisher(Bool, "/vehicle/auto_inhibit", latched)
         self.inhibit_pub.publish(Bool(data=True))
@@ -115,7 +124,7 @@ class SessionManager(Node):
                                  qos_profile_sensor_data)
         self.create_subscription(PointCloud2, "/rslidar_points",
                                  self._lidar,
-                                 qos_profile_sensor_data)
+                                 1)
         self.create_subscription(VelocityReport, "/vehicle/status/velocity_status",
                                  lambda msg: self._seen("CAN", math.isfinite(msg.longitudinal_velocity)),
                                  qos_profile_sensor_data)
@@ -130,6 +139,7 @@ class SessionManager(Node):
         self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self._initial_pose, 1)
         for topic in PLANNER_STATUS:
             self.create_subscription(String, topic, self._planner_status, latched)
+        self.create_subscription(String, "/control/differential/status", self._controller_status, latched)
         self.create_timer(0.05, self._tick)
 
     # ------------------------------------------------------------ feedback
@@ -163,8 +173,11 @@ class SessionManager(Node):
 
     def _odometry(self, msg):
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
-        values = (p.x, p.y, q.z, q.w, msg.twist.twist.linear.x)
-        self._seen("Pose", msg.header.frame_id == "map" and all(map(math.isfinite, values)))
+        velocity, yaw_rate = msg.twist.twist.linear.x, msg.twist.twist.angular.z
+        values = (p.x, p.y, q.z, q.w, velocity, yaw_rate)
+        valid = msg.header.frame_id == "map" and all(map(math.isfinite, values))
+        self._seen("Pose", valid)
+        self._motion_feedback = (time.monotonic(), velocity, yaw_rate) if valid else None
 
     def _observing(self):
         return bool(self.session.processes) and not self.session.sensor_recording and not self.busy
@@ -190,6 +203,7 @@ class SessionManager(Node):
         return response
 
     def _engage(self):
+        self._differential_plan_status = self._differential_control_status = ""
         # Restarting the passive CAN driver invalidates its old feedback. Wait
         # for the replacement's publishers before starting anything that can
         # produce motion, rather than racing DDS discovery against the watchdog.
@@ -234,13 +248,31 @@ class SessionManager(Node):
 
     def _initial_pose(self, msg):
         if self._observing():
-            self.message = "Initial pose set: localization is matching the LiDAR to the map…" \
-                if self.session.config.mode == "robot" else "Initial pose set."
+            runtime = self.session.runtime_for(self.session.config)
+            matching = any(node.component == "lidar" for node in runtime.nodes)
+            self.message = ("Initial pose set." if self.session.config.mode != "robot" else
+                            "Initial pose set: localization is matching the LiDAR to the map…" if matching else
+                            "Initial pose set for dead reckoning.")
 
     def _planner_status(self, msg):
         if (self._observing() and self.session.motion and msg.data
                 and self._feedback_pause_since is None):
             self.message = "Planner: " + msg.data
+            if self.session.config.kinematics == "differential":
+                self._differential_plan_status = msg.data
+                self._show_differential_status()
+
+    def _controller_status(self, msg):
+        if (self._observing() and self.session.motion and msg.data
+                and self._feedback_pause_since is None
+                and self.session.config.kinematics == "differential"):
+            self._differential_control_status = msg.data
+            self._show_differential_status()
+
+    def _show_differential_status(self):
+        self.message = "\n".join(f"{label}: {text}" for label, text in (
+            ("Planner", self._differential_plan_status),
+            ("Controller", self._differential_control_status)) if text)
 
     def fresh(self, name):
         return time.monotonic() - self.seen.get(name, -math.inf) < STALE_AFTER_S
@@ -259,12 +291,17 @@ class SessionManager(Node):
 
     def ready(self):
         config = self.session.config if self.session.processes else self.config
-        return all(self.fresh(name) for name in self.required_feedback(config))
+        runtime = self.runtime(config)
+        return not runtime.problem and bool(runtime.feedback) and all(self.fresh(name) for name in runtime.feedback)
 
     def stop_command(self):
         msg = self.Control()
         msg.stamp = msg.lateral.stamp = msg.longitudinal.stamp = self.get_clock().now().to_msg()
         self.control_pub.publish(msg)
+        self.rpm_stop_pub.publish(self._WheelRpm())
+        twist = self._TwistStamped()
+        twist.header.stamp, twist.header.frame_id = self.get_clock().now().to_msg(), "base_link"
+        self.twist_stop_pub.publish(twist)
 
     # ------------------------------------------------------------ commands
 
@@ -284,7 +321,7 @@ class SessionManager(Node):
         if self.busy:
             raise RuntimeError("Busy; wait for the current step to finish")
         if self._task_running():
-            checking = isinstance(self.task, (SensorCheck, RuntimeSensorCheck))
+            checking = isinstance(self.task, RuntimeSensorCheck)
             if request.command != C.STOP:
                 raise RuntimeError(("Checking the sensors" if checking else "Making a map") +
                                    "; wait for the result or press Stop")
@@ -297,14 +334,19 @@ class SessionManager(Node):
             if profile_path:
                 load_profile(profile_path)
                 profile_path = str(Path(profile_path).resolve())
+            previous_profile = self.config.vehicle_profile
             self.config = self.config.updated(
                 mode=request.mode, trailer=request.trailer, map_name=request.map, planner=request.planner,
                 controller=request.controller, can_interface=request.can_interface, imu_port=request.imu_port,
                 steer_delay_s=request.steer_delay_s, vehicle_profile=profile_path,
+                max_speed_mps=getattr(request, "max_speed_mps", 0.) or None,
                 operation=getattr(request, "operation", ""))
+            if self.config.vehicle_profile != previous_profile:
+                self._saved_goal, self._last_replayed_goal = None, None
+                self._goal_pending = False
             self._refresh_files()
-            self.message = "Ready to start." if self.config.operation == "manual" or self.config.map_name in self.maps else \
-                f"Map {self.config.map_name} not found under maps/."
+            self.message = self.config.runtime.problem or ("Ready to start." if self.config.operation == "manual" or self.config.map_name in self.maps else
+                f"Map {self.config.map_name} not found under maps/.")
             return self.message
         if request.command == C.SET_SIM_STEERING_DELAY:
             if self.config.mode != "simulation":
@@ -342,9 +384,40 @@ class SessionManager(Node):
 
             self._sim_parameters.call_async(parameters).add_done_callback(done)
             return "Updating simulation steering delay…"
+        if request.command == C.SET_MAX_SPEED:
+            if not self.config.vehicle_profile or self.config.operation != "autonomy":
+                raise RuntimeError("Select an autonomous vehicle session to set max speed")
+            updated = self.config.updated(max_speed_mps=request.max_speed_mps)
+            if not active:
+                self.config = updated
+                self.message = f"Max speed: {updated.max_speed_mps:.2f} m/s"
+                return self.message
+            if self.session.sensor_recording or self._sim_delay_pending:
+                raise RuntimeError("Finish the current recording or settings update first")
+            if self.session.config.mode == "simulation":
+                client = (self._differential_parameters if self.session.config.kinematics == "differential"
+                          else self._sim_parameters)
+                if not client.service_is_ready():
+                    raise RuntimeError("Simulator is not ready to change max speed")
+            resume = self.session.motion
+
+            def update_speed():
+                if resume:
+                    self.session.stop_motion()
+                    self._wait_for_standstill()
+                if self.session.config.mode == "simulation":
+                    self._set_sim_speed(client, updated.max_speed_mps)
+                self.session.set_max_speed(updated.max_speed_mps)
+                self.config = self.session.config
+                if resume:
+                    self._engage()
+
+            return self._work(update_speed, f"Max speed: {updated.max_speed_mps:.2f} m/s."
+                              + (" Replanning saved goal…" if resume and self._saved_goal is not None else ""))
         if request.command == C.START:
             self._check_idle()
             self.seen.clear()
+            self._motion_feedback = None
             self._diagnostics.clear()
             self._manual_feedback_waiting = False
             self.check = None
@@ -352,7 +425,7 @@ class SessionManager(Node):
             return self._work(lambda: self._wait_for_others() or self.session.start(config),
                               "Manual driving: release both bumpers, then hold the manual enable bumper."
                               if config.operation == "manual" else "Observing: set the initial pose, then Engage.")
-        if request.command in (C.RECORD_SENSORS, C.MAKE_MAP) and (self.config.mode == "robot" or self.config.vehicle_profile):
+        if request.command in (C.RECORD_SENSORS, C.MAKE_MAP):
             problem = self.config.runtime.mapping_problem
             if problem:
                 raise RuntimeError(problem)
@@ -362,8 +435,7 @@ class SessionManager(Node):
             runtime.require_supported()
             self.seen.clear()
             self._diagnostics.clear()
-            self.check = (SensorCheck(self.root, self.config) if runtime.check_backend == "hunter" else
-                          RuntimeSensorCheck(self.root, self.config, self.fresh, detail=self.feedback_detail))
+            self.check = RuntimeSensorCheck(self.root, self.config, self.fresh, detail=self.feedback_detail)
             return self._start_task(self.check, "Checking " + ", ".join(label for _, label in runtime.sensors) + "…",
                                     before=self._wait_for_others)
         if request.command == C.MAKE_MAP:
@@ -387,7 +459,9 @@ class SessionManager(Node):
             config = self.config
             name = request.bag
             return self._work(lambda: self._wait_for_others() or self.session.record_sensors(config, name),
-                              "Starting the sensors; recording begins once all three send data.")
+                              "Starting the sensors; recording begins once all three send data."
+                              + (" Drive with the manual enable bumper after releasing both bumpers."
+                                 if config.kinematics == "differential" else ""))
         if request.command == C.ENGAGE:
             if not active or self.session.motion or self.session.sensor_recording:
                 raise RuntimeError("Start a session first")
@@ -442,6 +516,38 @@ class SessionManager(Node):
             if time.monotonic() > deadline:
                 raise RuntimeError("Stop the other session first: " + ", ".join(sorted(conflicts)))
             time.sleep(0.5)
+
+    def _wait_for_standstill(self):
+        started = time.monotonic()
+        deadline = started + 10.
+        while True:
+            self.stop_command()
+            now = time.monotonic()
+            feedback = self._motion_feedback
+            if (feedback is not None and feedback[0] >= started and 0 <= now - feedback[0] < STALE_AFTER_S
+                    and abs(feedback[1]) <= .025 and abs(feedback[2]) <= .05):
+                return
+            if now > deadline:
+                raise RuntimeError("Max speed update stopped: waiting for fresh stationary odometry. Engage again when ready.")
+            self.message = "Updating max speed: waiting for the robot to stop…"
+            time.sleep(.05)
+
+    def _set_sim_speed(self, client, speed):
+        from rcl_interfaces.srv import SetParametersAtomically
+        from rclpy.parameter import Parameter
+        parameters = {"max_speed": float(speed)}
+        if self.session.config.kinematics == "ackermann":
+            parameters["max_reverse_speed"] = float(min(self.session.reverse_speed_limit, speed))
+        request = SetParametersAtomically.Request(parameters=[
+            Parameter(name, value=value).to_parameter_msg() for name, value in parameters.items()])
+        future = client.call_async(request)
+        finished = threading.Event()
+        future.add_done_callback(lambda _: finished.set())
+        if not finished.wait(5.):
+            raise RuntimeError("Max speed update timed out; motion remains stopped")
+        result = future.result().result
+        if not result.successful:
+            raise RuntimeError("Max speed update rejected: " + result.reason)
 
     def _stop_sensor_recording(self):
         """Flush the bag, then stop the sensors."""
@@ -562,7 +668,9 @@ class SessionManager(Node):
                     self.message = f"Recording stopped unexpectedly; see {session.log_dir / 'record.log'}"
             elif session.poll_recording():
                 self.message = (f"Recording to {self._short(session.recording_path)}. "
-                                "Drive with the RC remote, then press Stop.")
+                                + ("Release both bumpers, hold the manual enable bumper to drive, then press Stop."
+                                   if session.config.kinematics == "differential" else
+                                   "Drive with the RC remote, then press Stop."))
         if isinstance(self.task, MapMaker) and self._task_running() and self.task.progress:
             self.message = f"Making the map from {self.task.bag.name}: {self.task.progress}"
         if time.monotonic() - self._files_s > FILES_PERIOD_S and not self.busy:
@@ -582,7 +690,7 @@ class SessionManager(Node):
         if self.busy:
             return S.STOPPING if self.stopping else S.STARTING
         if self._task_running():
-            return S.CHECKING if isinstance(self.task, (SensorCheck, RuntimeSensorCheck)) else S.MAPPING
+            return S.CHECKING if isinstance(self.task, RuntimeSensorCheck) else S.MAPPING
         if self.session.processes:
             if self.session.sensor_recording:
                 return S.RECORDING
@@ -609,6 +717,7 @@ class SessionManager(Node):
         msg.planner, msg.controller = config.planner, config.controller
         msg.can_interface, msg.imu_port = config.can_interface, config.imu_port
         msg.steer_delay_s = config.steer_delay_s
+        msg.max_speed_mps = config.max_speed_mps
         msg.vehicle_profile = config.vehicle_profile
         runtime = self.runtime(config)
         msg.operation = config.operation
@@ -622,7 +731,7 @@ class SessionManager(Node):
         msg.controller_labels = [CONTROLLERS[name][0] for name in msg.controllers]
         msg.feedback = self.required_feedback(config)
         msg.feedback_fresh = [self.fresh(name) for name in msg.feedback]
-        msg.ready = all(msg.feedback_fresh)
+        msg.ready = not runtime.problem and bool(msg.feedback) and all(msg.feedback_fresh)
         msg.recording = self.session.recording
         msg.recording_path = str(self.session.recording_path or "")
         msg.log_dir = str(self.session.log_dir or "")
@@ -669,6 +778,10 @@ def main(argv=None):
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: done.set())
     manager = SessionManager(root)
+    startup_profile = next((argument.split(":=", 1)[1] for argument in rviz_arguments
+                            if argument.startswith("vehicle_profile:=")), "")
+    if startup_profile:
+        manager.config = manager.config.updated(vehicle_profile=startup_profile)
     executor = SingleThreadedExecutor()
     executor.add_node(manager)
     window = None

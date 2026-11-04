@@ -131,7 +131,9 @@ def make_floor_map(points, config):
         # the rear-axle origin. Store the estimate so it can be checked/overridden.
         lower = points[(points[:, 2] > -1.5) & (points[:, 2] < 0.15), 2]
         if len(lower) < 100:
-            raise ValueError("Cannot estimate floor height; set parking.ground_z_m")
+            raise ValueError(f"Cannot estimate floor height: only {len(lower)} points near/below the base floor plane. "
+                             "Check LiDAR mounting rotation/height and filters. Set parking.ground_z_m only "
+                             "for a known floor height; it cannot fix a rotated cloud.")
         counts, edges = np.histogram(lower, bins=np.arange(-1.5, 0.151, 0.05))
         index = np.argmax(counts)
         ground = float((edges[index] + edges[index + 1]) / 2)

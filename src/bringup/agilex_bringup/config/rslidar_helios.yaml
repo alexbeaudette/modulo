@@ -1,4 +1,4 @@
-# rslidar_sdk configuration for the RoboSense Helios on the Hunter.
+# rslidar_sdk defaults for the reusable RoboSense Helios adapter.
 # The lidar sends to this computer's wired interface. Set that interface to a
 # static IP on the lidar's network (the old Jetson setup used host
 # 192.168.1.102 for the Helios at 192.168.1.200); the ports below must match the

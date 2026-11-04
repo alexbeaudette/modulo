@@ -31,20 +31,17 @@ def sensor_connection(kind):
     return connection
 
 
-DEFAULT = {
-    "version": 1, "name": "Hunter 2.0", "kinematics": "ackermann", "visual_model": "hunter",
+PROFILE_TEMPLATE = {
+    "version": 1, "name": "New vehicle", "kinematics": "ackermann", "visual_model": "generic",
     "geometry": {"length": 1.10, "width": 0.74, "height": 0.40, "wheelbase": 0.65,
                  "track_width": 0.585, "wheel_radius": 0.164, "wheel_width": 0.12, "rear_overhang": 0.15},
     "limits": {"forward_speed": 0.5, "reverse_speed": 0.5, "acceleration": 0.5,
                "steering_angle_deg": 25.0, "steering_rate_deg_s": math.degrees(1.18),
                "yaw_rate_deg_s": 90.0, "steering_delay": 0.09},
     "running_gear": {"axle_count": 2},
-    "hardware": {**connection_defaults("can"), "endpoint": "can0", "driver_package": "agilex_vehicle", "driver_executable": "hunter_can"},
-    "hitch": {"enabled": True, "offset": 0.28, "height": 0.408},
-    "sensors": [{"name": "lidar", "type": "helios", "x": 0.82, "y": 0.0, "z": 0.305,
-                 "roll": 0.0, "pitch": 0.0, "yaw": 0.0},
-                {"name": "imu_link", "type": "imu", "x": 0.0, "y": 0.0, "z": 0.15,
-                 "roll": 0.0, "pitch": 0.0, "yaw": 0.0}],
+    "hardware": connection_defaults(),
+    "hitch": {"enabled": False, "offset": 0.28, "height": 0.408},
+    "sensors": [],
 }
 
 
@@ -62,7 +59,7 @@ def profiles_dir():
 
 
 def new_profile(kind="ackermann"):
-    profile = deepcopy(DEFAULT)
+    profile = deepcopy(PROFILE_TEMPLATE)
     profile.update(name="New vehicle", kinematics=kind, visual_model="generic")
     profile["sensors"] = []
     profile["hitch"]["enabled"] = False
@@ -102,7 +99,7 @@ def validate_connection(connection):
 
 def hitch_geometry(profile):
     """Optional rear coupling; older custom profiles default to no hitch."""
-    return profile.get("hitch", {**DEFAULT["hitch"], "enabled": profile.get("visual_model") == "hunter"})
+    return profile.get("hitch", deepcopy(PROFILE_TEMPLATE["hitch"]))
 
 
 def validate(profile):
@@ -113,12 +110,15 @@ def validate(profile):
         raise ValueError("Give the vehicle a name")
     if profile.get("kinematics") not in KINEMATICS:
         raise ValueError("Choose a supported robot type")
-    if profile.get("visual_model") not in ("hunter", "generic"):
-        raise ValueError("Choose Hunter or generic geometry")
+    if profile.get("visual_model") != "generic":
+        raise ValueError("Vehicle profiles use editable generic geometry")
+    if "appearance" in profile:
+        from .appearance import validate_appearance
+        validate_appearance(profile["appearance"])
     for group in ("geometry", "limits"):
         if not isinstance(profile.get(group), dict):
             raise ValueError(f"Missing {group}")
-        for key in DEFAULT[group]:
+        for key in PROFILE_TEMPLATE[group]:
             value = profile[group].get(key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f"{key} must be a finite number")
@@ -168,11 +168,26 @@ def validate(profile):
             value = sensor.get(axis)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f"Sensor {name}: {axis} must be finite")
+        if "ground_plane" in sensor:
+            plane = sensor["ground_plane"]
+            if (not isinstance(plane, list) or len(plane) != 4 or
+                    any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in plane) or
+                    not .9 <= math.sqrt(sum(v*v for v in plane[:3])) <= 1.1 or plane[2] < .9):
+                raise ValueError(f"Sensor {name}: ground_plane must be a near-unit upward plane")
+        if "self_return_boxes" in sensor:
+            boxes = sensor["self_return_boxes"]
+            if not isinstance(boxes, list) or any(
+                    not isinstance(box, list) or len(box) != 6 or
+                    any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in box) or
+                    not (box[0] < box[1] and box[2] < box[3] and box[4] < box[5]) for box in boxes):
+                raise ValueError(f"Sensor {name}: self_return_boxes need finite increasing bounds")
     return profile
 
 
 def load_profile(path=""):
-    profile = validate(json.loads(Path(path).read_text())) if path else deepcopy(DEFAULT)
+    if not path:
+        raise ValueError("Select a saved vehicle profile")
+    profile = validate(json.loads(Path(path).read_text()))
     profile.setdefault("hitch", deepcopy(hitch_geometry(profile)))
     profile.setdefault('running_gear', {'axle_count': 2})
     profile.setdefault('hardware', connection_defaults())
@@ -206,7 +221,7 @@ def save_profile(profile, path=None):
 
 
 def available_profiles():
-    entries = [("Hunter 2.0 (built-in)", "")]
+    entries = []
     for path in sorted(profiles_dir().glob("*.json")):
         try:
             entries.append((load_profile(path)["name"], str(path.resolve())))
@@ -218,35 +233,92 @@ def available_profiles():
 def runtime_problem(profile, sim, trailer):
     from .vehicle_runtime import resolve_runtime
     return resolve_runtime(profile, mode="simulation" if sim else "robot", trailer=trailer,
-                           operation="manual" if profile["kinematics"] == "differential" else "autonomy").problem
+                           operation="manual" if profile["kinematics"] == "differential" and not sim else "autonomy").problem
 
 
 def parameter_overrides(profile):
     """Explicit adapters to existing ROS parameter names; profile wins over map tuning."""
     g = {key: float(value) for key, value in profile["geometry"].items()}
     limits = {key: float(value) for key, value in profile["limits"].items()}
+    if profile["kinematics"] == "differential":
+        from .vehicle_runtime import driver_settings
+        settings = driver_settings(profile.get("hardware", {}))
+        geometry = {key: g[key] for key in ("length", "width", "rear_overhang", "track_width", "wheel_radius", "wheel_width")}
+        motion = {"max_speed": limits["forward_speed"], "max_yaw_rate": math.radians(limits["yaw_rate_deg_s"]),
+                  "acceleration": limits["acceleration"], "max_rpm": settings.get("max_rpm", 150.)}
+        lidar = next((sensor for sensor in profile["sensors"] if sensor["type"] in ("airy", "helios")), {})
+        return {
+            "planning": geometry,
+            "control": {**geometry, **motion},
+            "state": {**geometry, **motion, **{key: settings[key] for key in
+                      ("swap_wheels", "left_feedback_sign", "right_feedback_sign") if key in settings}},
+            "localization": {"planar_mode": True, "trailer_filter_enabled": False,
+                             "self_filter_box": [-max(g["rear_overhang"], g["wheel_radius"]),
+                                                 max(g["length"] - g["rear_overhang"], g["wheel_radius"]),
+                                                 -max(g["width"], g["track_width"] + g["wheel_width"]) / 2,
+                                                 max(g["width"], g["track_width"] + g["wheel_width"]) / 2]},
+            "viz": {"kinematics": "differential", "wheelbase": g["wheelbase"],
+                    "track_width": g["track_width"], "wheel_radius": g["wheel_radius"]},
+            "obstacles": {"ground_plane": lidar.get("ground_plane", [0., 0., 1., 0.]),
+                          "self_return_boxes": [value for box in lidar.get("self_return_boxes", []) for value in box]
+                          or [0.0]},
+        }
+    if profile["kinematics"] != "ackermann":
+        raise ValueError("No motion parameter adapter for this kinematics model")
     angle, rate = math.radians(limits["steering_angle_deg"]), math.radians(limits["steering_rate_deg_s"])
-    speed = min(limits["forward_speed"], limits["reverse_speed"])
+    forward, reverse = limits["forward_speed"], limits["reverse_speed"]
     hitch = hitch_geometry(profile)
-    collision_rear = max(g["rear_overhang"], hitch["offset"] + .035) if hitch["enabled"] else g["rear_overhang"]
-    collision_length = g["length"] + collision_rear - g["rear_overhang"]
+    collision_rear = max(g["rear_overhang"], g["wheel_radius"],
+                         hitch["offset"] + .035 if hitch["enabled"] else 0.)
+    collision_front = max(g["length"] - g["rear_overhang"], g["wheelbase"] + g["wheel_radius"])
+    collision_width = max(g["width"], g["track_width"] + g["wheel_width"])
     return {
-        "sim": {"wheel_base": g["wheelbase"], "max_speed": speed, "max_steer": angle,
+        "sim": {"wheel_base": g["wheelbase"], "max_speed": forward, "max_reverse_speed": reverse, "max_steer": angle,
                 "steer_rate_limit": rate, "steer_delay_s": limits["steering_delay"]},
-        "control": {"wheel_base": g["wheelbase"], "max_speed_mps": speed, "max_steer_rad": angle,
+        "control": {"wheel_base": g["wheelbase"], "max_speed_mps": forward, "max_reverse_speed_mps": reverse, "max_steer_rad": angle,
                     "max_steer_rate_rad_s": rate, "max_acceleration_mps2": limits["acceleration"]},
-        "planning": {"vehicle.wheelbase": g["wheelbase"], "vehicle.length": collision_length,
-                     "vehicle.width": g["width"], "vehicle.rear_overhang": collision_rear,
-                     "vehicle.max_steer": angle, "speed.max_speed_forward": min(limits["forward_speed"], speed),
-                     "speed.max_speed_reverse": min(limits["reverse_speed"], speed), "speed.max_steer_rate": rate,
+        "planning": {"vehicle.wheelbase": g["wheelbase"], "vehicle.length": collision_front + collision_rear,
+                     "vehicle.width": collision_width, "vehicle.rear_overhang": collision_rear,
+                     "vehicle.max_steer": angle, "speed.max_speed_forward": forward,
+                     "speed.max_speed_reverse": reverse, "speed.max_steer_rate": rate,
                      "speed.max_accel": limits["acceleration"], "speed.max_decel": limits["acceleration"],
-                     "speed.min_speed": min(0.08, speed)},
+                     "speed.min_speed": min(0.08, forward, reverse)},
         "viz": {"wheelbase": g["wheelbase"], "track_width": g["track_width"], "wheel_radius": g["wheel_radius"]},
+        "localization": {"trailer_filter_enabled": False,
+                         "self_filter_box": [-collision_rear, collision_front, -collision_width / 2, collision_width / 2]},
+        "obstacles": {"truck_wheelbase": g["wheelbase"], "truck_front_overhang": collision_front - g["wheelbase"],
+                      "truck_rear_overhang": collision_rear, "truck_width": collision_width},
     }
 
 
+def mapping_parameters(profile):
+    """Offline calibration from the same frozen profile used to record sensors."""
+    from .vehicle_runtime import adapter_id, sensor_nodes
+    _, _, _, problems = sensor_nodes(profile)
+    if problems:
+        raise ValueError("; ".join(problems))
+    connected = {adapter_id(sensor.get("connection", sensor_connection(sensor["type"]))): sensor
+                 for sensor in profile["sensors"]
+                 if sensor.get("connection", sensor_connection(sensor["type"]))["transport"] != "none"}
+    lidar = connected.get("airy", connected.get("helios"))
+    imu = connected.get("wt905")
+    if lidar is None or imu is None:
+        raise ValueError("Mapping requires configured LiDAR and IMU adapters in the recorded profile")
+    box = parameter_overrides(profile)["localization"]["self_filter_box"]
+    g = profile["geometry"]
+    return {"lidar_xyz_m": [float(lidar[key]) for key in ("x", "y", "z")],
+            "lidar_rpy_rad": [math.radians(lidar[key]) for key in ("roll", "pitch", "yaw")],
+            "imu_rpy_rad": [math.radians(imu[key]) for key in ("roll", "pitch", "yaw")],
+            # base_link is on the floor; the displayed body starts at wheel
+            # radius and extends upward by body height. Include wheels too.
+            "truck_box_m": [*box, 0.0, max(float(g["wheel_radius"] + g["height"]),
+                                          2 * float(g["wheel_radius"]))],
+            "parking": {"vehicle_width_m": max(float(g["width"]), float(g["track_width"] + g["wheel_width"]))},
+            "fusion": {"require_wheel_yaw_for_bias": profile["kinematics"] == "differential"}}
+
+
 def robot_description(profile, static=False):
-    """Primitive URDF for editable geometry; same joint names as the existing viz adapter."""
+    """Profile geometry and optional appearance assets, with stable joint names."""
     g = profile["geometry"]
     robot = ET.Element("robot", name="custom_vehicle")
     ET.SubElement(robot, "link", name="base_link")
@@ -305,4 +377,6 @@ def robot_description(profile, static=False):
              "box", {"size": "0.08 0.08 0.08"}, "0.96 0.65 0.14 1")
         joint = robot.findall("joint")[-1]
         joint.find("origin").set("rpy", " ".join(str(math.radians(sensor[a])) for a in ("roll", "pitch", "yaw")))
+    from .appearance import apply_appearance
+    apply_appearance(robot, profile)
     return ET.tostring(robot, encoding="unicode")

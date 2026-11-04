@@ -25,7 +25,7 @@ def test_profiles_are_independent_validated_and_saved_without_overwriting(tmp_pa
     first, second = save_profile(a), save_profile(a)
     assert first != second
     assert load_profile(first) == a
-    assert len(available_profiles()) == 3
+    assert len(available_profiles()) == 2
     before = Path(first).read_text()
     a['geometry']['wheelbase'] = 5
     with pytest.raises(ValueError, match='length'):
@@ -57,7 +57,8 @@ def test_geometry_limits_and_sensor_rotation_reach_urdf_and_adapters():
     assert overrides['viz']['wheelbase'] == 1.2
     assert overrides['planning']['vehicle.width'] == .9
     assert overrides['control']['max_steer_rad'] == pytest.approx(math.radians(35))
-    assert overrides['sim']['max_speed'] == overrides['planning']['speed.max_speed_forward'] == .4
+    assert overrides['sim']['max_speed'] == overrides['planning']['speed.max_speed_forward'] == .8
+    assert overrides['sim']['max_reverse_speed'] == overrides['planning']['speed.max_speed_reverse'] == .4
     root = ET.fromstring(robot_description(p))
     assert root.find("link[@name='chassis']/visual/geometry/box").get('size') == '1.8 0.9 0.4'
     camera = root.find("joint[@name='camera_1_joint']/origin")
@@ -68,13 +69,33 @@ def test_geometry_limits_and_sensor_rotation_reach_urdf_and_adapters():
     assert root.find("joint[@name='front_left_steer']") is not None
 
 
-@pytest.mark.parametrize('kind,mode,trailer', [('differential', 'simulation', False),
-    ('four_wheel_steering', 'simulation', False), ('ackermann', 'robot', False), ('ackermann', 'simulation', True)])
+def test_ackermann_footprint_includes_exposed_wheels_and_hitch():
+    profile = new_profile()
+    profile['geometry'].update(length=1., wheelbase=.9, rear_overhang=0., width=.4,
+                               track_width=.8, wheel_width=.2, wheel_radius=.25)
+    for hitched, rear in ((False, .25), (True, .435)):
+        profile['hitch'].update(enabled=hitched, offset=.4)
+        overrides = parameter_overrides(validate(profile))
+        planner = overrides['planning']
+        assert planner['vehicle.width'] == 1.
+        assert planner['vehicle.rear_overhang'] == pytest.approx(rear)
+        assert planner['vehicle.length'] == pytest.approx(1.15 + rear)
+        assert overrides['localization']['self_filter_box'] == pytest.approx([-rear, 1.15, -.5, .5])
+        assert overrides['obstacles']['truck_front_overhang'] == pytest.approx(.25)
+
+
+def test_unknown_motion_model_cannot_inherit_ackermann_parameters():
+    with pytest.raises(ValueError, match='No motion parameter adapter'):
+        parameter_overrides(new_profile('four_wheel_steering'))
+
+
+@pytest.mark.parametrize('kind,mode,trailer', [('four_wheel_steering', 'simulation', False),
+    ('ackermann', 'robot', False), ('ackermann', 'simulation', True)])
 def test_placeholder_profiles_never_start_hunter_components(tmp_path, monkeypatch, kind, mode, trailer):
     monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
     path = save_profile(new_profile(kind))
     session = Session(tmp_path)
-    with pytest.raises(RuntimeError, match='placeholder'):
+    with pytest.raises(RuntimeError, match='placeholder|profile-based trailer'):
         session.start(SessionConfig().updated(vehicle_profile=path, mode=mode, trailer=trailer,
                                     planner='v5_planner' if trailer else 'truck_hybrid_astar'))
     assert not session.processes
@@ -87,7 +108,7 @@ def test_running_session_uses_snapshot_after_profile_is_edited(tmp_path, monkeyp
     monkeypatch.setattr(session, '_preflight', lambda *_: None)
     monkeypatch.setattr(session, '_launch', lambda *_: None)
     config = SessionConfig(vehicle_profile=path, trailer=False, planner='truck_hybrid_astar')
-    assert config.observation_components == ('sim', 'visualization')
+    assert config.observation_components == ('tf', 'sim', 'visualization')
     session.start(config)
     original = load_profile(path)
     original['geometry']['width'] = 2.
@@ -96,11 +117,15 @@ def test_running_session_uses_snapshot_after_profile_is_edited(tmp_path, monkeyp
     assert f'vehicle_profile:={session.profile_snapshot}' in session._arguments('control')
 
 
-def test_launch_passes_custom_parameters_to_nodes(tmp_path, monkeypatch):
+@pytest.mark.parametrize('controller', ['truck_mpc', 'truck_lqr'])
+def test_launch_passes_custom_parameters_to_nodes(tmp_path, monkeypatch, controller):
     pytest.importorskip('launch')
     from launch import LaunchContext
     monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
-    path = save_profile(new_profile())
+    profile = new_profile()
+    profile['geometry'].update(length=2., wheelbase=1.2, width=.5, track_width=.8, wheel_width=.2, rear_overhang=.3)
+    profile['limits'].update(forward_speed=.8, reverse_speed=.2, acceleration=.3, steering_angle_deg=35, steering_rate_deg_s=40)
+    path = save_profile(profile)
     spec = importlib.util.spec_from_file_location('vehicle_launch', ROOT / 'src/bringup/agilex_bringup/launch/agilex.launch.py')
     launch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch)
@@ -110,16 +135,73 @@ def test_launch_passes_custom_parameters_to_nodes(tmp_path, monkeypatch):
     monkeypatch.setattr(launch, '_share', lambda *parts: '/'.join(parts))
     context = LaunchContext()
     context.launch_configurations.update(vehicle_profile=path, sim='true', trailer='false', component='all',
-        map='lab_T_map_oct_21', planner_param_file='', planner='truck_hybrid_astar', controller='truck_mpc', rviz='false')
+        map='lab_T_map_oct_21', planner_param_file='', planner='truck_hybrid_astar', controller=controller, rviz='false')
     nodes = launch._setup(context)
     by_name = {node['name']: node for node in nodes}
-    assert by_name['planner']['parameters'][-1]['vehicle.width'] == .74
-    assert by_name['truck_mpc']['parameters'][-1]['wheel_base'] == .65
-    assert by_name['agilex_sim']['parameters'][-1]['max_steer'] == pytest.approx(math.radians(25))
+    planning = by_name['planner']['parameters'][-1]
+    control = by_name[controller]['parameters'][-1]
+    sim = by_name['agilex_sim']['parameters'][-1]
+    assert planning['vehicle.width'] == 1.  # wheels extend beyond the body
+    assert planning['vehicle.wheelbase'] == control['wheel_base'] == sim['wheel_base'] == 1.2
+    assert planning['vehicle.max_steer'] == control['max_steer_rad'] == sim['max_steer'] == pytest.approx(math.radians(35))
+    assert planning['speed.max_speed_forward'] == control['max_speed_mps'] == sim['max_speed'] == .8
+    assert planning['speed.max_speed_reverse'] == control['max_reverse_speed_mps'] == sim['max_reverse_speed'] == .2
+    assert planning['speed.max_steer_rate'] == control['max_steer_rate_rad_s'] == sim['steer_rate_limit'] == pytest.approx(math.radians(40))
+    assert planning['speed.max_accel'] == planning['speed.max_decel'] == control['max_acceleration_mps2'] == .3
+    if controller == 'truck_mpc':
+        assert control['min_acceleration_mps2'] == -.3
     assert '<box' in by_name['robot_state_publisher']['parameters'][0]['robot_description']
     context.launch_configurations['sim'] = 'false'
     with pytest.raises(RuntimeError, match='hardware drivers'):
         launch._setup(context)
+
+
+@pytest.mark.parametrize('component,name,key', [
+    ('planning', 'planner', 'vehicle.wheelbase'),
+    ('control', 'truck_mpc', 'wheel_base'),
+    ('control', 'truck_lqr', 'wheel_base'),
+    ('sim', 'agilex_sim', 'wheel_base'),
+])
+def test_profile_beats_node_specific_tuning(tmp_path, monkeypatch, component, name, key):
+    import rclpy
+    from rclpy.node import Node as ParameterNode
+    from launch import LaunchContext
+    from launch_ros.actions import Node
+    import yaml
+
+    monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
+    profile = new_profile()
+    profile['geometry'].update(wheelbase=1.2, length=2.)
+    path = save_profile(profile)
+    stale = tmp_path / 'old_robot.yaml'
+    stale.write_text(yaml.safe_dump({f'/{name}': {'ros__parameters': {key: 9.0}}}))
+    spec = importlib.util.spec_from_file_location('profile_precedence_launch', ROOT / 'src/bringup/agilex_bringup/launch/agilex.launch.py')
+    launch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch)
+    monkeypatch.setattr(launch, '_share', lambda *_: str(stale))
+    monkeypatch.setattr(launch, '_resolve_map', lambda _: ROOT / 'maps/lab_T_map_oct_21')
+    context = LaunchContext()
+    context.launch_configurations.update(vehicle_profile=path, sim='true', trailer='false', component=component,
+        map='lab_T_map_oct_21', planner_param_file=str(stale), planner='auto', controller=name, rviz='false')
+    action = next(a for a in launch._setup(context) if isinstance(a, Node))
+    action._perform_substitutions(context)
+    files = [p for p, is_file in action._Node__expanded_parameter_arguments if is_file]
+    args = ['--ros-args']
+    for file in files:
+        args.extend(['--params-file', file])
+    rclpy.init(args=[])
+    node = None
+    try:
+        # Resolve the actual launch-generated YAML through ROS without starting motion.
+        node = ParameterNode(name, cli_args=args, automatically_declare_parameters_from_overrides=True)
+        assert node.get_parameter(key).value == 1.2
+    finally:
+        if node is not None:
+            node.destroy_node()
+        rclpy.shutdown()
+        for file in files:
+            if Path(file) != stale:
+                Path(file).unlink(missing_ok=True)
 
 
 def test_builder_creates_profile_edits_sensors_and_reopens(tmp_path, monkeypatch):
@@ -154,7 +236,7 @@ def test_builder_creates_profile_edits_sensors_and_reopens(tmp_path, monkeypatch
     window.close()
 
 
-def test_profile_switch_selects_matching_placeholders_and_returns_to_hunter(tmp_path, monkeypatch):
+def test_profile_switch_selects_matching_controllers_and_clear_removes_vehicle(tmp_path, monkeypatch):
     monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
     path = save_profile(new_profile('differential'))
     custom = SessionConfig().updated(vehicle_profile=path)
@@ -162,11 +244,9 @@ def test_profile_switch_selects_matching_placeholders_and_returns_to_hunter(tmp_
     assert custom.planner == 'differential_planner'
     assert custom.controller == 'differential_controller'
     assert not custom.trailer
-    hunter = custom.updated(vehicle_profile='')
-    assert hunter.kinematics == 'ackermann'
-    assert hunter.planner == 'truck_hybrid_astar'
-    assert hunter.controller == 'truck_mpc'
-    assert hunter.vehicle_profile == ''
+    cleared = custom.updated(vehicle_profile='')
+    assert cleared.kinematics == cleared.planner == cleared.controller == cleared.vehicle_profile == ''
+    assert 'Select a saved vehicle profile' in cleared.runtime.problem
 
 
 def test_manager_confirms_profile_selection_and_refuses_changes_while_running(tmp_path, monkeypatch):
@@ -192,7 +272,8 @@ def test_manager_confirms_profile_selection_and_refuses_changes_while_running(tm
         node.session.processes.clear()
         node.execute(request)
         assert node.config.vehicle_profile == ''
-        assert node.config.planner == 'truck_hybrid_astar'
+        assert node.config.planner == ''
+        assert not node.ready()
     finally:
         node.session.processes.clear()
         node.destroy_node()
@@ -220,6 +301,7 @@ def test_canvas_dimension_editing_updates_inspector_and_save_and_escape_cancels(
     from agilex_app.vehicle_builder import VehicleBuilder
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     window = VehicleBuilder()
+    window.hitch_enabled.setChecked(True)
     window.show()
     app.processEvents()
     preview = window.preview
@@ -259,6 +341,9 @@ def test_preview_sensor_click_selects_matching_editor_and_small_window_renders(t
     window.resize(1050, 760)
     window.show()
     app.processEvents()
+    window._add_sensor()
+    app.processEvents()
+    window.preview.grab()
     index, rect = window.preview.sensor_regions[-1]
     _canvas_click(window.preview, rect.center().toPoint())
     assert window.tabs.currentIndex() == 3
@@ -266,12 +351,14 @@ def test_preview_sensor_click_selects_matching_editor_and_small_window_renders(t
     assert not window.grab().isNull()
     for rect in window.preview.dimension_regions.values():
         assert window.preview.rect().contains(rect.toAlignedRect())
+    window.dirty = False
     window.close()
 
 
 def test_hunter_hitch_is_saved_and_reaches_visuals_and_collision_envelope(tmp_path, monkeypatch):
     monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
-    hunter = load_profile()
+    hunter = load_profile(ROOT / 'config/vehicles/agilex_hunter_2.json')
+    hunter['hitch']['enabled'] = True
     assert hunter['hitch']['enabled'] and hunter['hitch']['offset'] == .28
     path = save_profile(hunter)
     restored = load_profile(path)
@@ -296,6 +383,7 @@ def test_hitch_canvas_edit_and_toggle(tmp_path, monkeypatch):
     from agilex_app.vehicle_builder import VehicleBuilder
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     window = VehicleBuilder()
+    window.hitch_enabled.setChecked(True)
     window.show()
     app.processEvents()
     preview = window.preview

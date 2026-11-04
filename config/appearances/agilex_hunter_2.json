@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "name": "AgileX Hunter 2.0",
+  "reference_geometry": {
+    "length": 1.1,
+    "width": 0.74,
+    "height": 0.4,
+    "wheelbase": 0.65,
+    "wheel_radius": 0.164,
+    "wheel_width": 0.12
+  },
+  "body": {
+    "mesh": "package://agilex_description/meshes/hunter/chassis.dae",
+    "xyz": [
+      0.2793896410917688,
+      0.0,
+      0.37
+    ],
+    "rpy_deg": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scale": [
+      0.997820146756317,
+      1.0,
+      1.0
+    ],
+    "scale_with": [
+      "wheelbase",
+      "width",
+      "height"
+    ],
+    "color": [
+      0.8,
+      0.82,
+      0.85,
+      1.0
+    ]
+  },
+  "wheels": {
+    "meshes": {
+      "rear_left": "package://agilex_description/meshes/hunter/rear_left_wheel.dae",
+      "rear_right": "package://agilex_description/meshes/hunter/rear_right_wheel.dae",
+      "front_left": "package://agilex_description/meshes/hunter/front_left_wheel.dae",
+      "front_right": "package://agilex_description/meshes/hunter/front_right_wheel.dae"
+    },
+    "xyz": [
+      0.0,
+      0.0,
+      0.010419999999999985
+    ],
+    "rpy_deg": [
+      90.0,
+      0.0,
+      0.0
+    ],
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color": [
+      0.1,
+      0.1,
+      0.11,
+      1.0
+    ]
+  }
+}

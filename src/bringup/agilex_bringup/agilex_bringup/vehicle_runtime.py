@@ -39,6 +39,12 @@ DRIVERS = {
         "up_button": Setting("Raise button", 3, 0, 64),
         "down_button": Setting("Lower button", 0, 0, 64),
         "deadzone": Setting("Stick deadzone", .08, 0, .95),
+        "swap_wheels": Setting("Swap encoder feedback channels", True),
+        "swap_command_wheels": Setting("Swap autonomous command channels", True),
+        "left_command_sign": Setting("Left autonomous RPM sign", 1.0, -1, 1),
+        "right_command_sign": Setting("Right autonomous RPM sign", 1.0, -1, 1),
+        "left_feedback_sign": Setting("Left encoder forward sign", -1.0, -1, 1),
+        "right_feedback_sign": Setting("Right encoder forward sign", 1.0, -1, 1),
     }),
     "helios": Driver("Helios LiDAR", "sensor", "udp", "rslidar_sdk", "rslidar_sdk_node", {
         "difop_port": Setting("DIFOP port", 7788, 1, 65535),
@@ -66,6 +72,9 @@ def driver_settings(connection):
         return {}
     values = {name: setting.default for name, setting in driver.settings.items()}
     values.update(connection.get("parameters", {}))
+    if adapter_id(connection) == "esp32_serial" and "swap_command_wheels" not in connection.get("parameters", {}):
+        # Older profiles used one swap for commands and feedback.
+        values["swap_command_wheels"] = values["swap_wheels"]
     for name, setting in driver.settings.items():
         if type(setting.default) is float and type(values[name]) is int:
             values[name] = float(values[name])
@@ -99,6 +108,9 @@ def validate_driver(connection):
         values = driver_settings(connection)
         if values["gamepad_enable_button"] == values["ros_enable_button"]:
             raise ValueError("Manual and ROS enable buttons must be different")
+        if any(values[key] not in (-1., 1.) for key in
+               ("left_command_sign", "right_command_sign", "left_feedback_sign", "right_feedback_sign")):
+            raise ValueError("Wheel direction signs must be +1 or -1")
 
 
 @dataclass(frozen=True)
@@ -132,7 +144,42 @@ class RuntimePlan:
             raise RuntimeError(self.problem)
 
 
-def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="autonomy", builtin=False):
+def sensor_nodes(profile):
+    """Resolve registered sensor adapters identically for every vehicle type."""
+    from .vehicle_profiles import sensor_connection
+    nodes, connections, sensors, problems = [], [], [], []
+    for sensor in profile["sensors"]:
+        connection = sensor.get("connection", sensor_connection(sensor["type"]))
+        name = adapter_id(connection)
+        if connection["transport"] == "none":
+            continue
+        if name not in ("helios", "airy", "wt905"):
+            problems.append(f"No launch adapter for sensor {sensor['name']}")
+            continue
+        driver = DRIVERS[name]
+        component = "imu" if name == "wt905" else "lidar"
+        if any(node.component == component for node in nodes):
+            problems.append(f"Only one {component} input is currently supported")
+            continue
+        parameters, parameter_paths = {"frame_id": sensor["name"]}, ()
+        if name == "helios":
+            if (sensor["name"] != "lidar" or connection["port"] not in (0, 6699)
+                    or driver_settings(connection)["difop_port"] != 7788):
+                problems.append("The Helios SDK adapter requires frame lidar and ports 6699/7788.")
+            parameter_paths = (("config_path", ("agilex_bringup", "config", "rslidar_helios.yaml")),)
+        elif name == "airy":
+            parameters.update(sensor_ip=connection["endpoint"], msop_port=connection["port"] or 6699,
+                              difop_port=driver_settings(connection)["difop_port"], topic="/rslidar_points")
+        else:
+            parameters.update(port=connection["endpoint"], baud=connection["baud_rate"], topic="/sensing/imu/imu_data")
+        nodes.append(NodeSpec(component, driver.package, driver.executable, f"vehicle_{component}", parameters,
+                              parameter_paths=parameter_paths))
+        connections.append((component, connection))
+        sensors.append((component, "IMU" if component == "imu" else "LiDAR"))
+    return nodes, connections, sensors, problems
+
+
+def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="autonomy"):
     """A deterministic plan, shared by launch, session, preflight and display.
 
     Software availability is checked by check_launch; live readiness is checked
@@ -140,70 +187,71 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
     """
     from .vehicle_profiles import axle_count, sensor_connection
 
+    if profile is None:
+        return RuntimePlan(operation, (), (), (), operations=(), problem="Select a saved vehicle profile",
+                           mapping_problem="Select a saved vehicle profile")
+
     kind = profile["kinematics"]
     hardware = profile.get("hardware", {})
     base = adapter_id(hardware)
-    operations = ("manual",) if kind == "differential" else ("autonomy",)
+    operations = (("manual", "autonomy") if kind == "differential" and mode == "robot" else ("autonomy",))
     problem = ""
     if mode == "simulation":
+        if kind == "differential":
+            from .vehicle_profiles import parameter_overrides
+            problem = ("Differential trailer integration is a placeholder." if trailer else
+                       "Manual simulation is not supported; choose Autonomous driving." if operation != "autonomy" else
+                       "Differential simulation supports one axle." if axle_count(profile) != 1 else "")
+            parameters = parameter_overrides(profile)["state"]
+            return RuntimePlan(operation, ("sim", "visualization"), ("Pose",), (),
+                               nodes=(NodeSpec("sim", "differential_drive", "differential_state", "differential_state",
+                                               {**parameters, "simulation": True}),),
+                               operations=operations, problem=problem,
+                               mapping_problem="Choose Robot to record mapping sensors.", check_backend="none")
         if kind != "ackermann":
             problem = f"{kind} simulation is a placeholder; choose Robot / Manual for a supported base."
-        elif not builtin and axle_count(profile) != 2:
+        elif axle_count(profile) != 2:
             problem = "Multi-axle Ackermann simulation is a placeholder."
-        elif not builtin and trailer:
-            problem = "Custom trailer integration is a placeholder."
+        elif trailer:
+            problem = "Trailer integration requires a profile-based trailer adapter."
         elif operation != "autonomy":
             problem = "Manual simulation is not supported by this simulator."
-        return RuntimePlan(operation, (("tf",) if builtin or base == "hunter_can" else ()) + ("sim", "visualization"),
+        return RuntimePlan(operation, ("tf", "sim", "visualization"),
                            ("Pose", "Steering") + (("Hitch angle",) if trailer else ()), (),
                            operations=operations, problem=problem,
                            mapping_problem="Choose Robot to record mapping sensors.", check_backend="none")
 
-    if builtin or (kind == "ackermann" and base == "hunter_can"):
-        if not builtin:
-            if axle_count(profile) != 2:
-                problem = "Hunter CAN requires a two-axle Ackermann vehicle."
-            elif trailer:
-                problem = "Custom trailer integration is a placeholder; use the built-in Hunter for its trailer."
-        sensors = (("lidar", "LiDAR"), ("imu", "IMU"), ("can", "CAN"))
-        imu = next((sensor for sensor in profile["sensors"] if adapter_id(sensor.get("connection", sensor_connection(sensor["type"]))) == "wt905"), None)
-        lidar = next((sensor for sensor in profile["sensors"] if adapter_id(sensor.get("connection", sensor_connection(sensor["type"]))) == "helios"), None)
-        if imu is None or lidar is None:
-            return RuntimePlan(operation, (), (), (), problem="Hunter autonomy requires Helios LiDAR and WT905 IMU connections.")
-        lidar_connection = lidar.get("connection", sensor_connection("helios"))
-        if (lidar["name"] != "lidar" or lidar_connection["port"] not in (0, 6699)
-                or driver_settings(lidar_connection)["difop_port"] != 7788):
-            problem = "The Helios SDK configuration requires frame lidar and ports 6699/7788."
-        if len(profile["sensors"]) != 2:
-            problem = "Hunter autonomy currently supports one Helios LiDAR and one WT905 IMU."
-        imu_connection = imu.get("connection", sensor_connection("imu"))
+    if kind == "ackermann" and base == "hunter_can":
+        if axle_count(profile) != 2:
+            problem = "Hunter CAN requires a two-axle Ackermann vehicle."
+        elif trailer:
+            problem = "Trailer integration requires a profile-based trailer adapter."
+        sensor_specs, sensor_connections, sensors, sensor_problems = sensor_nodes(profile)
+        if not {"lidar", "imu"} <= {node.component for node in sensor_specs}:
+            sensor_problems.append("Ackermann localization requires configured LiDAR and IMU adapters.")
+        if sensor_problems and not problem:
+            problem = "; ".join(sensor_problems)
         g, limits = profile["geometry"], profile["limits"]
-        nodes = (
-            NodeSpec("can", "agilex_vehicle", "hunter_can", "hunter_can",
-                     {"can_interface": hardware["endpoint"], **({} if builtin else {
-                         "wheel_base": float(g["wheelbase"]),
-                         "max_speed_mps": float(min(limits["forward_speed"], limits["reverse_speed"]))})},
-                     (("agilex_vehicle", "config", "hunter_can.param.yaml"),)),
-            NodeSpec("imu", "agilex_vehicle", "wt905_imu", "wt905_imu",
-                     {"port": imu_connection["endpoint"], "baud": imu_connection["baud_rate"], "frame_id": imu["name"]},
-                     (("agilex_vehicle", "config", "wt905_imu.param.yaml"),)),
-            NodeSpec("lidar", "rslidar_sdk", "rslidar_sdk_node", "rslidar_sdk_node", {},
-                     parameter_paths=(("config_path", ("agilex_bringup", "config", "rslidar_helios.yaml")),)),
-        )
-        return RuntimePlan(operation, ("tf", "can", "lidar", "imu", "localization") +
+        nodes = (NodeSpec("can", "agilex_vehicle", "hunter_can", "hunter_can", {
+                     "can_interface": hardware["endpoint"], "wheel_base": float(g["wheelbase"]),
+                     "max_speed_mps": float(limits["forward_speed"]),
+                     "max_reverse_speed_mps": float(limits["reverse_speed"])},
+                     (("agilex_vehicle", "config", "hunter_can.param.yaml"),)), *sensor_specs)
+        return RuntimePlan(operation, ("tf", "can", *(node.component for node in sensor_specs), "localization") +
                            (("hitch",) if trailer else ()) + ("visualization",),
                            ("Pose", "Steering") + (("Hitch angle",) if trailer else ()) + ("LiDAR", "IMU"),
-                           sensors, nodes=nodes, connections=(("can", hardware), ("imu", imu_connection)),
+                           (*sensors, ("can", "CAN")), nodes=nodes,
+                           connections=(("can", hardware), *sensor_connections),
                            restart_on_engage=("can",), engage_feedback=("CAN", "Steering"),
-                           problem="Hunter manual operation is managed by its RC transmitter." if operation != "autonomy" else problem,
-                           check_backend="hunter" if builtin else "runtime")
+                           problem="This base adapter delegates manual driving to its RC transmitter." if operation != "autonomy" else problem,
+                           mapping_problem=problem)
 
     if kind != "differential" or base != "esp32_serial":
         problem = "Custom vehicle hardware drivers are placeholders. Select a supported base adapter."
-    elif operation != "manual":
-        problem = "Differential autonomy needs a planner, controller and calibrated odometry; use Manual."
     elif trailer:
         problem = "Differential trailer integration is a placeholder."
+    elif axle_count(profile) != 1 and operation == "autonomy":
+        problem = "Differential autonomy supports one axle."
 
     nodes, connections, sensors = [], [], [("base", "Base"), ("joy", "Gamepad")]
     if base == "esp32_serial":
@@ -212,43 +260,44 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
             NodeSpec("base", "vehicle_serial", "vehicle_serial_node", "vehicle_serial", {
                 "port": hardware["endpoint"], "baud": hardware["baud_rate"], "max_rpm": settings["max_rpm"]}),
             NodeSpec("base", "vehicle_serial", "vehicle_joy_node", "vehicle_control", {
-                **{key: value for key, value in settings.items() if key != "device_id"},
+                **{key: value for key, value in settings.items()
+                   if key not in ("device_id", "swap_command_wheels", "left_feedback_sign", "right_feedback_sign")},
+                "swap_wheels": settings["swap_command_wheels"],
                 "require_session": True}),
             NodeSpec("joy", "joy", "joy_node", "gamepad", {
                 "device_id": settings["device_id"], "autorepeat_rate": 20.0, "deadzone": 0.0}),
         ))
         connections.append(("base", hardware))
-    sensor_problems = []
-    for sensor in profile["sensors"]:
-        connection = sensor.get("connection", sensor_connection(sensor["type"]))
-        name = adapter_id(connection)
-        if connection["transport"] == "none":
-            continue
-        if name not in ("airy", "wt905"):
-            sensor_problems.append(f"No launch adapter for sensor {sensor['name']}")
-            continue
-        driver = DRIVERS[name]
-        component = "lidar" if name == "airy" else "imu"
-        if any(node.component == component for node in nodes):
-            sensor_problems.append(f"Only one {component} input is currently supported")
-            continue
-        parameters = {"frame_id": sensor["name"]}
-        if name == "airy":
-            parameters.update(sensor_ip=connection["endpoint"], msop_port=connection["port"] or 6699,
-                              difop_port=driver_settings(connection)["difop_port"],
-                              topic="/rslidar_points")
-        else:
-            parameters.update(port=connection["endpoint"])
-            parameters.update(baud=connection["baud_rate"], topic="/sensing/imu/imu_data")
-        nodes.append(NodeSpec(component, driver.package, driver.executable, f"vehicle_{component}", parameters))
-        connections.append((component, connection))
-        sensors.append((component, "LiDAR" if component == "lidar" else "IMU"))
+    sensor_specs, sensor_connections, sensor_labels, sensor_problems = sensor_nodes(profile)
+    nodes.extend(sensor_specs)
+    connections.extend(sensor_connections)
+    sensors.extend(sensor_labels)
     if sensor_problems and not problem:
         problem = "; ".join(sensor_problems)
+    if kind == "differential" and operation == "manual" and sensor_specs:
+        from .vehicle_profiles import parameter_overrides
+        nodes.append(NodeSpec("base", "differential_drive", "differential_state", "differential_state",
+                              {**parameter_overrides(profile)["state"], "velocity_only": True}))
+    if kind == "differential" and operation == "autonomy":
+        from .vehicle_profiles import parameter_overrides
+        nodes.append(NodeSpec("localization", "differential_drive", "differential_state", "differential_state",
+                              {**parameter_overrides(profile)["state"], "velocity_only": bool(sensor_specs)}))
+        if sensor_specs:
+            nodes.append(NodeSpec("localization", "agilex_localization", "localization", "localization", {
+                **parameter_overrides(profile)["localization"],
+                "use_imu": any(node.component == "imu" for node in sensor_specs),
+                "require_imu": any(node.component == "imu" for node in sensor_specs),
+                "require_velocity": True, "scan_match_timeout_s": 2.0,
+                "scan_matching_enabled": any(node.component == "lidar" for node in sensor_specs),
+            }, (("agilex_localization", "config", "localization.param.yaml"),)))
     components = ("base", "joy", "visualization", *dict.fromkeys(
         node.component for node in nodes if node.component not in ("base", "joy")))
-    # Mapping remains explicitly unavailable until wheel-feedback calibration
-    # and the recording/mapping consumers share the vehicle geometry.
-    return RuntimePlan(operation, components, ("Base", "Gamepad"), tuple(sensors), tuple(nodes),
+    feedback = ("Base", "Gamepad") + (("Pose",) if operation == "autonomy" else ())
+    if operation == "autonomy" and any(node.component == "lidar" for node in nodes):
+        feedback += ("LiDAR",)
+    if operation == "autonomy" and any(node.component == "imu" for node in nodes):
+        feedback += ("IMU",)
+    return RuntimePlan(operation, components, feedback, tuple(sensors), tuple(nodes),
                        tuple(connections), operations=operations, problem=problem,
-                       mapping_problem="Differential mapping needs calibrated wheel odometry; manual driving and run recording are available.")
+                       mapping_problem=problem or ("Mapping requires configured LiDAR and IMU adapters." if
+                           not {"lidar", "imu"} <= {node.component for node in sensor_specs} else ""))

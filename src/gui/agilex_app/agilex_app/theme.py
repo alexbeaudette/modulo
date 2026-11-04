@@ -13,6 +13,7 @@ WARN = "#f5a524"
 BAD = "#f04f5f"
 TRAILER = "#f28c28"
 PREDICTION = "#ec5cd6"
+REFERENCE = "#1abf33"
 
 
 def color(name, alpha=255):
@@ -124,6 +125,9 @@ STYLESHEET += """
   padding: 10px 10px; margin-right: 3px; border-radius: 7px; font-size: 8.5pt; }
 #VehicleBuilder QTabBar::tab:selected { background: #29394f; color: #9dc6ff; }
 #VehicleBuilder QTabBar::tab:hover { color: #e6e9ef; background: #2a3342; }
+#VehicleBuilder QTabBar::scroller { width: 64px; }
+#VehicleBuilder QTabBar QToolButton { padding: 0; border-radius: 5px; }
+#VehicleBuilder QTabBar QToolButton:disabled { color: #5d6573; background: #222630; }
 #VehicleBuilder QScrollArea, #VehicleBuilder QScrollArea > QWidget > QWidget { background: #16181d; }
 #VehicleBuilder QScrollBar:vertical { background: #16181d; width: 6px; margin: 0; }
 #VehicleBuilder QScrollBar::handle:vertical { background: #323844; border-radius: 3px; min-height: 28px; }

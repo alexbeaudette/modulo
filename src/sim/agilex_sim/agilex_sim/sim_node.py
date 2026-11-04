@@ -44,6 +44,7 @@ class SimNode(Node):
         self.declare_parameter("max_steer", defaults.max_steer)
         self.declare_parameter("speed_time_constant_s", defaults.speed_time_constant_s)
         self.declare_parameter("max_speed", defaults.max_speed)
+        self.declare_parameter("max_reverse_speed", self.get_parameter("max_speed").value)
         self.declare_parameter("command_timeout_s", defaults.command_timeout_s)
         self.declare_parameter("integration_rate_hz", 100.0)
         self.declare_parameter("publish_rate_hz", 50.0)
@@ -94,6 +95,12 @@ class SimNode(Node):
             ):
                 return SetParametersResult(successful=False,
                     reason="steer_delay_s must be a finite, nonnegative number of seconds")
+            if parameter.name in ("max_speed", "max_reverse_speed") and (
+                parameter.type_ != Parameter.Type.DOUBLE
+                or not isfinite(parameter.value) or parameter.value <= 0
+            ):
+                return SetParametersResult(successful=False,
+                    reason="Speed limits must be finite, positive numbers of metres/second")
         if self._apply_on_accept:
             self._apply_steering_delay(parameters)
         return SetParametersResult(successful=True)
@@ -104,6 +111,8 @@ class SimNode(Node):
                 # Queue entries contain command arrival times; changing the delay
                 # preserves command order and applies to commands still pending.
                 self.model.params.steer_delay_s = parameter.value
+            elif parameter.name in ("max_speed", "max_reverse_speed"):
+                setattr(self.model.params, parameter.name, parameter.value)
 
     def _setup_interfaces(self) -> None:
         from agilex_msgs.msg import Control

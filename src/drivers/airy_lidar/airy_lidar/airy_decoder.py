@@ -127,32 +127,28 @@ class AiryDecoder:
                 group_offsets[idx] = (az_diff, elapsed)
             elapsed += time_delta
 
-        channel_ids = np.arange(48)
-
-        for block_index, azimuth in enumerate(block_azimuths):
-            offset = MSOP_HEADER_SIZE + block_index * BLOCK_SIZE + 4
-            channels = np.frombuffer(packet, dtype=DISTANCE_DTYPE, count=48, offset=offset)
-            raw_distance = channels["distance"] & 0x3FFF
-            distances = raw_distance.astype(np.float32) * DISTANCE_RESOLUTION
-            channel_offset = 0 if mode == 1 else (block_index % 2) * 48
-            ids = channel_ids + channel_offset
-            angle_diff, _time_offset = group_offsets[block_index]
-            horizontal = azimuth + (angle_diff * firing_fraction[ids]).astype(np.int32)
-            horizontal_corrected = (horizontal + self.horiz_angles[ids]) % 36000.0
-            vertical_corrected = self.vert_angles[ids]
-            valid = (distances >= self.min_distance) & (distances <= self.max_distance) & (distances > 0)
-            if not np.any(valid):
-                yield azimuth, np.empty(0, dtype=POINT_DTYPE)
-                continue
-
-            distance = distances[valid]
-            vert_rad = np.deg2rad(vertical_corrected[valid])
-            horiz_rad = np.deg2rad(horizontal_corrected[valid] / 100.0)
-            raw_horiz_rad = np.deg2rad((horizontal[valid] % 36000.0) / 100.0)
-            lens_xy = math.hypot(0.0108, 0.00375)
-            points = np.empty(int(np.count_nonzero(valid)), dtype=POINT_DTYPE)
-            points["x"] = distance * np.cos(vert_rad) * np.cos(horiz_rad) + lens_xy * np.cos(raw_horiz_rad)
-            points["y"] = -distance * np.cos(vert_rad) * np.sin(horiz_rad) - lens_xy * np.sin(raw_horiz_rad)
-            points["z"] = distance * np.sin(vert_rad) + 0.06056
-            points["intensity"] = channels["intensity"][valid].astype(np.float32)
-            yield azimuth, points
+        # Decode all eight blocks together. Repeating the numpy/trigonometry
+        # setup per 48-point block dominated CPU at the Airy's packet rate.
+        # Keep per-block yields and point order for the existing frame builder.
+        channels = np.ndarray((BLOCK_COUNT, 48), dtype=DISTANCE_DTYPE, buffer=packet,
+                              offset=MSOP_HEADER_SIZE + 4, strides=(BLOCK_SIZE, 3))
+        distances = (channels["distance"] & 0x3FFF).astype(np.float32) * DISTANCE_RESOLUTION
+        offsets = np.zeros(BLOCK_COUNT, dtype=np.int32) if mode == 1 else (np.arange(BLOCK_COUNT) % 2) * 48
+        ids = np.arange(48)[None, :] + offsets[:, None]
+        differences = np.asarray([group_offsets[i][0] for i in range(BLOCK_COUNT)])[:, None]
+        horizontal = np.asarray(block_azimuths)[:, None] + (differences * firing_fraction[ids]).astype(np.int32)
+        # MSOP azimuths and the SDK's DIFOP angle correction are hundredths
+        # of a degree. horiz_angles is stored in degrees after DIFOP parsing.
+        horizontal_corrected = (horizontal + np.rint(self.horiz_angles[ids] * 100).astype(np.int32)) % 36000
+        valid = (distances >= self.min_distance) & (distances <= self.max_distance) & (distances > 0)
+        vert_rad = np.deg2rad(self.vert_angles[ids])
+        horiz_rad = np.deg2rad(horizontal_corrected / 100.0)
+        raw_horiz_rad = np.deg2rad((horizontal % 36000.0) / 100.0)
+        lens_xy = math.hypot(0.0108, 0.00375)
+        points = np.empty((BLOCK_COUNT, 48), dtype=POINT_DTYPE)
+        points["x"] = distances * np.cos(vert_rad) * np.cos(horiz_rad) + lens_xy * np.cos(raw_horiz_rad)
+        points["y"] = -distances * np.cos(vert_rad) * np.sin(horiz_rad) - lens_xy * np.sin(raw_horiz_rad)
+        points["z"] = distances * np.sin(vert_rad) + 0.06056
+        points["intensity"] = channels["intensity"].astype(np.float32)
+        for index, azimuth in enumerate(block_azimuths):
+            yield azimuth, points[index, valid[index]]

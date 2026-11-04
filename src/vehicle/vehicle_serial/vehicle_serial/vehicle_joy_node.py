@@ -10,7 +10,7 @@ from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, String
 from agilex_msgs.msg import ControlModeReport, WheelRpm
 
-from .control import Command, CommandSelector
+from .control import Command, CommandSelector, physical_to_wire
 
 
 class VehicleJoyNode(Node):
@@ -23,6 +23,12 @@ class VehicleJoyNode(Node):
                         require_session=True)
         for key, value in defaults.items():
             self.declare_parameter(key, value)
+        self.mapping = {}
+        for key, value in dict(swap_wheels=True, left_command_sign=1., right_command_sign=1.).items():
+            self.declare_parameter(key, value)
+            self.mapping[key] = self.get_parameter(key).value
+        if any(self.mapping[key] not in (-1., 1.) for key in ("left_command_sign", "right_command_sign")):
+            raise ValueError("Wheel command signs must be +1 or -1")
         self.selector = CommandSelector(**{key: self.get_parameter(key).value for key in defaults})
         self.publisher = self.create_publisher(String, "/vehicle/command_json", 1)
         self.mode_pub = self.create_publisher(ControlModeReport, "/vehicle/status/control_mode", 1)
@@ -41,7 +47,7 @@ class VehicleJoyNode(Node):
         self.selector.joy(msg.axes, msg.buttons, time.monotonic())
 
     def _on_rpm_command(self, msg):
-        self.selector.rpm(msg.left_rpm, msg.right_rpm, time.monotonic())
+        self.selector.rpm(*physical_to_wire(msg.left_rpm, msg.right_rpm, **self.mapping), time.monotonic())
 
     def _publish_command(self):
         command, source = self.selector.select(time.monotonic())

@@ -43,6 +43,15 @@ def test_speed_is_capped() -> None:
     assert model.state.velocity == pytest.approx(0.5, abs=1e-3)
 
 
+@pytest.mark.parametrize("forward,reverse", [(.8, .2), (.2, .8)])
+def test_directional_speed_limits(forward, reverse):
+    model = TruckTrailerModel(ModelParams(trailer_enabled=False, max_speed=forward, max_reverse_speed=reverse))
+    for command, expected in ((2., forward), (-2., -reverse)):
+        model.reset()
+        drive(model, command, 0., 3.)
+        assert model.state.velocity == pytest.approx(expected, abs=1e-3)
+
+
 def test_constant_steer_circle_radius() -> None:
     params = ModelParams(trailer_enabled=False)
     model = TruckTrailerModel(params, step_s=DT)

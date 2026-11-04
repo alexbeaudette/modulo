@@ -33,7 +33,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from math import atan2, cos, degrees, pi, sin
+from math import atan2, cos, degrees, isfinite, pi, sin
 
 import numpy as np
 import rclpy
@@ -166,7 +166,8 @@ class LocalizationNode(Node):
             )
             self.get_logger().info(
                 f"map {map_path}: {self.matcher.points.shape[0]} points after "
-                f"{p('map_voxel_m')} m voxel ({time.monotonic() - started:.1f} s)"
+                f"{p('map_voxel_m')} m voxel ({time.monotonic() - started:.1f} s); "
+                f"scan height band {p('scan_min_z_m'):.3f}..{p('scan_max_z_m'):.3f} m in {self.base_frame}"
             )
         elif self.scan_matching_enabled:
             self.get_logger().error("scan_matching_enabled but map_pcd_path is empty: dead reckoning only")
@@ -206,12 +207,14 @@ class LocalizationNode(Node):
         self._tf_broadcaster = TransformBroadcaster(self)
 
         self.create_subscription(VelocityReport, str(p("velocity_topic")), self._on_velocity, 50)
-        self.create_subscription(Imu, str(p("imu_topic")), self._on_imu, 50)
+        self.create_subscription(Imu, str(p("imu_topic")), self._on_imu, qos_profile_sensor_data)
         self.create_subscription(TrailerState, str(p("trailer_state_topic")), self._on_trailer_state, 10)
         self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self._on_initial_pose, 1)
         if self.scan_matching_enabled:
+            # Bundled LiDAR drivers offer reliable delivery. A latest-only
+            # reliable reader avoids losing entire fragmented clouds under load.
             self.create_subscription(
-                PointCloud2, str(p("lidar_topic")), self._on_scan, qos_profile_sensor_data
+                PointCloud2, str(p("lidar_topic")), self._on_scan, 1
             )
         self._odometry_pub = self.create_publisher(Odometry, "/localization/kinematic_state", 10)
         self._aligned_pub = self.create_publisher(PointCloud2, "/localization/scan_matching/aligned_cloud", 1)
@@ -252,6 +255,9 @@ class LocalizationNode(Node):
             "use_imu": True,
             "imu_timeout_s": 0.3,
             "velocity_timeout_s": 0.5,
+            "require_velocity": False,
+            "require_imu": False,
+            "scan_match_timeout_s": 0.0,
             "gyro_bias_estimation": True,
             "scan_matching_enabled": True,
             "planar_mode": False,
@@ -306,6 +312,8 @@ class LocalizationNode(Node):
         if stamp_s == 0.0:
             stamp_s = self._now_s()
         speed = float(msg.longitudinal_velocity)
+        if not all(isfinite(v) for v in (speed, msg.heading_rate, stamp_s)):
+            return
         with self._lock:
             self._speed = _Stamped(speed, stamp_s)
             self._kinematic_yaw_rate = float(msg.heading_rate)
@@ -315,7 +323,7 @@ class LocalizationNode(Node):
 
     def _current_yaw_rate(self, now_s: float) -> float:
         imu = self._imu_yaw_rate
-        if self._param("use_imu") and imu.stamp_s >= 0.0 and now_s - imu.stamp_s <= float(self._param("imu_timeout_s")):
+        if self._param("use_imu") and imu.stamp_s >= 0.0 and 0 <= now_s - imu.stamp_s <= float(self._param("imu_timeout_s")):
             return imu.value - self._gyro_bias
         return self._kinematic_yaw_rate
 
@@ -328,13 +336,13 @@ class LocalizationNode(Node):
         """
         if not self._param("gyro_bias_estimation") or self._imu_yaw_rate.stamp_s < 0.0:
             return
-        if abs(speed) > 1.0e-3:
+        if abs(speed) > 1.0e-3 or abs(self._kinematic_yaw_rate) > 1.0e-3:
             self._still_since_s = None
             return
         if self._still_since_s is None:
             self._still_since_s = now_s
             return
-        if now_s - self._still_since_s >= 1.0 and now_s - self._imu_yaw_rate.stamp_s < 0.3:
+        if now_s - self._still_since_s >= 1.0 and 0 <= now_s - self._imu_yaw_rate.stamp_s < 0.3:
             self._gyro_bias += 0.02 * (self._imu_yaw_rate.value - self._gyro_bias)
 
     def _integrate(self, stamp_s: float, speed: float, yaw_rate: float) -> None:
@@ -354,6 +362,9 @@ class LocalizationNode(Node):
 
     def _on_imu(self, msg) -> None:
         stamp_s = Time.from_msg(msg.header.stamp).nanoseconds * 1.0e-9 or self._now_s()
+        if msg.angular_velocity_covariance[0] == -1 or not all(isfinite(v) for v in
+                (msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z)):
+            return
         rotation = self._imu_rotation_for(msg.header.frame_id)
         if rotation is None:
             return
@@ -500,8 +511,10 @@ class LocalizationNode(Node):
                 )
             elif attempts % 10 == 1:
                 self.get_logger().warning(
-                    f"initial alignment failed (inliers {result.inlier_ratio:.2f}, rmse {result.rmse:.3f} m); "
-                    "retrying. If this persists, set /initialpose closer to the true pose."
+                    f"initial alignment failed (inliers {result.inlier_ratio:.2f} need >= "
+                    f"{self._param('init_min_inlier_ratio'):.2f}, rmse {result.rmse:.3f} m need <= "
+                    f"{self._param('max_rmse_m'):.3f} m); retrying. "
+                    "Check /initialpose and scan/map height bands if this persists."
                 )
         self._publish_match(msg.header.stamp, scan, result, elapsed_ms, accepted)
 
@@ -612,10 +625,24 @@ class LocalizationNode(Node):
         )
 
     # ------------------------------------------------------------- output
+    def _inputs_fresh(self, now_s: float) -> bool:
+        """Optional strict output gating for sensor-based differential autonomy."""
+        if self._param("require_velocity") and not (
+                self._speed.stamp_s >= 0 and 0 <= now_s - self._speed.stamp_s <= float(self._param("velocity_timeout_s"))):
+            return False
+        if self._param("require_imu") and not (
+                self._imu_yaw_rate.stamp_s >= 0 and 0 <= now_s - self._imu_yaw_rate.stamp_s <= float(self._param("imu_timeout_s"))):
+            return False
+        timeout = float(self._param("scan_match_timeout_s"))
+        return not (self.scan_matching_enabled and timeout > 0 and (
+            self._last_accept_s is None or not 0 <= now_s - self._last_accept_s <= timeout))
+
     def _publish(self) -> None:
         now = self.get_clock().now()
         now_s = now.nanoseconds * 1.0e-9
         with self._lock:
+            if not self._inputs_fresh(now_s):
+                return
             if self._state != _TRACKING or self._T_map_odom is None:
                 waiting = self._state
                 pose = None

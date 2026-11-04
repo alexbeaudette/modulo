@@ -37,13 +37,22 @@ class ObstacleFilter:
 
 
 def obstacle_points(points: np.ndarray, rig: RigGeometry, config: ObstacleFilter,
-                    hitch_angle: float | None) -> np.ndarray:
+                    hitch_angle: float | None, *, ground_plane: tuple[float, float, float, float] | None = None,
+                    self_return_boxes: tuple[tuple[float, float, float, float, float, float], ...] = ()) -> np.ndarray:
     """``points`` (N, 3) in base_link without the floor, the truck and, unless ``hitch_angle`` is None, the trailer."""
 
     window, margin = config.window_m, config.self_margin_m
+    # A calibrated floor plane handles mounting-angle error that can make
+    # distant floor returns appear above a fixed base_link z cutoff.
+    height = points[:, 2] if ground_plane is None else points @ np.asarray(ground_plane[:3]) + ground_plane[3]
     keep = ((np.abs(points[:, 0]) <= window) & (np.abs(points[:, 1]) <= window)
-            & (points[:, 2] >= config.min_height_m) & (points[:, 2] <= config.max_height_m))
+            & (height >= config.min_height_m) & (height <= config.max_height_m))
     points = points[keep]
+    for x0, x1, y0, y1, z0, z1 in self_return_boxes:
+        fixed = ((x0 <= points[:, 0]) & (points[:, 0] <= x1)
+                 & (y0 <= points[:, 1]) & (points[:, 1] <= y1)
+                 & (z0 <= points[:, 2]) & (points[:, 2] <= z1))
+        points = points[~fixed]
     front = rig.truck_wheelbase + rig.truck_front_overhang + margin
     rear = -(rig.truck_rear_overhang + margin)
     half = 0.5 * rig.truck_width + margin

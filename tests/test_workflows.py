@@ -21,6 +21,31 @@ def load(path, name):
 
 mapper = load(ROOT / "scripts/offline_map.py", "mapper")
 LAUNCHER = ROOT / "launch_terminals.sh"
+VEHICLE = str(ROOT / "config/vehicles/agilex_hunter_2.json")
+
+
+@pytest.mark.parametrize("metadata,expected", [
+    (None, {}),
+    ("localization_mode: 3d\nparking:\n  wall_band_m: [.25, 1.5]\n", {}),
+    ("localization_mode: 2d\n", dict(planar_mode=True, scan_min_z_m=0., scan_max_z_m=2.)),
+    ("localization_mode: 2d\nparking:\n  wall_band_m: [.275, 1.525]\n",
+     dict(planar_mode=True, scan_min_z_m=.275, scan_max_z_m=1.525)),
+])
+def test_localization_uses_map_wall_heights(tmp_path, metadata, expected):
+    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "wall_band_launch")
+    if metadata is not None:
+        (tmp_path / "map_metadata.yaml").write_text(metadata)
+    assert launch._map_localization_parameters(tmp_path) == expected
+    # Loading one generated map must not change defaults for another map.
+    assert launch.LOCALIZATION_PROFILES["2d"]["scan_min_z_m"] == 0.
+
+
+@pytest.mark.parametrize("band", ["[1.5, .25]", "[.25, .25]", "[.nan, 1.5]", "[.25, .inf]", "[.25]", "bad"])
+def test_localization_rejects_invalid_map_wall_heights(tmp_path, band):
+    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "bad_wall_band_launch")
+    (tmp_path / "map_metadata.yaml").write_text(f"localization_mode: 2d\nparking:\n  wall_band_m: {band}\n")
+    with pytest.raises(RuntimeError, match="wall_band_m"):
+        launch._map_localization_parameters(tmp_path)
 
 
 def test_mapping_header_timing_survives_recorder_stall():
@@ -45,15 +70,15 @@ def test_mapping_rejects_headers_on_different_clock(stamp):
         mapper.message_stamp(message, 10_000_000_000, "header")
 
 
-def test_mapping_launch_is_passive_and_has_no_planner():
-    output = subprocess.check_output([str(LAUNCHER), "mapping", "--dry-run"], text=True)
-    assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "can", "lidar", "imu", "record"]
-    assert "receive_only:=true" in output
+def test_sensor_launch_is_passive_profile_driven_and_has_no_planner():
+    output = subprocess.check_output([str(LAUNCHER), "sensors", "--dry-run", f"vehicle_profile:={VEHICLE}"], text=True)
+    assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "can", "lidar", "imu"]
+    assert "receive_only:=true" in output and "vehicle_profile:=" in output
 
 
 def test_sim_avoids_hardware_and_preserves_space_in_map_argument():
-    output = subprocess.check_output([str(LAUNCHER), "sim", "--dry-run", "map:=/tmp/a map"], text=True)
-    assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "sim", "planning", "control", "visualization"]
+    output = subprocess.check_output([str(LAUNCHER), "sim", "--dry-run", f"vehicle_profile:={VEHICLE}", "map:=/tmp/a map"], text=True)
+    assert [line.split(":", 1)[0] for line in output.splitlines()] == ["tf", "sim", "visualization", "control", "planning"]
     assert "map:=/tmp/a\\ map" in output
 
 
@@ -103,7 +128,7 @@ def test_operator_filter_preserves_midrun_obstacles_and_can_be_disabled():
         mapper.filter_operator_returns(points, dict(config, operator_window_s=-1), 0.0, 80.0)
 
 
-@pytest.mark.parametrize("component", ["tf", "can", "imu", "lidar", "hitch", "control", "sim", "joy"])
+@pytest.mark.parametrize("component", ["tf", "can", "imu", "lidar", "control", "sim", "joy"])
 def test_independent_components_do_not_need_a_map(component, monkeypatch, tmp_path):
     from launch import LaunchContext
     monkeypatch.setenv("ROS_LOG_DIR", str(tmp_path))
@@ -112,7 +137,7 @@ def test_independent_components_do_not_need_a_map(component, monkeypatch, tmp_pa
     monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
     context = LaunchContext()
     context.launch_configurations.update(dict(component=component, sim="true" if component == "sim" else "false",
-                                              trailer="true", controller="auto", rviz="false", joy="true", receive_only="true",
+                                              trailer="false", vehicle_profile=VEHICLE, controller="auto", rviz="false", joy="true", receive_only="true",
                                               can_interface="can0", imu_port="/dev/null"))
     assert launch._setup(context)
 
@@ -126,7 +151,7 @@ def test_sim_steering_delay_launch_override(delay, monkeypatch, tmp_path):
     monkeypatch.setattr(launch, "_supervise", lambda actions: actions)
     monkeypatch.setattr(launch, "Node", lambda **kwargs: kwargs)
     context = LaunchContext()
-    context.launch_configurations.update(dict(component="sim", sim="true", trailer="true",
+    context.launch_configurations.update(dict(component="sim", sim="true", trailer="false", vehicle_profile=VEHICLE,
                                              rviz="false", steer_delay_s=delay))
     actions = launch._setup(context)
     assert len(actions) == 1
@@ -134,7 +159,7 @@ def test_sim_steering_delay_launch_override(delay, monkeypatch, tmp_path):
     if delay:
         assert overrides["steer_delay_s"] == float(delay)
     else:
-        assert "steer_delay_s" not in overrides  # preserve the YAML default
+        assert overrides["steer_delay_s"] == .09  # selected profile supplies its delay
 
 
 @pytest.mark.parametrize("trailer,controller", [
@@ -149,7 +174,11 @@ def test_controller_selection_starts_exactly_one_compatible_controller(trailer, 
     monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
     context = LaunchContext()
     context.launch_configurations.update(component="control", sim="false", trailer=str(trailer).lower(),
-                                         controller="auto")
+                                         controller="auto", vehicle_profile=VEHICLE)
+    if trailer:
+        with pytest.raises(RuntimeError, match="profile-based trailer"):
+            launch._setup(context)
+        return
     for selected in ("auto", controller):
         context.launch_configurations["controller"] = selected
         nodes = [action for action in launch._setup(context) if isinstance(action, Node)]
@@ -178,11 +207,15 @@ def test_truck_controller_receives_selected_planner_format(controller, planner, 
     monkeypatch.setattr(launch, "Node", lambda **kwargs: kwargs)
     context = LaunchContext()
     context.launch_configurations.update(component="control", sim="true", trailer="false",
-                                         controller=controller, planner=planner)
+                                         controller=controller, planner=planner, vehicle_profile=VEHICLE)
+    if planner != "truck_hybrid_astar":
+        with pytest.raises(RuntimeError, match=r"Hybrid A\*"):
+            launch._setup(context)
+        return
     actions = launch._setup(context)
     assert len(actions) == 1
     assert actions[0]["parameters"][0].endswith(f"config/{controller}.param.yaml".replace("/", os.sep))
-    assert actions[0]["parameters"][-1] == {
+    assert actions[0]["parameters"][-2] == {
         "reference_format": reference_format, "reference_trajectory_topic": topic}
 
 
@@ -221,6 +254,7 @@ def test_launcher_flushes_recorder_before_stopping_sensors(tmp_path):
         f'STACK_ROOT={str(tmp_path)!r}\nexport ROS_DOMAIN_ID=25 ROS_LOG_DIR="$STACK_ROOT/log"\n'
         'source_stack() { mkdir -p "$ROS_LOG_DIR"; }\ncheck_can() { :; }\ncheck_imu() { :; }\n')
     (scripts / "check_launch.py").write_text("# mock package validation\n")
+    (scripts / "profile_components.py").write_text("print('tf\\ncan\\nlidar\\nimu')\n")
     worker = ("#!/usr/bin/env bash\n"
               "trap 'echo \"${1:-record} stopped\" >> \"$STACK_TEST_AUDIT\"; exit 0' TERM\n"
               "echo \"${1:-record} started\" >> \"$STACK_TEST_AUDIT\"\n"
@@ -258,7 +292,7 @@ for child in children:
     executable.chmod(0o755)
     audit = tmp_path / "audit"
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", STACK_TEST_AUDIT=str(audit))
-    proc = subprocess.Popen([str(tmp_path / "launch_terminals.sh"), "mapping"], env=env,
+    proc = subprocess.Popen([str(tmp_path / "launch_terminals.sh"), "mapping", f"vehicle_profile:={VEHICLE}"], env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 8
@@ -423,7 +457,11 @@ def test_default_planner_matches_vehicle_and_native_controller_format(trailer, p
     (tmp_path / 'lanelet2_map.osm').touch()
     context = LaunchContext()
     context.launch_configurations.update(component='planning', sim='true', trailer=str(trailer).lower(),
-                                         planner='auto', map='test', planner_param_file='')
+                                         planner='auto', map='test', planner_param_file='', vehicle_profile=VEHICLE)
+    if trailer:
+        with pytest.raises(RuntimeError, match='profile-based trailer'):
+            module._setup(context)
+        return
     nodes = [a for a in module._setup(context) if isinstance(a, Node)]
     assert len(nodes) == 1
     assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == package

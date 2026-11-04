@@ -15,7 +15,9 @@ from agilex_bringup.vehicle_runtime import resolve_runtime
 
 @pytest.fixture
 def differential():
-    return load_profile(ROOT / "config/vehicles/diff_drive_robot.json")
+    profile = load_profile(ROOT / "config/vehicles/diff_drive_robot.json")
+    profile["sensors"] = []  # exercise the supported base-only configuration
+    return profile
 
 
 def test_manual_plan_needs_base_and_gamepad_without_map_or_steering(differential):
@@ -25,7 +27,7 @@ def test_manual_plan_needs_base_and_gamepad_without_map_or_steering(differential
     assert plan.components == ("base", "joy", "visualization")
     assert not plan.restart_on_engage
     assert not {node.package for node in plan.nodes} & {"agilex_vehicle", "agilex_sim"}
-    assert plan.operations == ("manual",)
+    assert plan.operations == ("manual", "autonomy")
 
 
 def test_sensors_compose_with_base_and_use_configured_frames(differential):
@@ -52,11 +54,15 @@ def test_manual_profile_launches_left_stick_drive_and_preserves_custom_mapping(d
         assert control.parameters["steering_axis"] == parameters.get("steering_axis", 0)
 
 
-def test_unsupported_autonomy_and_simulation_are_explained(differential):
+def test_differential_autonomy_and_simulation_have_pose_feedback(differential):
     plan = resolve_runtime(differential, mode="robot", operation="autonomy")
-    with pytest.raises(RuntimeError, match="autonomy"):
-        plan.require_supported()
-    assert resolve_runtime(differential, mode="simulation").problem
+    plan.require_supported()
+    assert plan.feedback == ("Base", "Gamepad", "Pose")
+    assert next(node for node in plan.nodes if node.component == "localization").package == "differential_drive"
+    simulation = resolve_runtime(differential, mode="simulation")
+    simulation.require_supported()
+    assert simulation.feedback == ("Pose",)
+    assert simulation.components == ("sim", "visualization")
     assert resolve_runtime(differential, mode="robot", operation="manual").mapping_problem
 
 

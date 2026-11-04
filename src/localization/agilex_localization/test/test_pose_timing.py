@@ -14,7 +14,6 @@ pytest.importorskip("rclpy")
 from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
 import rclpy
 from agilex_msgs.msg import VelocityReport
 from nav_msgs.msg import Odometry
@@ -43,7 +42,7 @@ def test_pose_stays_fresh_during_scan_matching(tmp_path):
     source = Node("localization_timing_source", context=context)
     executor = SingleThreadedExecutor(context=context)
     executor.add_node(source)
-    cloud_pub = source.create_publisher(PointCloud2, "/rslidar_points", qos_profile_sensor_data)
+    cloud_pub = source.create_publisher(PointCloud2, "/rslidar_points", 1)
     imu_pub = source.create_publisher(Imu, "/sensing/imu/imu_data", 10)
     velocity_pub = source.create_publisher(VelocityReport, "/vehicle/status/velocity_status", 10)
     arrivals = []

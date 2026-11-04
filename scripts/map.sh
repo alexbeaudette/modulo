@@ -41,7 +41,7 @@ case "${1:-}" in
   *)
     echo "Usage: $0 record <new-map-name> [--trailer] [--config path]"
     echo "Usage: $0 inspect <bag>"
-    echo "       $0 create <bag> <new-map-name> [--topic /points] [--trailer] [--max-scans N] [--config path]"
+    echo "       $0 create <bag> <new-map-name> [--topic /points] [--trailer] [--max-scans N] [--config path] [--vehicle-profile corrected.json]"
     echo "       $0 preview <map-folder> [--rviz]"
     [[ ${1:-} == --help ]] || exit 2 ;;
 esac

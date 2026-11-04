@@ -11,6 +11,7 @@ from . import theme
 from .qt import QtCore, QtWidgets, Signal
 from .vehicle_preview import VehiclePreview
 from .connection_editor import ConnectionEditor
+from .appearance_editor import AppearanceEditor
 
 GEOMETRY = {
     "length": "Body length", "width": "Body width", "height": "Body height",
@@ -32,8 +33,8 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("Vehicle Builder")
         self.resize(1360, 930)
-        self.path, self.dirty, self.loading = path, False, True
-        self.profile = load_profile(path)
+        self.path, self.dirty, self.loading = path or None, False, True
+        self.profile = load_profile(path) if path else new_profile()
         central = QtWidgets.QWidget()
         central.setObjectName("VehicleBuilder")
         central.setAttribute(QtCore.Qt.WA_StyledBackground)
@@ -132,7 +133,7 @@ class VehicleBuilder(QtWidgets.QMainWindow):
                 self.field_rows[group, key] = (field_label, spin)
                 form.addRow(field_label, spin)
             if group == 'limits':
-                note = QtWidgets.QLabel("The first simulator/controller adapter uses the smaller forward/reverse speed cap in both directions. Acceleration configures planning and control; simulation retains its first-order speed response.")
+                note = QtWidgets.QLabel("Geometry and limits apply automatically to compatible planners and controllers. Ackermann uses separate forward/reverse speeds and steering limits. Differential uses forward speed, yaw rate and acceleration.")
                 note.setWordWrap(True)
                 note.setObjectName("muted")
                 form.addRow(note)
@@ -160,12 +161,23 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         self.hardware = ConnectionEditor()
         self.hardware.changed.connect(self._hardware_changed)
         form.addRow(self.hardware)
-        note = QtWidgets.QLabel("Choose an installed driver adapter. ESP32 differential bases support manual driving in Robot mode. Wheel command limits use RPM; verify geometry before future localization/autonomy.")
+        note = QtWidgets.QLabel("ESP32 bases support manual and autonomous driving. Autonomous commands use physical wheel RPM; swap/sign settings map these to the firmware. Encoder signs affect wheel odometry. Body/wheel dimensions are editable in Geometry.")
         note.setObjectName("muted")
         note.setWordWrap(True)
         form.addRow(note)
         self.tabs.addTab(page, "I/O")
+        page, form = self._form_page("APPEARANCE", "Body and wheel visuals for this saved profile.")
+        self.appearance_editor = AppearanceEditor()
+        self.appearance_editor.changed.connect(self._appearance_changed)
+        form.addRow(self.appearance_editor)
+        self.tabs.addTab(page, "Appearance")
         self._populate()
+
+    def _appearance_changed(self, value):
+        if not self.loading:
+            self.profile["appearance"] = deepcopy(value)
+            self.dirty = True
+            self._refresh()
 
     def _hardware_changed(self):
         if not self.loading:
@@ -276,7 +288,7 @@ class VehicleBuilder(QtWidgets.QMainWindow):
             self.sensor_fields[axis] = spin
             form.addRow(axis.title(), spin)
         layout.addWidget(self.sensor_editor)
-        hint = QtWidgets.QLabel("Positions are relative to base_link: x forward, y left, z up. Rotations use degrees. Connected Airy and WT905 sensors run with supported manual bases. Choose Not connected for placement only.")
+        hint = QtWidgets.QLabel("Positions are relative to base_link on the floor below the reference axle: x forward, y left, z height above the floor. Rotations use degrees. Connected Airy and WT905 sensors run with supported ESP32 bases. Choose Not connected for placement only.")
         hint.setWordWrap(True)
         hint.setObjectName("muted")
         layout.addWidget(hint)
@@ -290,6 +302,7 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         self.axles.setMinimum(1 if self.profile['kinematics'] == 'differential' else 2)
         self.axles.setValue(self.profile['running_gear']['axle_count'])
         self.hardware.set_value(self.profile['hardware'])
+        self.appearance_editor.set_value(self.profile.get('appearance'), self.profile)
         self.hitch_enabled.setChecked(self.profile['hitch']['enabled'])
         for (group, key), spin in self.fields.items():
             spin.setValue(self.profile[group][key])
@@ -334,6 +347,7 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         self._refresh()
 
     def _refresh(self):
+        self.appearance_editor.update_profile(self.profile)
         for key in ('offset', 'height'):
             self.fields['hitch', key].setEnabled(self.profile['hitch']['enabled'])
         differential = self.profile['kinematics'] == 'differential'
@@ -361,22 +375,21 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         hardware = resolve_runtime(self.profile, mode="robot", trailer=False,
                                    operation="manual" if differential else "autonomy")
         self.stack.setText(f"Motion model: {model}\n\n"
-                           f"Simulation: {simulation.problem or 'Supported · Hybrid A* + truck MPC/LQR'}\n\n"
-                           f"Robot: {hardware.problem or ('Supported · manual gamepad driving' if differential else 'Supported · Hunter CAN + truck MPC/LQR')}\n\n"
+                           f"Simulation: {simulation.problem or ('Supported · geometric/A* + Pure Pursuit' if differential else 'Supported · Hybrid A* + truck MPC/LQR')}\n\n"
+                           f"Robot: {hardware.problem or ('Supported · manual driving / wheel-odometry autonomy' if differential else 'Supported · Hunter CAN + truck MPC/LQR')}\n\n"
                            f"Mapping: {hardware.mapping_problem or 'Supported'}\n\n"
                            "Start checks installed packages and device access. Live readiness appears in the app.\n"
-                           "Custom trailers and differential autonomy are placeholders.")
+                           "Custom trailers and four-wheel steering remain unavailable.")
         try:
             validate(self.profile)
-            message = ("Built-in Hunter template · Save creates a new profile." if self.path == '' else
-                       "New independent vehicle profile" if self.path is None else "Profile ready · " + self.profile["name"])
+            message = "New independent vehicle profile" if self.path is None else "Profile ready · " + self.profile["name"]
             if self.profile.get('geometry_verified') is False:
-                message += " · Geometry is an unmeasured template; manual driving uses the I/O RPM cap"
+                message += " · Estimated geometry; edit body and wheel measurements in Geometry"
             self.notice.setText(message + (" · Unsaved changes" if self.dirty else ""))
         except ValueError as error:
             self.notice.setText(str(error))
-        self.save_state.setText("Unsaved changes" if self.dirty else "Built-in template" if self.path == '' else "Saved")
-        self.save_state.setProperty("tone", "warn" if self.dirty else "accent" if self.path == '' else "good")
+        self.save_state.setText("Unsaved changes" if self.dirty or self.path is None else "Saved")
+        self.save_state.setProperty("tone", "warn" if self.dirty or self.path is None else "good")
         self.save_state.style().unpolish(self.save_state)
         self.save_state.style().polish(self.save_state)
         self.preview.profile = self.profile

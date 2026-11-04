@@ -33,6 +33,24 @@ def test_floor_truck_and_far_points_are_removed():
     assert kept.tolist() == [[1.5, 0.0, 0.5]]
 
 
+def test_recorded_ground_plane_and_front_clamp_echoes_preserve_nearby_obstacles():
+    rig = RigGeometry(truck_wheelbase=0., truck_front_overhang=.38,
+                      truck_rear_overhang=.24, truck_width=.39)
+    plane = (-.02199931, -.00720368, .99973206, .01511978)
+    boxes = ((.395, .435, -.32, -.235, .075, .215),
+             (.395, .435, .235, .32, .075, .215))
+    points = np.array([
+        [4., 0., .11],       # distant floor appears above the old z cutoff
+        [.419, .26, .16],   # persistent right/front fixture echo
+        [.41, -.26, .11],   # persistent left/front fixture echo
+        [.46, .25, .16],    # real obstacle a few cm farther forward
+        [1., 0., .20],      # another low, real obstacle
+    ])
+    result = obstacle_points(points, rig, CONFIG, None,
+                             ground_plane=plane, self_return_boxes=boxes)
+    np.testing.assert_allclose(result, points[3:])
+
+
 def test_trailer_is_removed_within_the_hitch_tolerance():
     measured = radians(20.0)
     for actual in (20.0, 15.0, 25.5):              # estimate lagging or leading by up to the tolerance

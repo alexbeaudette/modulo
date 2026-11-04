@@ -21,10 +21,11 @@ stopping processes and explicitly sends a final zero command before closing USB.
 
 The preset's geometry is an unmeasured template. Manual control uses its
 **I/O RPM ceiling**, initially 150 RPM, independently of the physical speed
-limits reserved for calibrated motion adapters. Metric speed, pose, automatic
-collision stopping, differential simulation and autonomous goals are not
-provided by this manual adapter. The app displays actual wheel positions and
-requested RPM. It does not synthesize steering or odometry feedback.
+limits used by the metric motion adapter. The manual adapter displays actual
+wheel positions and requested RPM, without synthesizing steering or odometry.
+The separate `differential_drive` package supplies measured wheel odometry for
+autonomous sessions; [differential driving](../../../docs/differential.md)
+describes its estimates, calibration settings, simulator and Pure Pursuit.
 
 ## Controls
 
@@ -104,8 +105,11 @@ bumpers require releasing both bumpers before enabling motion again.
 An inhibited autonomous input also discards cached ROS commands.
 
 The typed RPM input is `/vehicle/rpm_command` (`agilex_msgs/msg/WheelRpm`,
-`left_rpm`, `right_rpm`), with a 300 ms timeout. It is reserved for a future
-supported autonomous/external-control operation. Standalone diagnostics can
+`left_rpm`, `right_rpm`), with a 300 ms timeout. These are physical left/right,
+forward-positive RPM. The selector's configurable swap/command signs translate
+them to the ESP32 wire labels; manual stick mixing is unchanged. Autonomous
+sessions permit this input after Engage while the ROS bumper is held.
+Standalone diagnostics can
 explicitly set `require_session:=false`; the app always requires its heartbeat.
 
 ## Verification

@@ -52,6 +52,7 @@ class BaseLqrNode(Node):
         self.input_timeout_s = float(self.p("input_timeout_s"))
         self.max_steer_rad = float(self.p("max_steer_rad"))
         self.max_speed_mps = float(self.p("max_speed_mps"))
+        self.max_reverse_speed_mps = float(self.declare_parameter("max_reverse_speed_mps", self.max_speed_mps).value)
         self.jump_m = float(self.p("localization_jump_m"))
         self.jump_rad = float(self.p("localization_jump_rad"))
         if (
@@ -113,6 +114,7 @@ class BaseLqrNode(Node):
             wheelbase=float(self.p("wheel_base")),
             dt=self.control_period_s,
             max_speed=self.max_speed_mps,
+            max_reverse_speed=self.max_reverse_speed_mps,
             max_steering=self.max_steer_rad,
             max_steering_rate=float(self.p("max_steer_rate_rad_s")),
             max_acceleration=float(self.p("max_acceleration_mps2")),
@@ -266,7 +268,7 @@ class BaseLqrNode(Node):
             measured = 0.0
         speed, steer = command if command is not None else (0.0, measured)
         msg.longitudinal.velocity = float(
-            np.clip(speed, -self.max_speed_mps, self.max_speed_mps)
+            np.clip(speed, -self.max_reverse_speed_mps, self.max_speed_mps)
         )
         msg.lateral.steering_tire_angle = float(
             np.clip(steer, -self.max_steer_rad, self.max_steer_rad)

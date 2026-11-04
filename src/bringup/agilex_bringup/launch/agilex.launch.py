@@ -1,38 +1,20 @@
-"""The whole stack in one launch.
+"""Profile-driven robot bringup, with independently runnable components.
 
-    ros2 launch agilex_bringup agilex.launch.py                      # real robot, trailer, V5 planner
-    ros2 launch agilex_bringup agilex.launch.py sim:=true            # simulator instead of the robot
-    ros2 launch agilex_bringup agilex.launch.py trailer:=false planner:=straight_line_planner
+Every vehicle/sensor/motion launch requires vehicle_profile:=/path/to/vehicle.json.
+Geometry, mounting transforms, limits and device connections come from that saved
+profile. An empty profile never selects hardware or a vehicle model. The rviz
+component opens only a viewer and can run before a profile has been selected.
 
-Arguments (all optional):
-    sim           false | true      true: agilex_sim replaces the vehicle, sensors and localization
-    trailer       true  | false     trailer attached, including hitch-angle estimator
-    controller    auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr
-                  must match trailer setting; auto retains the MPC defaults
-    planner       auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner
-                  auto: V5 with trailer, Hybrid A* without trailer
-    map           map folder name under maps/, or an absolute path
-    localization  scan_matching | dead_reckoning     (real robot only)
-    rviz_rendering auto | hardware | software   auto: the computer's own OpenGL driver
-    rviz          true | false
-    joy           false | true      start joy_node for the vehicle node's joystick deadman
-    can_interface can0              (real robot only)
-    imu_port      /dev/ttyUSB0      (real robot only)
-    planner_param_file              override the planner's parameter file
-    use_sim_time  false | true      replaying a bag with `ros2 bag play --clock`
-    component     all | tf | can | imu | lidar | localization | planning | control |
-                  hitch | visualization | sim | joy    one subsystem at a time
-                  rviz: only the RViz window (the GUI keeps it open across sessions)
-    receive_only  false | true      true: CAN telemetry only, including shutdown
-
-Every node gets single-threaded BLAS: multithreaded OpenBLAS made the MPC's
-small matrix products ~17x slower (see the truck-trailer MPC launch notes), and
-it must be set in the process environment, before numpy loads.
+sim:=true replaces hardware with the compatible kinematic simulator. operation
+is auto, manual or autonomy; available operations depend on registered adapters.
+component:=all starts the selected runtime; app sessions supervise its individual
+components and start planning/control only after Engage.
 """
 
 from __future__ import annotations
 
 import os
+from math import isfinite
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -42,16 +24,6 @@ from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
-
-PLANNERS = ("truck_hybrid_astar", "v5_planner", "planner", "straight_line_planner")
-
-# Sensor mounting relative to base_link (truck rear-axle centre on the ground),
-# from the Electrans sensor-kit calibration.
-STATIC_TRANSFORMS = {
-    "lidar": (0.82, 0.0, 0.305, 0.0, 0.0, 0.0),
-    "imu_link": (0.0, 0.0, 0.15, 0.0, 0.0, 0.0),
-}
-
 
 def _share(package: str, *parts: str) -> str:
     return str(Path(get_package_share_directory(package), *parts))
@@ -81,20 +53,54 @@ def _resolve_map(name: str) -> Path:
     return map_dir
 
 
-def _map_localization_mode(map_dir: Path) -> str:
-    """'2d' or '3d' from the map's map_metadata.yaml (default 3d)."""
+def _map_localization_parameters(map_dir: Path) -> dict:
+    """Match the scan crop to the selected map's retained wall heights."""
     metadata = map_dir / "map_metadata.yaml"
+    data = {}
     if metadata.is_file():
         import yaml
 
-        mode = (yaml.safe_load(metadata.read_text()) or {}).get("localization_mode", "3d")
-        return str(mode).lower()
-    return "3d"
+        data = yaml.safe_load(metadata.read_text()) or {}
+    mode = str(data.get("localization_mode", "3d")).lower()
+    parameters = dict(LOCALIZATION_PROFILES.get(mode, {}))
+    band = (data.get("parking") or {}).get("wall_band_m")
+    if mode == "2d" and band is not None:
+        try:
+            if not isinstance(band, (list, tuple)) or len(band) != 2:
+                raise ValueError
+            low, high = map(float, band)
+            if not (isfinite(low) and isfinite(high) and low < high):
+                raise ValueError
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"{metadata}: parking.wall_band_m must be two finite increasing heights") from exc
+        # Planar localization holds base_link at map z=0; the generated map's
+        # absolute wall heights therefore also describe the base-frame crop.
+        parameters.update(scan_min_z_m=low, scan_max_z_m=high)
+    return parameters
+
+
+def _check_lidar_projection(map_dir: Path, profile: dict) -> None:
+    """Prevent matching corrected live Airy clouds against an old projection."""
+    lidar = next((sensor for sensor in profile["sensors"] if sensor["type"] == "airy"), None)
+    if lidar is None:
+        return
+    expected = lidar.get("lidar_projection_version", "legacy_airy_horizontal")
+    metadata = map_dir / "map_metadata.yaml"
+    import yaml
+
+    data = yaml.safe_load(metadata.read_text()) or {} if metadata.is_file() else {}
+    recorded = data.get("lidar_projection_version", "legacy_airy_horizontal")
+    if recorded != expected:
+        raise RuntimeError(
+            f"{map_dir} uses Airy projection {recorded}; this robot uses {expected}. "
+            "Select the map rebuilt with the corrected Airy calibration."
+        )
 
 
 # Scan matching settings per map type. The lab maps are a walls-only slab
 # (floor and ceiling removed), so scans are cut to the wall band and the pose
-# is matched in x, y, yaw only. The 3D map keeps the ground and its ramps.
+# is matched in x, y, yaw only. Generated maps supply their exact wall band;
+# 0..2 m is the legacy lab-map fallback. The 3D map keeps ground and ramps.
 LOCALIZATION_PROFILES = {
     "2d": {"planar_mode": True, "scan_min_z_m": 0.0, "scan_max_z_m": 2.0},
     "3d": {},
@@ -103,15 +109,6 @@ LOCALIZATION_PROFILES = {
 
 COMPONENTS = ("all", "tf", "can", "base", "imu", "lidar", "localization", "planning",
               "control", "hitch", "visualization", "sim", "joy", "rviz")
-
-
-def _robot_description(trailer: bool, static: bool = False) -> str:
-    """agilex_description's model; static fixes every joint (goal preview)."""
-    import xacro
-
-    path = _share("agilex_description", "urdf", "agilex.urdf.xacro")
-    mappings = {"trailer": str(trailer).lower(), "static": str(static).lower()}
-    return xacro.process_file(path, mappings=mappings).toxml()
 
 
 def _rviz_environment(rendering="auto"):
@@ -155,101 +152,76 @@ def _setup(context) -> list:
     component = arg("component")
     if component not in COMPONENTS:
         raise RuntimeError(f"unknown component {component}; choose {', '.join(COMPONENTS)}")
+    if component == "rviz":
+        return _supervise([Node(package="rviz2", executable="rviz2", name="rviz2",
+            additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto")),
+            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")])])
     sim, trailer = flag("sim"), flag("trailer")
     profile_path = context.launch_configurations.get("vehicle_profile", "")
-    profile, overrides = None, {}
-    if profile_path:
-        from agilex_bringup.vehicle_profiles import load_profile, parameter_overrides
-        from agilex_bringup.vehicle_runtime import resolve_runtime
-        profile = load_profile(profile_path)
-        operation = context.launch_configurations.get("operation", "auto")
-        if operation == "auto":
-            operation = "manual" if profile["kinematics"] == "differential" else "autonomy"
-        runtime = resolve_runtime(profile, mode="simulation" if sim else "robot", trailer=trailer, operation=operation)
-        runtime.require_supported()
-        if operation == "manual":
-            return _manual_actions(profile, runtime, component)
-        overrides = parameter_overrides(profile)
+    if not profile_path:
+        raise RuntimeError("Select a saved vehicle profile (vehicle_profile:=/path/to/vehicle.json)")
+    from agilex_bringup.vehicle_profiles import load_profile, parameter_overrides, robot_description
+    from agilex_bringup.vehicle_runtime import resolve_runtime
+    profile = load_profile(profile_path)
+    operation = context.launch_configurations.get("operation", "auto")
+    if operation == "auto":
+        operation = "manual" if profile["kinematics"] == "differential" and not sim else "autonomy"
+    runtime = resolve_runtime(profile, mode="simulation" if sim else "robot", trailer=trailer, operation=operation)
+    runtime.require_supported()
+    if operation == "manual":
+        return _manual_actions(profile, runtime, component)
+    if profile["kinematics"] == "differential":
+        return _differential_actions(context, profile, runtime, component, sim)
+    overrides = parameter_overrides(profile)
     selected = lambda name: component in ("all", name)
     actions = []
     map_dir = None
     if component in ("all", "localization", "planning", "visualization"):
         map_dir = _resolve_map(arg("map"))
-    from agilex_bringup.vehicle_runtime import adapter_id
-    hunter_profile = bool(profile and profile["kinematics"] == "ackermann" and
-                          adapter_id(profile.get("hardware", {})) == "hunter_can")
-    if selected("tf") and hunter_profile:
-        from agilex_bringup.vehicle_profiles import robot_description
+    if selected("tf"):
         actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
                             name="robot_state_publisher",
                             parameters=[{"robot_description": robot_description(profile)}]))
-    if selected("tf") and not profile:
-        for child, (x, y, z, roll, pitch, yaw) in STATIC_TRANSFORMS.items():
-            actions.append(Node(
-                package="tf2_ros", executable="static_transform_publisher", name=f"tf_base_link_{child}",
-                arguments=["--x", str(x), "--y", str(y), "--z", str(z), "--roll", str(roll),
-                           "--pitch", str(pitch), "--yaw", str(yaw),
-                           "--frame-id", "base_link", "--child-frame-id", child],
-            ))
     planner = context.launch_configurations.get("planner", "auto")
     if planner == "auto":
-        planner = "v5_planner" if trailer else "truck_hybrid_astar"
-    if planner not in PLANNERS:
-        raise RuntimeError(f"unknown planner {planner}")
-    if planner == "truck_hybrid_astar" and trailer:
-        raise RuntimeError("truck_hybrid_astar requires trailer:=false")
-    if profile and planner != "truck_hybrid_astar":
-        raise RuntimeError("Custom Ackermann simulation requires the Hybrid A* planner")
+        planner = "truck_hybrid_astar"
+    if planner != "truck_hybrid_astar":
+        raise RuntimeError("Ackermann profiles require the Hybrid A* planner")
     if selected("planning"):
-        if planner == "v5_planner" and not trailer:
-            raise RuntimeError("v5_planner requires trailer:=true; use truck_hybrid_astar or straight_line_planner")
         osm = map_dir / "lanelet2_map.osm"
-        if planner in ("v5_planner", "truck_hybrid_astar") and not osm.is_file():
+        if not osm.is_file():
             raise RuntimeError(f"{planner} needs reviewed drivable geometry: missing {osm}")
         map_specific = map_dir / f"{planner}.param.yaml"
-        package = "truck_hybrid_astar" if planner == "truck_hybrid_astar" else "planner"
         params = arg("planner_param_file") or (
-            str(map_specific) if map_specific.is_file() else _share(package, "config", f"{planner}.param.yaml")
+            str(map_specific) if map_specific.is_file() else _share(planner, "config", f"{planner}.param.yaml")
         )
-        actions.append(Node(package=package,
-                            executable="truck_hybrid_astar_node" if package != "planner" else planner,
-                            name="planner", output="screen",
-                            parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)},
-                                        *([overrides["planning"]] if profile else [])]))
+        # Explicit namespace makes launch_ros emit node-specific parameter files;
+        # otherwise an older node-specific tuning file can beat profile overrides.
+        actions.append(Node(package=planner, executable="truck_hybrid_astar_node",
+                            name="planner", namespace="/", output="screen",
+                            parameters=[params, {"map_file": str(osm)},
+                                        overrides["planning"]]))
     if selected("control"):
         controller = arg("controller")
-        expected = ("truck_trailer_mpc", "truck_trailer_lqr") if trailer else ("truck_mpc", "truck_lqr")
+        expected = ("truck_mpc", "truck_lqr")
         if controller == "auto":
             controller = expected[0]
-        if profile and controller == "truck_mpc":
-            overrides["control"]["min_acceleration_mps2"] = -profile["limits"]["acceleration"]
         if controller not in expected:
             raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {' or '.join(expected)}")
-        if trailer:
-            actions.append(Node(
-                package=controller, executable=controller,
-                name=controller, namespace=controller, output="screen",
-                parameters=[_share(controller, "config", f"{controller}.param.yaml")],
-            ))
+        if controller == "truck_mpc":
+            overrides["control"]["min_acceleration_mps2"] = -profile["limits"]["acceleration"]
         else:
-            actions.append(Node(package=controller, executable=controller, name=controller,
-                                output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
-                                    {"reference_format": "hybrid_astar" if planner == "truck_hybrid_astar" else "agilex",
-                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory"},
-                                    *([overrides["control"]] if profile else [])]))
+            overrides["control"]["gain_floor_mps"] = min(.05, profile["limits"]["forward_speed"], profile["limits"]["reverse_speed"])
+        actions.append(Node(package=controller, executable=controller, name=controller, namespace="/",
+                            output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
+                                {"reference_format": "hybrid_astar", "reference_trajectory_topic": "/planning/hybrid_astar/trajectory"},
+                                overrides["control"]]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
         actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz",
-                            parameters=[{"trailer": trailer}, *([overrides["viz"]] if profile else [])]))
-        if profile:
-            from agilex_bringup.vehicle_profiles import robot_description
-        description = robot_description(profile) if profile else _robot_description(trailer)
-        goal_description = robot_description(profile, static=True) if profile else _robot_description(trailer, static=True)
-        if not hunter_profile:
-            actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
-                                name="robot_state_publisher",
-                                parameters=[{"robot_description": description}]))
+                            parameters=[{"trailer": trailer}, overrides["viz"]]))
+        goal_description = robot_description(profile, static=True)
         # A static copy under goal/: viz_node places goal/base_link at the goal.
         actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
                             name="goal_state_publisher", namespace="goal",
@@ -265,17 +237,10 @@ def _setup(context) -> list:
             steer_delay = LaunchConfiguration("steer_delay_s", default="").perform(context)
             if steer_delay:
                 sim_overrides["steer_delay_s"] = float(steer_delay)
-            actions.append(Node(package="agilex_sim", executable="sim", name="agilex_sim", output="screen",
+            actions.append(Node(package="agilex_sim", executable="sim", name="agilex_sim", namespace="/", output="screen",
                                 parameters=[_share("agilex_sim", "config", "sim.param.yaml"), sim_overrides]))
         return _supervise(actions)
     if any(selected(name) for name in ("can", "imu", "lidar")):
-        from agilex_bringup.vehicle_profiles import load_profile
-        from agilex_bringup.vehicle_runtime import resolve_runtime
-        hardware_profile = profile or load_profile()
-        if not profile:
-            hardware_profile["hardware"]["endpoint"] = arg("can_interface")
-            next(sensor for sensor in hardware_profile["sensors"] if sensor["type"] == "imu")["connection"]["endpoint"] = arg("imu_port")
-        runtime = resolve_runtime(hardware_profile, mode="robot", trailer=trailer, builtin=not profile)
         for spec in runtime.nodes:
             if selected(spec.component):
                 actions.append(_driver_node(spec, {"receive_only": flag("receive_only")} if spec.component == "can" else {}))
@@ -284,17 +249,17 @@ def _setup(context) -> list:
         actions.append(Node(package="lidar_obstacles", executable="lidar_obstacles", name="lidar_obstacles",
                             output="screen",
                             parameters=[_share("lidar_obstacles", "config", "lidar_obstacles.param.yaml"),
-                                        {"trailer": trailer}]))
+                                        {"trailer": trailer, **overrides["obstacles"]}]))
     if selected("localization"):
         localization = arg("localization")
         if localization not in ("scan_matching", "dead_reckoning"):
             raise RuntimeError("localization must be scan_matching or dead_reckoning")
-        map_mode = _map_localization_mode(map_dir)
         actions.append(Node(package="agilex_localization", executable="localization", name="localization", output="screen",
                             parameters=[_share("agilex_localization", "config", "localization.param.yaml"),
                                         {"map_pcd_path": str(map_dir / "pointcloud_map.pcd"),
                                          "scan_matching_enabled": localization == "scan_matching",
-                                         **LOCALIZATION_PROFILES.get(map_mode, {})}]))
+                                         **overrides["localization"],
+                                         **_map_localization_parameters(map_dir)}]))
     if selected("hitch") and trailer:
         calibration_file = str((_maps_dir().parent if _maps_dir() else Path.cwd()) / "config" / "hitch_calibration.yaml")
         actions.append(Node(package="lidar_hitch_angle", executable="hitchangle_filtered", name="hitch_angle_estimator", output="screen",
@@ -303,6 +268,81 @@ def _setup(context) -> list:
     if selected("joy") and flag("joy"):
         actions.append(Node(package="joy", executable="joy_node", name="joy_node"))
     return _supervise([LogInfo(msg=f"agilex component={component}, sim={sim}, trailer={trailer}")] + actions)
+
+
+def _differential_actions(context, profile, runtime, component, simulation):
+    from agilex_bringup.vehicle_profiles import parameter_overrides, robot_description
+
+    selected = lambda name: component in ("all", name)
+    arg = lambda name: context.launch_configurations.get(name, "")
+    if component not in ("all", "planning", "control", "rviz", *runtime.components):
+        raise RuntimeError(f"{component} is not part of this differential session")
+    if arg("planner") not in ("", "auto", "differential_planner"):
+        raise RuntimeError("Differential autonomy requires differential_planner")
+    if arg("controller") not in ("", "auto", "differential_controller"):
+        raise RuntimeError("Differential autonomy requires differential_controller")
+    overrides = parameter_overrides(profile)
+    sensor_localization = any(spec.name == "localization" for spec in runtime.nodes)
+    needs_map = component in ("all", "planning", "visualization") or (selected("localization") and sensor_localization)
+    map_dir = _resolve_map(arg("map")) if needs_map else None
+    if not simulation and map_dir is not None and component in ("all", "localization", "planning"):
+        _check_lidar_projection(map_dir, profile)
+    actions = []
+    for spec in runtime.nodes:
+        if not selected(spec.component):
+            continue
+        parameters = {}
+        if spec.name == "localization":
+            mode = arg("localization") or "scan_matching"
+            if mode not in ("scan_matching", "dead_reckoning"):
+                raise RuntimeError("localization must be scan_matching or dead_reckoning")
+            matching = spec.parameters["scan_matching_enabled"] and mode == "scan_matching"
+            cloud = map_dir / "pointcloud_map.pcd"
+            if matching and not cloud.is_file():
+                raise RuntimeError(f"LiDAR localization needs {cloud}; record and create a map first")
+            parameters = {**_map_localization_parameters(map_dir),
+                          **overrides["localization"], "map_pcd_path": str(cloud) if matching else "",
+                          "scan_matching_enabled": matching}
+        actions.append(_driver_node(spec, parameters))
+    if selected("planning"):
+        map_file = map_dir / "lanelet2_map.osm"
+        if not map_file.is_file():
+            map_file = map_dir / "map.yaml"
+        if not map_file.is_file():
+            raise RuntimeError(f"Differential planner needs lanelet2_map.osm or map.yaml in {map_dir}")
+        actions.append(Node(package="differential_planner", executable="differential_planner", name="planner",
+                            output="screen", parameters=[*([arg("planner_param_file")] if arg("planner_param_file") else []),
+                                                        {"map_file": str(map_file), **overrides["planning"]}]))
+    if selected("control"):
+        actions.append(Node(package="differential_controller", executable="differential_controller",
+                            name="differential_controller", output="screen", parameters=[{
+                                **overrides["control"], "require_session": not simulation,
+                                "require_lidar": any(node.component == "lidar" for node in runtime.nodes)}]))
+    if selected("lidar") and not simulation and any(node.component == "lidar" for node in runtime.nodes):
+        g = profile["geometry"]
+        actions.append(Node(package="lidar_obstacles", executable="lidar_obstacles", name="lidar_obstacles",
+                            output="screen", parameters=[_share("lidar_obstacles", "config", "lidar_obstacles.param.yaml"), {
+                                "trailer": False, "truck_wheelbase": 0.,
+                                "truck_front_overhang": float(g["length"] - g["rear_overhang"]),
+                                "truck_rear_overhang": float(g["rear_overhang"]),
+                                "truck_width": float(max(g["width"], g["track_width"] + g["wheel_width"])),
+                                **overrides["obstacles"]}]))
+    if selected("visualization"):
+        actions.extend([
+            Node(package="robot_state_publisher", executable="robot_state_publisher", name="robot_state_publisher",
+                 parameters=[{"robot_description": robot_description(profile)}]),
+            Node(package="robot_state_publisher", executable="robot_state_publisher", name="goal_state_publisher",
+                 namespace="goal", parameters=[{"robot_description": robot_description(profile, static=True), "frame_prefix": "goal/"}]),
+            Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
+                 parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]),
+            Node(package="agilex_bringup", executable="viz", name="agilex_viz",
+                 parameters=[{"trailer": False, **overrides["viz"]}]),
+        ])
+    if component == "rviz" or (selected("visualization") and arg("rviz").lower() in ("true", "1", "yes")):
+        actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
+                            additional_env=_rviz_environment(arg("rviz_rendering") or "auto"),
+                            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
+    return _supervise(actions)
 
 
 def _manual_actions(profile, runtime, component):
@@ -332,22 +372,20 @@ def _driver_node(spec, overrides=None):
 
 def generate_launch_description() -> LaunchDescription:
     args = {
-        "vehicle_profile": ("", "vehicle profile JSON path; empty retains built-in Hunter"),
+        "vehicle_profile": ("", "required saved vehicle profile JSON path"),
         "operation": ("auto", "auto | autonomy | manual; supported operations depend on the vehicle"),
         "component": ("all", "all or one independently runnable subsystem"),
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
         "steer_delay_s": ("", "simulator steering dead time in seconds; empty uses sim.param.yaml"),
-        "trailer": ("true", "true: trailer attached; false: truck only"),
-        "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner"),
-        "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr (must match trailer setting)"),
+        "trailer": ("false", "true: requires a compatible profile-based trailer adapter"),
+        "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner | differential_planner"),
+        "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr | differential_controller"),
         "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
         "rviz": ("true", "start RViz"),
         "rviz_rendering": ("auto", "auto | hardware | software; auto keeps the computer's own OpenGL driver"),
         "joy": ("false", "start joy_node for the joystick deadman"),
-        "can_interface": ("can0", "SocketCAN interface of the PCAN-USB adapter"),
-        "imu_port": ("/dev/ttyUSB0", "WT905 serial port"),
         "planner_param_file": ("", "override the planner parameter file"),
         "use_sim_time": ("false", "true when replaying a bag with --clock"),
     }

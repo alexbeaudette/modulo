@@ -89,9 +89,9 @@ def test_hunter_launch_uses_profile_connections_limits_and_sensor_transforms(tmp
         can = by_name["hunter_can"]["parameters"][-1]
         assert can["can_interface"] == "can7" and can["receive_only"] is True
         assert can["max_speed_mps"] == .2
-        imu = by_name["wt905_imu"]["parameters"][-1]
+        imu = by_name["vehicle_imu"]["parameters"][-1]
         assert imu["port"] == "/dev/hunter_imu" and imu["baud"] == 9600
-        assert "config_path" in by_name["rslidar_sdk_node"]["parameters"][-1]
+        assert "config_path" in by_name["vehicle_lidar"]["parameters"][-1]
 
 
 def test_hunter_missing_sensors_and_unsupported_helios_settings_are_explained():
@@ -99,7 +99,7 @@ def test_hunter_missing_sensors_and_unsupported_helios_settings_are_explained():
     profile["sensors"][0]["connection"]["port"] = 1234
     assert "6699/7788" in resolve_runtime(profile, mode="robot").problem
     profile["sensors"] = []
-    assert "requires Helios" in resolve_runtime(profile, mode="robot").problem
+    assert "requires configured LiDAR and IMU" in resolve_runtime(profile, mode="robot").problem
 
 
 def test_hunter_profile_roundtrips_through_vehicle_builder(tmp_path, monkeypatch):

@@ -47,6 +47,7 @@ class HunterCanNode(Node):
         self.declare_parameter("wheel_base", 0.65)
         self.declare_parameter("steering_reference_wheelbase", 0.65)
         self.declare_parameter("max_speed_mps", 0.5)
+        self.declare_parameter("max_reverse_speed_mps", self.get_parameter("max_speed_mps").value)
         self.declare_parameter("max_steer_raw", 640)
         # Joystick (sensor_msgs/Joy from joy_node). Indices follow the Xbox
         # layout that joy_node reports for most USB pads.
@@ -68,6 +69,7 @@ class HunterCanNode(Node):
             wheel_base=float(p("wheel_base")),
             steering_reference_wheelbase=float(p("steering_reference_wheelbase")),
             max_speed_mps=float(p("max_speed_mps")),
+            max_reverse_speed_mps=float(p("max_reverse_speed_mps")),
             max_steer_raw=int(p("max_steer_raw")),
         )
         self.interface = str(p("can_interface"))

@@ -60,13 +60,14 @@ class TruckMpcNode(Node):
         self.wheel_base = float(p("wheel_base"))
         self.max_steer_rad = float(p("max_steer_rad"))
         self.max_speed_mps = float(p("max_speed_mps"))
+        self.max_reverse_speed_mps = float(self.declare_parameter("max_reverse_speed_mps", self.max_speed_mps).value)
         self.input_timeout_s = float(p("input_timeout_s"))
         self.control_period_s = float(p("control_period_s"))
         self.jump_m = float(p("localization_jump_m"))
         self.jump_rad = float(p("localization_jump_rad"))
         self.follower = PathFollower(MPCConfig(
             wheelbase=self.wheel_base, dt=self.control_period_s, horizon=int(p("horizon")),
-            min_speed=-self.max_speed_mps, max_speed=self.max_speed_mps,
+            min_speed=-self.max_reverse_speed_mps, max_speed=self.max_speed_mps,
             min_acceleration=float(p("min_acceleration_mps2")),
             max_acceleration=float(p("max_acceleration_mps2")),
             max_steering=self.max_steer_rad, max_steering_rate=float(p("max_steer_rate_rad_s")),
@@ -242,7 +243,7 @@ class TruckMpcNode(Node):
                 measured if np.isfinite(measured) else 0.0, -self.max_steer_rad, self.max_steer_rad))
         else:
             velocity, steering = command
-            msg.longitudinal.velocity = float(np.clip(velocity, -self.max_speed_mps, self.max_speed_mps))
+            msg.longitudinal.velocity = float(np.clip(velocity, -self.max_reverse_speed_mps, self.max_speed_mps))
             msg.lateral.steering_tire_angle = float(
                 np.clip(steering, -self.max_steer_rad, self.max_steer_rad)
             )

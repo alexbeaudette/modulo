@@ -60,6 +60,7 @@ class VizNode(Node):
         super().__init__("agilex_viz")
         defaults = {
             "trailer": True,
+            "kinematics": "ackermann",
             "trailer_state_timeout_s": 1.0,
             # Hunter model (agilex_description), base_link at the rear-axle centre.
             "wheelbase": 0.65,
@@ -97,6 +98,7 @@ class VizNode(Node):
         self._marker_pub = self.create_publisher(MarkerArray, "/viz/vehicle", 1)
         self._path_pub = self.create_publisher(Path, "/viz/truck_reference", latched)
         self.create_subscription(Path, "/planning/hybrid_astar/path", self._path_pub.publish, latched)
+        self.create_subscription(Path, "/planning/differential/path", self._path_pub.publish, latched)
         self._tf = TransformBroadcaster(self)
         self._steering = 0.0
         self._hitch: float | None = None
@@ -144,6 +146,9 @@ class VizNode(Node):
         self._last_stamp_s = stamp_s
         wheelbase, track = float(p["wheelbase"]), float(p["track_width"])
         speeds = wheel_speeds(float(msg.twist.twist.linear.x), self._steering, wheelbase, track)
+        if p["kinematics"] == "differential":
+            speed, yaw_rate = float(msg.twist.twist.linear.x), float(msg.twist.twist.angular.z)
+            speeds = (speed - track * yaw_rate / 2, speed + track * yaw_rate / 2, 0., 0.)
         self._spin = [math.remainder(angle + speed * dt / float(p["wheel_radius"]), math.tau)
                       for angle, speed in zip(self._spin, speeds)]
 

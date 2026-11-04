@@ -44,6 +44,13 @@ class ModelParams:
     speed_time_constant_s: float = 0.1
     max_speed: float = 0.5  # m/s, the chassis cap
     command_timeout_s: float = 0.3
+    max_reverse_speed: float | None = None
+
+    def __post_init__(self):
+        if self.max_reverse_speed is None:
+            self.max_reverse_speed = self.max_speed
+        if any(not isfinite(v) or v <= 0 for v in (self.max_speed, self.max_reverse_speed)):
+            raise ValueError("Speed limits must be finite and positive")
 
 
 @dataclass
@@ -98,7 +105,7 @@ class TruckTrailerModel:
     def command(self, speed: float, steer: float, now_s: float | None = None) -> None:
         """Latch a command. ``now_s`` defaults to the model's own clock."""
         t = self.time_s if now_s is None else now_s
-        self._speed_target = _clamp(speed, self.params.max_speed)
+        self._speed_target = max(-self.params.max_reverse_speed, min(self.params.max_speed, speed))
         self._steer_queue.append((t, _clamp(steer, self.params.max_steer)))
         self._last_command_s = t
 

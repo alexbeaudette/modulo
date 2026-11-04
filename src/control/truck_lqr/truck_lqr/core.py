@@ -20,13 +20,16 @@ class Limits:
     max_steering_rate: float = 1.18
     max_acceleration: float = 0.5
     gain_floor: float = 0.05
+    max_reverse_speed: float | None = None
 
     def __post_init__(self):
+        if self.max_reverse_speed is None:
+            object.__setattr__(self, "max_reverse_speed", self.max_speed)
         if not np.isfinite(list(vars(self).values())).all() or any(
             value <= 0 for value in vars(self).values()
         ):
             raise ValueError("all controller limits must be finite and positive")
-        if self.max_steering >= np.pi / 2 or self.gain_floor > self.max_speed:
+        if self.max_steering >= np.pi / 2 or self.gain_floor > min(self.max_speed, self.max_reverse_speed):
             raise ValueError("invalid steering limit or gain scheduling floor")
 
 

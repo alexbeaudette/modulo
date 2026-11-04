@@ -31,6 +31,14 @@ def test_speed_cap_is_half_metre_per_second():
     assert struct.unpack(">h", payload[:2])[0] == -CAL.max_speed_raw
 
 
+def test_directional_speed_limits_preserve_the_faster_direction():
+    for forward, reverse in ((.8, .2), (.2, .8)):
+        cal = hp.Calibration(max_speed_mps=forward, max_reverse_speed_mps=reverse)
+        for command, expected in ((3., forward), (-3., -reverse)):
+            speed, _ = hp.decode_motion_state(hp.encode_motion_command(command, 0., cal), cal)
+            assert math.isclose(speed, expected, abs_tol=.002)
+
+
 def test_non_finite_command_is_a_stop():
     payload = hp.encode_motion_command(float("nan"), float("inf"), CAL)
     assert payload == bytes(8)

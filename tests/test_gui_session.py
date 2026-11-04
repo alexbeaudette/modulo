@@ -9,8 +9,37 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/bringup/agilex_bringup"))
 import agilex_bringup.session as session_module
-from agilex_bringup.session import RECORD_TOPICS, MapMaker, SensorCheck, Session, SessionConfig, bring_up_can, \
+from agilex_bringup.session import RECORD_TOPICS, MapMaker, RuntimeSensorCheck, Session, SessionConfig, bring_up_can, \
     controller_options, mapping_bags, planner_options
+
+
+from dataclasses import dataclass, replace
+
+
+@dataclass(frozen=True)
+class SupervisorConfig(SessionConfig):
+    """Explicit saved-profile fixture plus a synthetic trailer/mapping adapter.
+
+    Lifecycle/watchdog tests exercise supervisor capabilities independently of
+    the hardware adapters packaged in this branch. Production starts unselected.
+    """
+    vehicle_profile: str = str(ROOT / "config/vehicles/agilex_hunter_2.json")
+    trailer: bool = True
+    planner: str = "v5_planner"
+
+    def __post_init__(self):
+        if not self.trailer and self.planner == "planner":
+            object.__setattr__(self, "planner", "truck_hybrid_astar")
+        super().__post_init__()
+
+    def runtime_for_profile(self, profile):
+        return replace(super().runtime_for_profile(profile), problem="", mapping_problem="")
+
+
+@pytest.fixture(autouse=True)
+def no_physical_devices(monkeypatch):
+    monkeypatch.setattr(session_module, "bring_up_can", lambda *_: None)
+    monkeypatch.setattr(session_module.os, "access", lambda *_: True)
 
 
 class Process:
@@ -39,24 +68,24 @@ class FakeSession(Session):
 @pytest.mark.parametrize("trailer,planner,controller", [
     (True, "v5_planner", "truck_trailer_mpc"), (False, "planner", "truck_mpc")])
 def test_configuration_switches_controller_and_rejects_incompatible_planner(trailer, planner, controller):
-    config = SessionConfig(trailer=trailer, planner=planner)
+    config = SupervisorConfig(trailer=trailer, planner=planner)
     assert config.controller == controller
     assert f"controller:={controller}" in config.arguments("control")
     with pytest.raises(ValueError, match="trailer"):
-        SessionConfig(trailer=False)
+        SupervisorConfig(trailer=False)
     with pytest.raises(ValueError, match="simulation-only"):
-        SessionConfig(mode="robot", planner="straight_line_planner")
+        SupervisorConfig(mode="robot", planner="straight_line_planner")
 
 
 def test_simulation_observes_before_running_and_stops_controller_first(tmp_path):
     session = FakeSession(tmp_path)
-    session.start(SessionConfig())
+    session.start(SupervisorConfig())
     assert set(session.processes) == {"tf", "sim", "visualization"}
     assert not session.motion
     session.run()
     assert set(session.processes) == {"tf", "sim", "visualization", "planning", "control"}
     with pytest.raises(RuntimeError, match="Stop"):
-        session.start(SessionConfig(trailer=False, planner="planner"))
+        session.start(SupervisorConfig(trailer=False, planner="planner"))
     session.events.clear()
     session.stop_motion()
     assert session.events[:2] == [("stop", "control"), ("stop", "planning")]
@@ -65,10 +94,29 @@ def test_simulation_observes_before_running_and_stops_controller_first(tmp_path)
     assert not session.processes
 
 
+@pytest.mark.parametrize("stream", ["stderr", "stdout"])
+def test_failed_preflight_preserves_full_error_in_session_log(tmp_path, monkeypatch, stream):
+    error = ("Launch preflight failed: /maps/generated/old_map uses Airy projection legacy_airy_horizontal; "
+             "this robot uses sdk_horizontal_0.01deg.\nSelect the rebuilt map.")
+    results = iter([SimpleNamespace(returncode=0, stdout="", stderr=""),
+                    SimpleNamespace(returncode=1, **{stream: error + "\n",
+                                                    "stdout" if stream == "stderr" else "stderr": ""})])
+    monkeypatch.setattr(session_module.subprocess, "run", lambda *a, **kw: next(results))
+    session = Session(tmp_path)
+    session.config = SupervisorConfig()
+    session.log_dir = tmp_path
+    with pytest.raises(RuntimeError) as failure:
+        session._preflight(("tf", "localization", "visualization"))
+    assert str(failure.value) == "localization: " + error
+    assert (tmp_path / "preflight.log").read_text() == (
+        "[tf] exit code 0\n[localization] exit code 1\n" + error + "\n")
+    assert not session.processes
+
+
 def test_robot_observation_is_receive_only_and_stop_restores_passive_can(tmp_path):
     session = FakeSession(tmp_path)
     # Avoid hardware checks; exercise the mode transition itself.
-    session.config = SessionConfig(mode="robot")
+    session.config = SupervisorConfig(mode="robot")
     session.log_dir = tmp_path
     for name in session.config.observation_components:
         session._launch(name)
@@ -84,7 +132,7 @@ def test_robot_observation_is_receive_only_and_stop_restores_passive_can(tmp_pat
 
 def test_robot_waits_for_restarted_can_before_launching_motion(tmp_path):
     session = FakeSession(tmp_path)
-    session.config = SessionConfig(mode="robot")
+    session.config = SupervisorConfig(mode="robot")
     session._launch("can")
 
     def ready():
@@ -101,7 +149,7 @@ def test_robot_waits_for_restarted_can_before_launching_motion(tmp_path):
 
 def test_robot_feedback_startup_failure_never_launches_motion(tmp_path):
     session = FakeSession(tmp_path)
-    session.config = SessionConfig(mode="robot")
+    session.config = SupervisorConfig(mode="robot")
     session._launch("can")
 
     def timeout():
@@ -123,39 +171,39 @@ def test_launch_failure_cleans_up_all_started_components(tmp_path, monkeypatch):
         launch(component, active_can)
     monkeypatch.setattr(session, "_launch", fail)
     with pytest.raises(RuntimeError, match="injected"):
-        session.start(SessionConfig())
+        session.start(SupervisorConfig())
     assert not session.processes
 
 
 def test_choices_follow_the_mode_and_trailer():
     assert planner_options("robot", True) == ["v5_planner", "planner"]
-    assert planner_options("simulation", False) == ["truck_hybrid_astar", "planner", "straight_line_planner"]
+    assert planner_options("simulation", False) == ["truck_hybrid_astar"]
     assert controller_options(True) == ["truck_trailer_mpc", "truck_trailer_lqr"]
     assert controller_options(False) == ["truck_mpc", "truck_lqr"]
 
 
 @pytest.mark.parametrize("trailer,controller", [(False, "truck_lqr"), (True, "truck_trailer_lqr")])
 def test_lqr_selection_is_retained_until_trailer_setting_changes(trailer, controller):
-    config = SessionConfig(trailer=trailer, planner="planner", controller=controller)
+    config = SupervisorConfig(trailer=trailer, planner="planner", controller=controller)
     assert f"controller:={controller}" in config.arguments("control")
     assert config.updated(mode="robot").controller == controller
     assert config.updated(map_name="another_map").controller == controller
     switched = config.updated(trailer=not trailer)
     assert switched.controller == ("truck_mpc" if trailer else "truck_trailer_mpc")
     with pytest.raises(ValueError, match="trailer"):
-        SessionConfig(trailer=not trailer, planner="planner", controller=controller)
+        SupervisorConfig(trailer=not trailer, planner="planner", controller=controller)
 
 
 def test_updated_configuration_swaps_in_choices_that_fit():
-    config = SessionConfig()
+    config = SupervisorConfig()
     truck = config.updated(trailer=False)
     assert (truck.planner, truck.controller) == ("truck_hybrid_astar", "truck_mpc")
     smoke = truck.updated(planner="straight_line_planner")
-    assert smoke.planner == "straight_line_planner"
+    assert smoke.planner == "truck_hybrid_astar"
     assert smoke.updated(mode="robot").planner == "truck_hybrid_astar"
     assert config.updated(map_name="", planner="") == config  # blank fields keep their value
     with pytest.raises(ValueError, match="trailer"):
-        SessionConfig(trailer=False, planner="planner", controller="truck_trailer_mpc")
+        SupervisorConfig(trailer=False, planner="planner", controller="truck_trailer_mpc")
 
 
 def test_recording_is_saved_under_bag_root_and_flushed_before_components_stop(tmp_path, monkeypatch):
@@ -168,7 +216,7 @@ def test_recording_is_saved_under_bag_root_and_flushed_before_components_stop(tm
     monkeypatch.setenv("ROS_DISTRO", "lyrical")
     with pytest.raises(RuntimeError, match="Start a session"):
         session.start_recording()
-    session.start(SessionConfig())
+    session.start(SupervisorConfig())
     session.start_recording()
     assert commands[0][:6] == ["ros2", "bag", "record", "-s", "mcap", "-o"]
     assert Path(commands[0][6]).parent == tmp_path / "bags" and commands[0][7] == "--topics"
@@ -177,7 +225,7 @@ def test_recording_is_saved_under_bag_root_and_flushed_before_components_stop(tm
     session.stop()
     assert session.events[0] == ("stop", "recorder") and session.recorder is None
     monkeypatch.setenv("ROS_DISTRO", "humble")  # Humble only takes the topics as plain arguments
-    session.start(SessionConfig())
+    session.start(SupervisorConfig())
     session.start_recording()
     assert commands[1][7] == RECORD_TOPICS[0]
 
@@ -191,6 +239,7 @@ def manager(tmp_path):
     (tmp_path / "maps/lab/pointcloud_map.pcd").touch()
     rclpy.init()
     node = SessionManager(tmp_path, FakeSession(tmp_path))
+    node.config = SupervisorConfig(map_name="lab")
     node.get_node_names = lambda: []  # ignore sessions elsewhere on this ROS domain
     stops = []
     node.control_pub = SimpleNamespace(publish=stops.append)
@@ -204,6 +253,7 @@ def manager(tmp_path):
 def command(node, name, **fields):
     from agilex_msgs.srv import SessionCommand
 
+    fields.setdefault("vehicle_profile", node.config.vehicle_profile)
     request = SessionCommand.Request(command=getattr(SessionCommand.Request, name), **fields)
     response = node._on_command(request, SessionCommand.Response())
     if node._worker is not None:
@@ -227,7 +277,7 @@ def test_manual_vehicle_readiness_and_loss_gate_without_restarting_base(manager,
     assert command(node, "CONFIGURE", vehicle_profile=path, mode="robot", map="no_map_needed").accepted
     assert node.config.operation == "manual"
     assert command(node, "START").accepted
-    assert set(node.session.processes) == {"base", "joy", "visualization"}
+    assert set(node.session.processes) == {"base", "joy", "visualization", "lidar", "imu"}
     assert node.required_feedback(node.session.config) == ["Base", "Gamepad"]
     manual, auto = [], []
     node.manual_inhibit_pub = SimpleNamespace(publish=lambda msg: manual.append(msg.data))
@@ -256,13 +306,41 @@ def test_registered_driver_check_keeps_motion_inhibited(manager, tmp_path, monke
     gates = []
     node.manual_inhibit_pub = SimpleNamespace(publish=lambda msg: gates.append(msg.data))
     assert command(node, "CHECK_SENSORS").accepted
-    feedback(node, "Base", "Gamepad")
+    feedback(node, "Base", "Gamepad", "LiDAR", "IMU")
     node._tick()
     assert gates[-1] is True
     node._tasker.join(timeout=3.)
     assert not node._tasker.is_alive()
-    assert node.check.results == {"Base": "ok", "Gamepad": "ok"}
+    assert node.check.results == {"Base": "ok", "Gamepad": "ok", "LiDAR": "ok", "IMU": "ok"}
     assert not node.check.session.processes
+
+
+def test_differential_mapping_allows_only_supervised_manual_motion(manager, tmp_path, monkeypatch):
+    from agilex_bringup.vehicle_profiles import load_profile, save_profile, sensor_connection
+    monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    profile = load_profile(ROOT / "config/vehicles/diff_drive_robot.json")
+    profile["sensors"] = [dict(name=kind, type=kind, connection=sensor_connection(kind),
+                                x=0., y=0., z=.5, roll=0., pitch=0., yaw=0.)
+                          for kind in ("airy", "imu")]
+    path = save_profile(profile)
+    node, _ = manager
+    monkeypatch.setattr(node.session, "start_recording", lambda name:
+                        setattr(node.session, "recording_path", tmp_path / "rosbags" / "sensor_test"))
+    assert command(node, "CONFIGURE", vehicle_profile=path, mode="robot", operation="autonomy").accepted
+    assert command(node, "RECORD_SENSORS").accepted
+    assert node.session.sensor_recording and node.session.config.operation == "manual"
+    assert not set(node.session.processes) & {"localization", "planning", "control"}
+    manual, auto = [], []
+    node.manual_inhibit_pub = SimpleNamespace(publish=lambda msg: manual.append(msg.data))
+    node.inhibit_pub = SimpleNamespace(publish=lambda msg: auto.append(msg.data))
+    feedback(node, "Base", "Gamepad", "LiDAR", "IMU")
+    node._tick()
+    assert manual[-1] is False and auto[-1] is True
+    assert not command(node, "ENGAGE").accepted
+    node.seen["Gamepad"] -= 1.
+    node._tick()
+    assert manual[-1] is True and auto[-1] is True
+    assert command(node, "STOP").accepted
 
 
 def test_manual_session_explains_feedback_timeout_and_recovers(manager, tmp_path, monkeypatch):
@@ -291,11 +369,11 @@ def test_runtime_check_reports_link_diagnostic_instead_of_no_feedback(tmp_path, 
     monkeypatch.setattr(session_module.os, "access", lambda *_: True)
     monkeypatch.setattr(session_module, "Session", FakeSession)
     path = save_profile(load_profile(ROOT / "config/vehicles/diff_drive_robot.json"))
-    config = SessionConfig().updated(vehicle_profile=path, mode="robot")
-    check = RuntimeSensorCheck(tmp_path, config, lambda name: name == "Gamepad", timeout=0.,
+    config = SupervisorConfig().updated(vehicle_profile=path, mode="robot")
+    check = RuntimeSensorCheck(tmp_path, config, lambda name: name != "Base", timeout=0.,
                                detail=lambda name: "Base: USB connected; ESP32 feedback timed out.")
     assert check.run() == "Base: USB connected; ESP32 feedback timed out."
-    assert check.results == {"Base": "failed", "Gamepad": "ok"}
+    assert check.results == {"Base": "failed", "Gamepad": "ok", "LiDAR": "ok", "IMU": "ok"}
     assert not check.session.processes
 
 
@@ -363,7 +441,7 @@ def test_manager_configures_only_while_idle_and_publishes_the_choices(manager):
     node.status_pub = SimpleNamespace(publish=published.append)
     node.publish_status(force=True)
     status = published[-1]
-    assert status.planners == ["truck_hybrid_astar", "planner", "straight_line_planner"]
+    assert status.planners == ["truck_hybrid_astar"]
     assert status.controllers == ["truck_mpc", "truck_lqr"] and status.feedback == ["Pose", "Steering"]
     assert command(node, "START").accepted and node.state() == status.OBSERVING
     rejected = command(node, "CONFIGURE", mode="robot", trailer=False)
@@ -391,7 +469,7 @@ def test_can_startup_wait_requires_new_feedback_and_holds_stop(manager, monkeypa
     import agilex_bringup.session_node as node_module
 
     node, stops = manager
-    node.session.config = SessionConfig(mode="robot")
+    node.session.config = SupervisorConfig(mode="robot")
     now = [10.0]
     monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
     feedback(node, "CAN", "Steering", "Pose", "Hitch angle", "LiDAR", "IMU")
@@ -414,7 +492,7 @@ def test_can_startup_wait_times_out_when_feedback_never_returns(manager, monkeyp
     import agilex_bringup.session_node as node_module
 
     node, stops = manager
-    node.session.config = SessionConfig(mode="robot")
+    node.session.config = SupervisorConfig(mode="robot")
     now = [10.0]
     monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(node_module, "CAN_START_TIMEOUT_S", 0.1)
@@ -444,7 +522,7 @@ def test_robot_sensor_gap_pauses_without_restarting_and_recovers(manager, monkey
     command(node, "START")
     feedback(node, "Pose", "Steering", "Hitch angle")
     command(node, "ENGAGE")
-    node.session.config = SessionConfig(mode="robot")
+    node.session.config = SupervisorConfig(mode="robot")
     now = [time.monotonic()]
     monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
     node.session.motion_since = now[0] - 5.0
@@ -477,7 +555,7 @@ def test_robot_persistent_gap_disengages_and_other_feedback_stops_immediately(ma
     command(node, "START")
     feedback(node, "Pose", "Steering", "Hitch angle")
     command(node, "ENGAGE")
-    node.session.config = SessionConfig(mode="robot")
+    node.session.config = SupervisorConfig(mode="robot")
     now = [time.monotonic()]
     monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
     node.session.motion_since = now[0] - 5.0
@@ -517,7 +595,13 @@ def test_saving_a_recording_never_blocks_disengage(manager, monkeypatch):
 def robot_config(tmp_path):
     port = tmp_path / "imu"
     port.touch()
-    return SessionConfig(mode="robot", imu_port=str(port))
+    import json
+    from agilex_bringup.vehicle_profiles import load_profile
+    profile = load_profile(ROOT / "config/vehicles/agilex_hunter_2.json")
+    profile["sensors"][1]["connection"]["endpoint"] = str(port)
+    path = tmp_path / "test_vehicle.json"
+    path.write_text(json.dumps(profile))
+    return SupervisorConfig(mode="robot", vehicle_profile=str(path), imu_port=str(port))
 
 
 def test_can_is_brought_up_without_a_terminal_only_when_down(monkeypatch):
@@ -542,29 +626,15 @@ def test_can_is_brought_up_without_a_terminal_only_when_down(monkeypatch):
         bring_up_can("-x")
 
 
-def test_sensor_check_reports_each_sensor_and_skips_can_it_cannot_bring_up(tmp_path, monkeypatch):
-    script = tmp_path / "scripts/test_hardware.sh"
-    script.parent.mkdir()
-    script.write_text('#!/usr/bin/env bash\necho "$@" > "$ROS_LOG_DIR/arguments"\n'
-                      'echo "PASS imu: receiving /sensing/imu/imu_data"\n'
-                      'echo "FAIL lidar: no data; see check_lidar.log" >&2\necho "driver log tail" >&2\nexit 1\n')
-    script.chmod(0o755)
-
-    def no_adapter(interface):
-        raise RuntimeError(f"No {interface}: is the CAN adapter plugged in?")
-    monkeypatch.setattr(session_module, "bring_up_can", no_adapter)
-    check = SensorCheck(tmp_path, robot_config(tmp_path))
+def test_runtime_sensor_check_reports_configured_inputs_and_stops_its_session(tmp_path, monkeypatch):
+    config = robot_config(tmp_path)
+    check = RuntimeSensorCheck(tmp_path, config, lambda name: name == "IMU", timeout=0.)
+    check.session = FakeSession(tmp_path)
+    monkeypatch.setattr(session_module, "bring_up_can", lambda *_: None)
     summary = check.run()
     assert check.results == {"LiDAR": "failed", "IMU": "ok", "CAN": "failed"}
-    assert (check.log_dir / "arguments").read_text().split()[:2] == ["lidar", "imu"]
-    assert "No can0" in summary and "No data from LiDAR" in summary
-    assert "driver log tail" in (check.log_dir / "check.log").read_text()
-
-    script.write_text('#!/usr/bin/env bash\necho "IMU missing/inaccessible: /dev/ttyUSB9" >&2\nexit 1\n')
-    monkeypatch.setattr(session_module, "bring_up_can", lambda interface: None)
-    check = SensorCheck(tmp_path, robot_config(tmp_path))
-    assert check.run() == "IMU missing/inaccessible: /dev/ttyUSB9"
-    assert check.results == {"LiDAR": "", "IMU": "", "CAN": ""}
+    assert "LiDAR" in summary and "CAN" in summary
+    assert not check.session.processes
 
 
 def test_sensor_recording_runs_only_the_sensors_and_record_bag(tmp_path, monkeypatch):
@@ -576,9 +646,9 @@ def test_sensor_recording_runs_only_the_sensors_and_record_bag(tmp_path, monkeyp
     monkeypatch.setattr(session_module, "terminate", lambda process, *_: session.events.append(("stop", "recorder")))
     monkeypatch.setenv("BAG_ROOT", str(tmp_path / "bags"))
     with pytest.raises(RuntimeError, match="Robot"):
-        session.record_sensors(SessionConfig())
+        session.record_sensors(SupervisorConfig())
     session.record_sensors(robot_config(tmp_path))
-    assert set(session.processes) == {"tf", "can", "lidar", "imu", "hitch"}
+    assert set(session.processes) == {"tf", "can", "lidar", "imu"}
     assert all(not event[2] for event in session.events if event[0] == "start")  # CAN receive-only
     assert commands[0][0] == str(tmp_path / "scripts/record_bag.sh")
     assert Path(commands[0][1]).parent == tmp_path / "bags" and Path(commands[0][1]).name.startswith("mapping_")
@@ -609,7 +679,7 @@ def test_custom_recording_names_and_collisions(tmp_path, monkeypatch):
         with pytest.raises(ValueError):
             session.record_sensors(robot_config(tmp_path), invalid)
         assert not session.processes
-    session.start(SessionConfig())
+    session.start(SupervisorConfig())
     session.start_recording("controller_run")
     assert session.recording_path == tmp_path / "rosbags/controller_run"
     assert commands[-1][6] == str(session.recording_path)
@@ -621,7 +691,7 @@ def test_custom_recording_names_and_collisions(tmp_path, monkeypatch):
 
 
 class BlockingCheck:
-    def __init__(self, root, config):
+    def __init__(self, root, config, *args, **kwargs):
         import threading
         self.results, self.log_dir = {"LiDAR": "waiting", "IMU": "ok", "CAN": "waiting"}, root / "log/check"
         self.stopped = threading.Event()
@@ -638,10 +708,10 @@ def test_manager_checks_sensors_only_on_an_idle_robot_and_stop_cancels(manager, 
     import agilex_bringup.session_node as node_module
 
     node, _ = manager
-    monkeypatch.setattr(node_module, "SensorCheck", BlockingCheck)
+    monkeypatch.setattr(node_module, "RuntimeSensorCheck", BlockingCheck)
     refused = command(node, "CHECK_SENSORS")
     assert not refused.accepted and "Robot" in refused.message
-    command(node, "CONFIGURE", mode="robot", trailer=False)
+    command(node, "CONFIGURE", mode="robot", trailer=False, vehicle_profile=node.config.vehicle_profile)
     assert command(node, "CHECK_SENSORS").accepted and node.state() == node.Status.CHECKING
     S = node.Status
     assert node.sensor_states() == [S.SENSOR_WAITING, S.SENSOR_OK, S.SENSOR_WAITING]
@@ -740,7 +810,7 @@ def test_manager_reports_goals_and_planner_progress(manager):
     node, _ = manager
     goal = SimpleNamespace(pose=SimpleNamespace(position=SimpleNamespace(x=3.24, y=-1.0)))
     node._goal(goal)
-    assert node.message == "Choose a setup, then Start."  # nothing running: ignored
+    assert node.message == "Select a saved vehicle profile, then Start."  # nothing running: ignored
     command(node, "START")
     node._goal(goal)
     assert "saved. Engage to plan" in node.message
@@ -752,6 +822,22 @@ def test_manager_reports_goals_and_planner_progress(manager):
     assert node.message == "Goal (3.2, -1.0) received: planning…"
     node._planner_status(SimpleNamespace(data="segment 1/2 published"))
     assert node.message == "Planner: segment 1/2 published"
+
+
+def test_differential_controller_idle_does_not_overwrite_planning_failure(manager):
+    node, _ = manager
+    node.config = SessionConfig(vehicle_profile=str(ROOT / "config/vehicles/diff_drive_robot.json"),
+                                mode="robot", operation="autonomy", map_name="lab")
+    command(node, "START")
+    feedback(node, *node.required_feedback(node.config))
+    command(node, "ENGAGE")
+    node._planner_status(SimpleNamespace(data="Planning stopped: Goal lacks footprint clearance"))
+    node._controller_status(SimpleNamespace(data="Idle · segment 0/0"))
+    assert node.message == ("Planner: Planning stopped: Goal lacks footprint clearance\n"
+                            "Controller: Idle · segment 0/0")
+    node._planner_status(SimpleNamespace(data="Path ready · 22 poses"))
+    node._controller_status(SimpleNamespace(data="Track · segment 1/22"))
+    assert node.message == "Planner: Path ready · 22 poses\nController: Track · segment 1/22"
 
 
 def test_feedback_stop_keeps_goal_and_reengage_replans_once_planner_is_ready(manager):
@@ -808,6 +894,124 @@ def test_nodes_just_stopped_get_time_to_leave_the_graph(manager, monkeypatch):
     node.get_node_names = lambda: ["hunter_can"]  # another session's driver
     command(node, "START")
     assert node.state() == node.Status.IDLE and node.message == "Stop the other session first: hunter_can"
+
+
+@pytest.mark.parametrize("vehicle", ["agilex_hunter_2", "diff_drive_robot"])
+@pytest.mark.parametrize("mode", ["robot", "simulation"])
+def test_max_speed_changes_running_session_snapshot_and_replans_goal(manager, monkeypatch, vehicle, mode):
+    from concurrent.futures import Future
+    from geometry_msgs.msg import PoseStamped
+    from rcl_interfaces.msg import SetParametersResult
+    from rcl_interfaces.srv import SetParametersAtomically
+    from agilex_bringup.vehicle_profiles import load_profile
+    node, _ = manager
+    path = ROOT / f"config/vehicles/{vehicle}.json"
+    original = path.read_text()
+    node.config = SessionConfig(vehicle_profile=str(path), mode=mode, operation="autonomy", map_name="lab")
+    monkeypatch.setattr(node, "_wait_for_can_feedback", lambda: None)
+    calls = []
+    future = Future()
+    future.set_result(SetParametersAtomically.Response(result=SetParametersResult(successful=True)))
+    client = SimpleNamespace(service_is_ready=lambda: True, call_async=lambda request: calls.append(request) or future)
+    node._sim_parameters = node._differential_parameters = client
+    assert command(node, "SET_MAX_SPEED", max_speed_mps=.4).accepted
+    assert command(node, "START").accepted
+    feedback(node, *node.required_feedback(node.config))
+    assert command(node, "ENGAGE").accepted
+    goal = PoseStamped()
+    goal.header.frame_id, goal.pose.orientation.w = "map", 1.
+    goal.pose.position.x = 2.
+    node._goal(goal)
+    node._motion_feedback = (time.monotonic(), 0., 0.)
+    monkeypatch.setattr(node, "stop_command", lambda: setattr(node, "_motion_feedback", (time.monotonic(), 0., 0.)))
+    node.session.events.clear()
+    assert command(node, "SET_MAX_SPEED", max_speed_mps=.25).accepted
+    assert node.session.motion and node.config.max_speed_mps == node.session.config.max_speed_mps == .25
+    snapshot = load_profile(node.session.profile_snapshot)
+    assert snapshot["limits"]["forward_speed"] == snapshot["limits"]["reverse_speed"] == .25
+    assert node._saved_goal == goal and node._goal_pending
+    events = node.session.events
+    assert events.index(("stop", "control")) < events.index(("start", "control", False))
+    if mode == "simulation":
+        values = {p.name: p.value.double_value for p in calls[-1].parameters}
+        assert values["max_speed"] == .25
+    elif vehicle == "agilex_hunter_2":
+        can = next(spec for spec in node.session.runtime.nodes if spec.component == "can")
+        assert can.parameters["max_speed_mps"] == .25
+        assert ("start", "can", True) in events
+    assert path.read_text() == original
+    node.publish_status(force=True)
+    assert node._last_status.max_speed_mps == .25
+    assert (node.session.log_dir / "speed_limits.jsonl").is_file()
+
+
+@pytest.mark.parametrize("speed", [0., -.1, float("nan"), float("inf")])
+def test_max_speed_rejects_invalid_values_before_stopping_motion(manager, speed):
+    node, _ = manager
+    before = node.config
+    result = command(node, "SET_MAX_SPEED", max_speed_mps=speed)
+    assert not result.accepted and "finite and positive" in result.message
+    assert node.config is before and not node.session.events
+
+
+@pytest.mark.parametrize("vehicle", ["agilex_hunter_2", "diff_drive_robot"])
+def test_live_speed_preserves_frozen_geometry_and_restores_original_reverse_limit(tmp_path, vehicle):
+    import json
+    from agilex_bringup.vehicle_profiles import load_profile, save_profile
+    profile = load_profile(ROOT / f"config/vehicles/{vehicle}.json")
+    path = save_profile(profile, tmp_path / "source.json")
+    config = SessionConfig(vehicle_profile=path, mode="simulation", max_speed_mps=.2)
+    session = FakeSession(tmp_path)
+    session.start(config)
+    profile["geometry"]["width"] += .1
+    save_profile(profile, path)
+    session.set_max_speed(.1)
+    session.set_max_speed(.8)
+    snapshot = load_profile(session.profile_snapshot)
+    assert snapshot["geometry"]["width"] == pytest.approx(profile["geometry"]["width"] - .1)
+    assert snapshot["limits"]["forward_speed"] == .8
+    assert snapshot["limits"]["reverse_speed"] == min(profile["limits"]["reverse_speed"], .8)
+    history = [json.loads(line) for line in (session.log_dir / "speed_limits.jsonl").read_text().splitlines()]
+    assert [change["max_speed_mps"] for change in history] == [.1, .8]
+    assert [change["previous_max_speed_mps"] for change in history] == [.2, .1]
+    assert session.config.updated(vehicle_profile=str(ROOT / "config/vehicles/agilex_hunter_2.json")).max_speed_mps == .5
+
+
+def test_rejected_live_sim_speed_leaves_motion_stopped_and_preserves_limit(manager, monkeypatch):
+    from concurrent.futures import Future
+    from rcl_interfaces.msg import SetParametersResult
+    from rcl_interfaces.srv import SetParametersAtomically
+    node, _ = manager
+    command(node, "START")
+    feedback(node, *node.required_feedback(node.config))
+    command(node, "ENGAGE")
+    previous = node.config.max_speed_mps
+    node._motion_feedback = (time.monotonic(), 0., 0.)
+    monkeypatch.setattr(node, "stop_command", lambda: setattr(node, "_motion_feedback", (time.monotonic(), 0., 0.)))
+    future = Future()
+    future.set_result(SetParametersAtomically.Response(result=SetParametersResult(successful=False, reason="rejected")))
+    node._sim_parameters = SimpleNamespace(service_is_ready=lambda: True, call_async=lambda _: future)
+    command(node, "SET_MAX_SPEED", max_speed_mps=.2)
+    assert not node.session.motion and node.config.max_speed_mps == previous
+    assert "rejected" in node.message
+
+
+def test_live_speed_waits_for_new_stationary_feedback_after_stop(manager, monkeypatch):
+    node, _ = manager
+    clock = [1.]
+    stops, sleeps = [], []
+    node._motion_feedback = (.9, 0., 0.)
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(node, "stop_command", lambda: stops.append(clock[0]))
+
+    def sleep(dt):
+        clock[0] += dt
+        sleeps.append(dt)
+        node._motion_feedback = (clock[0], .1 if len(sleeps) == 1 else 0., 0.)
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    node._wait_for_standstill()
+    assert len(sleeps) == 2 and len(stops) == 3
 
 
 def test_sim_delay_is_passed_at_start_and_updated_live_only_after_ack(manager):

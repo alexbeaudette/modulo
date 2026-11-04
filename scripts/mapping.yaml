@@ -7,7 +7,8 @@ wheel_topics: [/vehicle/status/velocity_status, /CAN/can0/receive]
 timestamp_source: auto
 # IMU angular velocity is rotated into base_link before taking yaw rate.
 imu_rpy_rad: [0.0, 0.0, 0.0]
-# LiDAR -> base_link (truck rear axle), from bringup STATIC_TRANSFORMS.
+# Example LiDAR -> base_link calibration. Use the recorded profile mounting;
+# the app does not use this file as a fallback vehicle configuration.
 # The old bags call this sensor lidar_link_top; that name does not prove the
 # mounting matches. Override these values if the recorded mounting differed.
 lidar_xyz_m: [0.82, 0.0, 0.305]

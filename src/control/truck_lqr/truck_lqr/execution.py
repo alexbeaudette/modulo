@@ -59,7 +59,7 @@ class PathFollower:
         ):
             raise ValueError("invalid measured state or steering")
         if (
-            abs(state[4]) > c.max_speed + 1e-6
+            not -c.max_reverse_speed - 1e-6 <= state[4] <= c.max_speed + 1e-6
             or abs(measured_steering) > c.max_steering + 1e-6
         ):
             raise ValueError("measured speed or steering exceeds limits")
@@ -132,7 +132,7 @@ class PathFollower:
             )
         )
         speed = segment.direction * max(0.0, speed * segment.direction)
-        speed = float(np.clip(speed, -c.max_speed, c.max_speed))
+        speed = float(np.clip(speed, -c.max_reverse_speed, c.max_speed))
         # Advance an independent virtual reference; projection alone erases es.
         lag = max(0.0, self.reference_station - self.station)
         advance = (

@@ -4,17 +4,17 @@
   "kinematics": "differential",
   "visual_model": "generic",
   "geometry": {
-    "length": 1.1,
-    "width": 0.74,
-    "height": 0.4,
+    "length": 0.62,
+    "width": 0.39,
+    "height": 0.2,
     "wheelbase": 0.65,
-    "track_width": 0.585,
-    "wheel_radius": 0.164,
-    "wheel_width": 0.12,
-    "rear_overhang": 0.55
+    "track_width": 0.2,
+    "wheel_radius": 0.08,
+    "wheel_width": 0.09,
+    "rear_overhang": 0.24
   },
   "limits": {
-    "forward_speed": 0.5,
+    "forward_speed": 0.8,
     "reverse_speed": 0.5,
     "acceleration": 0.5,
     "steering_angle_deg": 25.0,
@@ -35,7 +35,13 @@
     "adapter": "esp32_serial",
     "parameters": {
       "max_rpm": 150.0,
-      "steering_axis": 0
+      "steering_axis": 0,
+      "swap_wheels": true,
+      "swap_command_wheels": false,
+      "left_command_sign": -1.0,
+      "right_command_sign": -1.0,
+      "left_feedback_sign": -1.0,
+      "right_feedback_sign": -1.0
     }
   },
   "hitch": {
@@ -43,7 +49,56 @@
     "offset": 0.28,
     "height": 0.408
   },
-  "sensors": [],
-  "description": "Working ESP32 gamepad setup from diff_drive_robot. Body and wheel geometry are editable template dimensions, not measured calibration. Manual driving uses the RPM cap in I/O.",
-  "geometry_verified": false
+  "sensors": [
+    {
+      "name": "airy_link",
+      "type": "airy",
+      "x": 0.38,
+      "y": 0.0,
+      "z": 0.28,
+      "roll": -105.115,
+      "pitch": 21.795,
+      "yaw": -95.727,
+      "lidar_projection_version": "sdk_horizontal_0.01deg",
+      "ground_plane": [0.0, 0.0, 1.0, -0.00875],
+      "self_return_boxes": [
+        [0.395, 0.435, -0.32, -0.235, 0.075, 0.215],
+        [0.395, 0.435, 0.235, 0.32, 0.075, 0.215]
+      ],
+      "connection": {
+        "transport": "udp",
+        "endpoint": "192.168.1.200",
+        "port": 6699,
+        "baud_rate": 115200,
+        "driver_package": "airy_lidar",
+        "driver_executable": "airy_lidar_node",
+        "adapter": "airy",
+        "parameters": {
+          "difop_port": 7788
+        }
+      }
+    },
+    {
+      "name": "imu_link",
+      "type": "imu",
+      "x": 0.28,
+      "y": 0.0,
+      "z": 0.28,
+      "roll": 0.0,
+      "pitch": 0.0,
+      "yaw": 0.0,
+      "connection": {
+        "transport": "serial",
+        "endpoint": "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0",
+        "port": 0,
+        "baud_rate": 9600,
+        "driver_package": "agilex_vehicle",
+        "driver_executable": "wt905_imu",
+        "adapter": "wt905",
+        "parameters": {}
+      }
+    }
+  ],
+  "description": "ESP32 differential robot. User-measured geometry (2026-11-04): 0.62 x 0.39 x 0.20 m body, 0.20 m wheel-centre track, 0.08 m wheel radius. Wheel contact width is 0.06 m; full width is 0.09 m including 0.015 m each side. Axle is 0.38 m behind the front and 0.24 m ahead of the rear. Airy: (0.38, 0, 0.28) m; WT905: (0.28, 0, 0.28) m, both centered and forward-facing. Heights are above the floor. Airy native-cloud rotation estimated from floor planes in diff_drive_map_test; its forward hemisphere axis is projected onto the floor to define forward. See config/calibrations/diff_drive_2026-11-04.json; live alignment still needs verification. Right encoder feedback sign corrected from recorded motion/IMU agreement; both feedback signs are -1. Autonomous command mapping now uses swap_command_wheels=false and both command signs -1, inferred from backward translation with the requested turn direction in the 13:01 session; verify forward/turn motion at low speed after restart. Encoder mapping and manual mixing are unchanged. WT905 USB path and 9600 baud verified with live gyro/angle packets. Airy horizontal DIFOP angle units corrected against the RoboSense SDK; matching map is generated/diff_drive_test_2_calibrated. Front-corner self returns and the floor plane were measured from recorded and stationary scans. Recalibrate them if the sensor or clamps move. Wheelbase is unused for this single-axle model.",
+  "geometry_verified": true
 }

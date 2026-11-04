@@ -9,6 +9,7 @@ from functools import lru_cache
 import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 import numpy as np
 
@@ -36,8 +37,8 @@ def resolve(uri):
         from ament_index_python.packages import get_package_share_directory
 
         package, _, rest = uri[len("package://"):].partition("/")
-        return Path(get_package_share_directory(package)) / rest
-    return Path(uri[len("file://"):] if uri.startswith("file://") else uri)
+        return Path(get_package_share_directory(package)) / unquote(rest)
+    return Path(unquote(uri[len("file://"):]) if uri.startswith("file://") else uri)
 
 
 @lru_cache(maxsize=None)

@@ -9,10 +9,25 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from mapping_fusion import Samples, decode_legacy_frame, fuse_trajectory, preintegrate
+from mapping_fusion import Samples, decode_legacy_frame, fuse_trajectory, preintegrate, remap_differential_velocity
 from parking_map import make_floor_map, export_parking_map, reachable_floor
 
 CONFIG = yaml.safe_load((ROOT / "scripts/mapping.yaml").read_text())
+
+
+@pytest.mark.parametrize("speed,yaw,expected", [(0., -3., (.3, 0.)), (-.1, 0., (0., 1.)), (0., 3., (-.3, 0.))])
+def test_reversed_right_encoder_recovered_from_recorded_body_twist(speed, yaw, expected):
+    old = dict(track_width=.2, swap_wheels=True, left_feedback_sign=-1., right_feedback_sign=1.)
+    new = dict(old, right_feedback_sign=-1.)
+    assert remap_differential_velocity(speed, yaw, old, new) == pytest.approx(expected)
+
+
+def test_encoder_remapping_preserves_measurements_across_swap_and_track_edits():
+    old = dict(track_width=.2, swap_wheels=True, left_feedback_sign=-1., right_feedback_sign=1.)
+    new = dict(track_width=.35, swap_wheels=False, left_feedback_sign=1., right_feedback_sign=-1.)
+    for v, w in ((.2, 0.), (0., -.8), (-.3, 1.2)):
+        corrected = remap_differential_velocity(v, w, old, new)
+        assert remap_differential_velocity(*corrected, new, old) == pytest.approx((v, w))
 
 
 def pose(x, y, yaw):
@@ -71,6 +86,19 @@ def test_gyro_bias_only_estimated_during_stationary_opening():
     edges, report = preintegrate([0, 1_000_000_000, 2_000_000_000], wheel, gyro, CONFIG["fusion"])
     assert report["gyro_bias_radps"] == pytest.approx(0.006)
     np.testing.assert_allclose(edges[:, :3], 0, atol=1e-12)
+
+
+@pytest.mark.parametrize("wheel_rate", [.4, None, 0.])
+def test_differential_mapping_bias_requires_stationary_wheels(wheel_rate):
+    timestamps = [i * 100_000_000 for i in range(21)]
+    wheel = [(stamp, 0.) for stamp in timestamps]
+    gyro = [(stamp, .4 if wheel_rate else .006) for stamp in timestamps]
+    wheel_yaw = None if wheel_rate is None else [(stamp, wheel_rate) for stamp in timestamps]
+    edges, report = preintegrate([0, 1_000_000_000, 2_000_000_000], wheel, gyro,
+        dict(CONFIG["fusion"], require_wheel_yaw_for_bias=True), wheel_yaw=wheel_yaw)
+    assert report["gyro_bias_radps"] == pytest.approx(.006 if wheel_rate == 0. else 0.)
+    if wheel_rate:
+        np.testing.assert_allclose(edges[:, 2], .4, atol=1e-12)
 
 
 def test_green_region_excludes_walls_and_unknown_and_v5_reads_it(tmp_path):

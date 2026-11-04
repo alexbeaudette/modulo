@@ -50,7 +50,7 @@ def split_path(rows, backend):
         or not np.isfinite(rows).all()
     ):
         raise ValueError("reference requires at least two finite canonical rows")
-    if np.any(np.abs(rows[:, 6]) > cfg.max_speed + 1e-6):
+    if np.any(rows[:, 6] > cfg.max_speed + 1e-6) or np.any(rows[:, 6] < -cfg.max_reverse_speed - 1e-6):
         raise ValueError("reference speed exceeds the configured limit")
     if np.any(np.abs(rows[:, 7]) > cfg.max_steering + 1e-6):
         raise ValueError("reference steering exceeds the configured limit")

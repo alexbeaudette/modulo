@@ -37,12 +37,13 @@ class Segment:
         return result if previous is None else max(previous, result)
 
 
-def split_path(points, max_speed, braking):
+def split_path(points, max_speed, braking, min_speed=None):
     """Split [x,y,body yaw,signed speed], optionally with [tire angle,gear]."""
     points = np.asarray(points, dtype=float).copy()
     if points.ndim != 2 or points.shape[1] not in (4, 6) or len(points) < 2 or not np.isfinite(points).all():
         raise ValueError("reference must contain at least two finite [x,y,yaw,v] points")
-    if np.any(np.abs(points[:, 3]) > max_speed + 1e-6):
+    min_speed = -max_speed if min_speed is None else min_speed
+    if np.any(points[:, 3] > max_speed + 1e-6) or np.any(points[:, 3] < min_speed - 1e-6):
         raise ValueError("reference speed exceeds the configured vehicle limit")
     if points.shape[1] == 6:
         if not np.isin(points[:, 5], [-1, 1]).all():

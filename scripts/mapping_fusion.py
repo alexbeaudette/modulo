@@ -19,6 +19,27 @@ def wrap(angle):
     return np.arctan2(np.sin(angle), np.cos(angle))
 
 
+def remap_differential_velocity(speed, yaw_rate, recorded, corrected):
+    """Recover wheel velocities from a recorded twist and reapply calibration.
+
+    Encoder positions are centimetres, so wheel radius is not a scale factor.
+    Both profiles are needed: changing signs on an already averaged body speed
+    alone cannot fix a single reversed encoder.
+    """
+    for settings in (recorded, corrected):
+        if not np.isfinite(settings["track_width"]) or settings["track_width"] <= 0:
+            raise ValueError("Differential track width must be positive and finite")
+        if any(settings[key] not in (-1., 1.) for key in ("left_feedback_sign", "right_feedback_sign")):
+            raise ValueError("Encoder signs must be +1 or -1")
+    left = (speed - recorded["track_width"] * yaw_rate / 2) / recorded["left_feedback_sign"]
+    right = (speed + recorded["track_width"] * yaw_rate / 2) / recorded["right_feedback_sign"]
+    if recorded["swap_wheels"] != corrected["swap_wheels"]:
+        left, right = right, left
+    left *= corrected["left_feedback_sign"]
+    right *= corrected["right_feedback_sign"]
+    return (left + right) / 2, (right - left) / corrected["track_width"]
+
+
 def decode_legacy_frame(raw):
     """Decode the old workspace's exact can_msgs/Frame CDR schema.
 
@@ -72,7 +93,7 @@ class Samples:
         return np.interp(times, self.times, self.values)
 
 
-def preintegrate(scan_stamps, wheel, gyro, config):
+def preintegrate(scan_stamps, wheel, gyro, config, wheel_yaw=None):
     origin_ns = int(scan_stamps[0])
     maximum_gap = float(config["max_sensor_gap_s"])
     speed = Samples(wheel, origin_ns, maximum_gap, "wheel speed")
@@ -81,10 +102,13 @@ def preintegrate(scan_stamps, wheel, gyro, config):
     times = (np.asarray(scan_stamps, dtype=np.int64) - origin_ns).astype(float) / 1e9
     # Estimate constant gyro bias only from an actually stationary opening.
     stationary = (rate.times >= 0) & (rate.times <= 1.0)
+    wheel_turn = Samples(wheel_yaw, origin_ns, maximum_gap, "wheel yaw rate") if wheel_yaw else None
     if config.get("estimate_stationary_gyro_bias", True) and stationary.sum() >= 5:
         speeds = speed.at(rate.times[stationary])
         opening = rate.values[stationary]
-        if np.max(np.abs(speeds)) < 0.02 and np.std(opening) < 0.01:
+        no_turn = (np.max(np.abs(wheel_turn.at(rate.times[stationary]))) < 0.001 if wheel_turn is not None
+                   else not config.get("require_wheel_yaw_for_bias", False))
+        if no_turn and np.max(np.abs(speeds)) < 0.02 and np.std(opening) < 0.01:
             bias = float(np.median(opening))
     edges = []
     for start, end in zip(times[:-1], times[1:]):
@@ -106,8 +130,8 @@ def preintegrate(scan_stamps, wheel, gyro, config):
                                   wheel_distance_m=float(sum(edge[4] for edge in edges)))
 
 
-def fuse_trajectory(stamps, lidar_poses, wheel, gyro, config):
-    edges, report = preintegrate(stamps, wheel, gyro, config)
+def fuse_trajectory(stamps, lidar_poses, wheel, gyro, config, wheel_yaw=None):
+    edges, report = preintegrate(stamps, wheel, gyro, config, wheel_yaw=wheel_yaw)
     lidar = np.asarray(lidar_poses)
     yaw = np.arctan2(lidar[:, 1, 0], lidar[:, 0, 0])
     change = np.diff(lidar[:, :2, 3], axis=0)

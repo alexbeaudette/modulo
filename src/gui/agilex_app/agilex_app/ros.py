@@ -56,7 +56,7 @@ class RosBridge:
     def __init__(self):
         from agilex_msgs.msg import Control, ControlModeReport, SessionStatus, SteeringReport, TrailerState
         from agilex_msgs.srv import SessionCommand
-        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+        from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamped
         from nav_msgs.msg import Odometry, Path
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import PointCloud2
@@ -79,10 +79,12 @@ class RosBridge:
         self.hitch_reply = None
         self.control_mode = Latest()
         self.command = Latest()        # (speed, steering)
+        self.differential_command = Latest()  # (speed, yaw rate)
         self.wheel_feedback = Latest() # ESP32 logical LEFT/RIGHT positions, centimetres
         self.wheel_command = Latest()  # ESP32 logical LEFT/RIGHT commands, RPM
         self.base_diagnostic = Latest()
         self.planner_status = {}       # planner id -> latest status text
+        self.controller_status = {}    # controller id -> latest status text
         self.goal = None               # (x, y, yaw) of the last goal
         self.goal_sent = False         # since the session started
         self.pose_overlays_visible = True
@@ -104,12 +106,18 @@ class RosBridge:
         sub(ControlModeReport, "/vehicle/status/control_mode", lambda m: self.control_mode.set(m.mode), 1)
         sub(Control, "/control/command/control_cmd",
             lambda m: self.command.set((m.longitudinal.velocity, m.lateral.steering_tire_angle)), 1)
+        sub(TwistStamped, "/control/differential/cmd_vel",
+            lambda m: self.differential_command.set((m.twist.linear.x, m.twist.angular.z)), 1)
         sub(String, "/vehicle/status_json", lambda m: self._wheel_data(m, feedback=True), 1)
         sub(String, "/vehicle/command_json", lambda m: self._wheel_data(m, feedback=False), 1)
         sub(String, "/vehicle/status/base_diagnostic", lambda m: self.base_diagnostic.set(m.data), 1)
         sub(String, "/planning/hybrid_astar/status", lambda m: self.planner_status.update(truck_hybrid_astar=m.data),
             latched)
         sub(String, "/planner/status", lambda m: self.planner_status.update(v5_planner=m.data), latched)
+        sub(String, "/planning/differential/status",
+            lambda m: self.planner_status.update(differential_planner=m.data), latched)
+        sub(String, "/control/differential/status",
+            lambda m: self.controller_status.update(differential_controller=m.data), latched)
         sub(PoseStamped, "/planning/mission_planning/goal", self._goal, 1)
         sub(PointCloud2, "/map/pointcloud", self._map_cloud, latched)
         sub(PointCloud2, "/rslidar_points", self._lidar, qos_profile_sensor_data)
@@ -120,7 +128,7 @@ class RosBridge:
         sub(Path, "/viz/truck_reference", lambda m: self.paths["planned"].set(path_points(m)), latched)
         sub(Path, "/planning/planner/trailer_path", lambda m: self.paths["trailer"].set(path_points(m)), latched)
         sub(Path, "/control/predicted_path", lambda m: self.paths["prediction"].set(path_points(m)), 1)
-        for topic in ("/planner/markers", "/planning/hybrid_astar/markers"):
+        for topic in ("/planner/markers", "/planning/hybrid_astar/markers", "/planning/differential/markers"):
             sub(MarkerArray, topic, lambda m, topic=topic: self._markers(topic, m), latched)
         sub(MarkerArray, "/viz/vehicle", lambda m: self._markers("/viz/vehicle", m), 1)
         sub(String, "/robot_description", lambda m: self.descriptions.update(vehicle=m.data), latched)

@@ -5,22 +5,23 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/scripts/common.sh"
 usage() {
   echo "Usage: $0 [sensors|mapping|sim|robot] [--dry-run] [name:=value ...]"
   echo "Default: sensors. mapping adds a recorder; robot enables the full driving stack."
-  echo "Environment: ROS_DOMAIN_ID (25), IMU_PORT, CAN_INTERFACE, BAG_ROOT."
+  echo "Required: vehicle_profile:=/path/to/vehicle.json. Connections come from that profile."
 }
 profile=sensors
 if [[ ${1:-} != *:=* && ${1:-} != --* && $# -gt 0 ]]; then profile=$1; shift; fi
 dry_run=false
 args=()
-imu=${IMU_PORT:-/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0}
-can=${CAN_INTERFACE:-can0}
-trailer=true
+vehicle_path=
+operation=auto
+trailer=false
 joy=false
 for option in "$@"; do
   case "$option" in
     --dry-run) dry_run=true ;;
     -h|--help) usage; exit 0 ;;
-    imu_port:=*) imu=${option#*:=} ;;
-    can_interface:=*) can=${option#*:=} ;;
+    vehicle_profile:=*) vehicle_path=${option#*:=}; args+=("$option") ;;
+    operation:=*) operation=${option#*:=}; args+=("$option") ;;
+    imu_port:=*|can_interface:=*) echo "Set device connections in the vehicle profile." >&2; exit 2 ;;
     trailer:=true|trailer:=false) trailer=${option#*:=} ;;
     joy:=true|joy:=false) joy=${option#*:=} ;;
     sim:=*|component:=*|receive_only:=*) echo "Choose a profile instead of overriding $option." >&2; exit 2 ;;
@@ -30,27 +31,19 @@ for option in "$@"; do
 done
 sim=false; passive=true
 case "$profile" in
-  sensors|mapping) components=(tf can lidar imu) ;;
-  sim) sim=true; components=(tf sim planning control visualization) ;;
-  robot) passive=false; components=(tf can lidar imu localization planning control visualization)
-         [[ $trailer == false ]] || components+=(hitch)
-         [[ $joy == false ]] || components+=(joy) ;;
+  sensors|mapping) ;;
+  sim) sim=true ;;
+  robot) passive=false ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
-args=("sim:=$sim" "receive_only:=$passive" "trailer:=$trailer" "joy:=$joy"
-      "can_interface:=$can" "imu_port:=$imu" "${args[@]}")
+[[ -n $vehicle_path ]] || { echo "Select a saved vehicle profile: vehicle_profile:=/path/to/vehicle.json" >&2; exit 2; }
+resolved=$(python3 "$STACK_ROOT/scripts/profile_components.py" "$vehicle_path" "$profile" "$trailer" "$operation" "$dry_run" "$joy")
+mapfile -t components <<< "$resolved"
+args=("sim:=$sim" "receive_only:=$passive" "trailer:=$trailer" "joy:=$joy" "${args[@]}")
 if ! $dry_run; then
   command -v terminator >/dev/null || { echo "Install Terminator: sudo apt install terminator" >&2; exit 1; }
   source_stack
-  if ! $sim; then
-    if ! check_can "$can"; then
-      echo "Bringing up $can at 500 kbit/s (sudo may prompt)..."
-      "$STACK_ROOT/scripts/can_up.sh" "$can"
-      check_can "$can"
-    fi
-    check_imu "$imu"
-  fi
   # Resolve every launch before opening the pane grid, so partial builds/maps fail
   # in the calling terminal instead of starting only half of a profile.
   for component in "${components[@]}"; do
