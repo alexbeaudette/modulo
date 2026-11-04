@@ -19,6 +19,7 @@ records them (as ./launch_terminals.sh mapping, with scripts/record_bag.sh) and 
 a recording (scripts/map.sh create). While engaged it reports each goal and the planner's
 status in its message, so either panel shows that planning has started.
 """
+from .vehicle_profiles import load_profile
 from copy import deepcopy
 import json
 import math
@@ -34,7 +35,7 @@ import rclpy
 from rclpy.node import Node
 
 from .session import CONTROLLERS, DEFAULT_MAP, PLANNERS, SENSORS, MapMaker, SensorCheck, Session, \
-    SessionConfig, controller_options, map_names, mapping_bags, planner_options, terminate
+    SessionConfig, RuntimeSensorCheck, controller_options, map_names, mapping_bags, planner_options, terminate
 
 STATUS_PERIOD_S = 0.25
 STALE_AFTER_S = 0.5
@@ -46,7 +47,8 @@ GRAPH_SETTLE_S = 5.0   # stopped nodes can stay in the ROS graph this long
 PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status")
 # Nodes of a session this manager did not start (another GUI or ./launch_terminals.sh).
 FOREIGN_NODES = {"hunter_can", "agilex_sim", "planner", "localization", "truck_mpc",
-                 "truck_trailer_mpc", "truck_lqr", "truck_trailer_lqr", "agilex_viz"}
+                 "truck_trailer_mpc", "truck_lqr", "truck_trailer_lqr", "agilex_viz",
+                 "vehicle_serial", "vehicle_control", "gamepad", "vehicle_lidar", "vehicle_imu"}
 
 
 class SessionManager(Node):
@@ -57,7 +59,7 @@ class SessionManager(Node):
         from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
         from nav_msgs.msg import Odometry
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
-        from sensor_msgs.msg import Imu, PointCloud2
+        from sensor_msgs.msg import Imu, Joy, PointCloud2
         from std_msgs.msg import Bool, String
         from std_srvs.srv import Trigger
         from rcl_interfaces.srv import SetParametersAtomically
@@ -72,6 +74,8 @@ class SessionManager(Node):
         self.busy = self.stopping = False
         self.message = "Choose a setup, then Start."
         self.seen = {}
+        self._diagnostics = {}
+        self._manual_feedback_waiting = False
         self._last_lidar_timing = None
         self._worker = None
         self._saver = None  # flushes a finished recording without blocking other commands
@@ -95,6 +99,8 @@ class SessionManager(Node):
         self._Bool = Bool
         self.inhibit_pub = self.create_publisher(Bool, "/vehicle/auto_inhibit", latched)
         self.inhibit_pub.publish(Bool(data=True))
+        self.manual_inhibit_pub = self.create_publisher(Bool, "/vehicle/manual_inhibit", latched)
+        self.manual_inhibit_pub.publish(Bool(data=True))
         self.lidar_timing_pub = self.create_publisher(String, "/sensing/lidar/timing", 10)
         self.create_service(SessionCommand, "/agilex/session/command", self._on_command)
         self.create_service(Trigger, "/agilex/session/clear_goal", self._clear_goal)
@@ -112,6 +118,13 @@ class SessionManager(Node):
                                  qos_profile_sensor_data)
         self.create_subscription(VelocityReport, "/vehicle/status/velocity_status",
                                  lambda msg: self._seen("CAN", math.isfinite(msg.longitudinal_velocity)),
+                                 qos_profile_sensor_data)
+        self.create_subscription(Bool, "/vehicle/status/base_ready",
+                                 lambda msg: self._seen("Base", msg.data), 1)
+        self.create_subscription(String, "/vehicle/status/base_diagnostic",
+                                 lambda msg: self._diagnostics.update(Base=(time.monotonic(), msg.data)), 1)
+        self.create_subscription(Joy, "/joy",
+                                 lambda msg: self._seen("Gamepad", bool(msg.axes) and bool(msg.buttons)),
                                  qos_profile_sensor_data)
         self.create_subscription(PoseStamped, "/planning/mission_planning/goal", self._goal, 1)
         self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self._initial_pose, 1)
@@ -188,7 +201,7 @@ class SessionManager(Node):
 
     def _wait_for_can_feedback(self):
         started = time.monotonic()
-        names = ("CAN", "Steering")
+        names = self.runtime(self.session.config).engage_feedback
         while True:
             self.stop_command()
             failures = self.session.failures()
@@ -233,12 +246,16 @@ class SessionManager(Node):
         return time.monotonic() - self.seen.get(name, -math.inf) < STALE_AFTER_S
 
     def required_feedback(self, config):
-        names = ["Pose", "Steering"]
-        if config.trailer:
-            names.append("Hitch angle")
-        if config.mode == "robot":
-            names += ["LiDAR", "IMU"]
-        return names
+        return list(self.runtime(config).feedback)
+
+    def feedback_detail(self, name):
+        received, detail = self._diagnostics.get(name, (-math.inf, ""))
+        return f"{name}: {detail}" if detail and 0 <= time.monotonic() - received < STALE_AFTER_S else None
+
+    def runtime(self, config):
+        if self.session.processes and config is self.session.config:
+            return self.session.runtime_for(config)
+        return config.runtime
 
     def ready(self):
         config = self.session.config if self.session.processes else self.config
@@ -267,7 +284,7 @@ class SessionManager(Node):
         if self.busy:
             raise RuntimeError("Busy; wait for the current step to finish")
         if self._task_running():
-            checking = isinstance(self.task, SensorCheck)
+            checking = isinstance(self.task, (SensorCheck, RuntimeSensorCheck))
             if request.command != C.STOP:
                 raise RuntimeError(("Checking the sensors" if checking else "Making a map") +
                                    "; wait for the result or press Stop")
@@ -276,12 +293,17 @@ class SessionManager(Node):
         if request.command == C.CONFIGURE:
             if active:
                 raise RuntimeError("Stop the session before changing the setup")
+            profile_path = getattr(request, "vehicle_profile", "")
+            if profile_path:
+                load_profile(profile_path)
+                profile_path = str(Path(profile_path).resolve())
             self.config = self.config.updated(
                 mode=request.mode, trailer=request.trailer, map_name=request.map, planner=request.planner,
                 controller=request.controller, can_interface=request.can_interface, imu_port=request.imu_port,
-                steer_delay_s=request.steer_delay_s)
+                steer_delay_s=request.steer_delay_s, vehicle_profile=profile_path,
+                operation=getattr(request, "operation", ""))
             self._refresh_files()
-            self.message = "Ready to start." if self.config.map_name in self.maps else \
+            self.message = "Ready to start." if self.config.operation == "manual" or self.config.map_name in self.maps else \
                 f"Map {self.config.map_name} not found under maps/."
             return self.message
         if request.command == C.SET_SIM_STEERING_DELAY:
@@ -323,14 +345,27 @@ class SessionManager(Node):
         if request.command == C.START:
             self._check_idle()
             self.seen.clear()
+            self._diagnostics.clear()
+            self._manual_feedback_waiting = False
             self.check = None
             config = self.config
             return self._work(lambda: self._wait_for_others() or self.session.start(config),
-                              "Observing: set the initial pose, then Engage.")
+                              "Manual driving: release both bumpers, then hold the manual enable bumper."
+                              if config.operation == "manual" else "Observing: set the initial pose, then Engage.")
+        if request.command in (C.RECORD_SENSORS, C.MAKE_MAP) and (self.config.mode == "robot" or self.config.vehicle_profile):
+            problem = self.config.runtime.mapping_problem
+            if problem:
+                raise RuntimeError(problem)
         if request.command == C.CHECK_SENSORS:
             self._check_idle(robot=True)
-            self.check = SensorCheck(self.root, self.config)
-            return self._start_task(self.check, "Checking the LiDAR, IMU and CAN…", before=self._wait_for_others)
+            runtime = self.config.runtime
+            runtime.require_supported()
+            self.seen.clear()
+            self._diagnostics.clear()
+            self.check = (SensorCheck(self.root, self.config) if runtime.check_backend == "hunter" else
+                          RuntimeSensorCheck(self.root, self.config, self.fresh, detail=self.feedback_detail))
+            return self._start_task(self.check, "Checking " + ", ".join(label for _, label in runtime.sensors) + "…",
+                                    before=self._wait_for_others)
         if request.command == C.MAKE_MAP:
             self._check_idle()
             self._refresh_files()
@@ -356,6 +391,8 @@ class SessionManager(Node):
         if request.command == C.ENGAGE:
             if not active or self.session.motion or self.session.sensor_recording:
                 raise RuntimeError("Start a session first")
+            if self.session.config.operation == "manual":
+                raise RuntimeError("This is a manual session. Use the gamepad enable bumper to drive.")
             if not self.ready():
                 raise RuntimeError("Waiting for feedback: " + ", ".join(self._missing()))
             return self._work(self._engage, "Engaged: replanning saved goal…" if self._saved_goal is not None
@@ -458,6 +495,7 @@ class SessionManager(Node):
         self.busy, self.stopping = True, stopping
         if stopping:
             self.inhibit_pub.publish(self._Bool(data=True))
+            self.manual_inhibit_pub.publish(self._Bool(data=True))
         self.message = "Stopping…" if stopping else "Starting…"
 
         def run():
@@ -478,11 +516,16 @@ class SessionManager(Node):
         session = self.session
         active = bool(session.processes)
         failures = session.failures() if active and not self.busy else []
+        manual_allowed = (active and session.config.mode == "robot" and session.config.operation == "manual"
+                          and not self.busy and not failures and self.ready())
+        self.manual_inhibit_pub.publish(self._Bool(data=not manual_allowed))
         if active and session.config.mode == "robot":
             # Enforce the stop at command arbitration: publishing zeros alone
             # races with the controller's own commands during a sensor pause.
             inhibit = self.busy or not session.motion or not self.ready() or bool(failures)
             self.inhibit_pub.publish(self._Bool(data=inhibit))
+        else:
+            self.inhibit_pub.publish(self._Bool(data=True))
         if not session.motion or self.busy:
             self._feedback_pause_since = None
         if self.stopping or failures:
@@ -524,6 +567,13 @@ class SessionManager(Node):
             self.message = f"Making the map from {self.task.bag.name}: {self.task.progress}"
         if time.monotonic() - self._files_s > FILES_PERIOD_S and not self.busy:
             self._refresh_files()
+        if active and session.config.operation == "manual" and not self.busy and not failures:
+            missing = self._missing()
+            if missing:
+                self.message = " ".join(self.feedback_detail(name) or f"Waiting for {name}." for name in missing)
+            elif self._manual_feedback_waiting:
+                self.message = "Manual driving: release both bumpers, then hold the manual enable bumper."
+            self._manual_feedback_waiting = bool(missing)
         self._resume_goal()
         self.publish_status()
 
@@ -532,7 +582,7 @@ class SessionManager(Node):
         if self.busy:
             return S.STOPPING if self.stopping else S.STARTING
         if self._task_running():
-            return S.CHECKING if isinstance(self.task, SensorCheck) else S.MAPPING
+            return S.CHECKING if isinstance(self.task, (SensorCheck, RuntimeSensorCheck)) else S.MAPPING
         if self.session.processes:
             if self.session.sensor_recording:
                 return S.RECORDING
@@ -543,11 +593,13 @@ class SessionManager(Node):
         """Live while the robot's sensors run, otherwise the last check."""
         S = self.Status
         codes = {"": S.SENSOR_UNKNOWN, "waiting": S.SENSOR_WAITING, "ok": S.SENSOR_OK, "failed": S.SENSOR_FAILED}
+        config = self.session.config if self.session.processes else self.config
+        names = [label for _, label in self.runtime(config).sensors]
         if self.session.processes and self.session.config.mode == "robot":
             return [S.SENSOR_OK if self.fresh(name) else S.SENSOR_FAILED if name in self.seen else S.SENSOR_WAITING
-                    for name in SENSORS.values()]
+                    for name in names]
         results = self.check.results if self.check is not None else {}
-        return [codes[results.get(name, "")] for name in SENSORS.values()]
+        return [codes[results.get(name, "")] for name in names]
 
     def publish_status(self, force=False):
         config = self.session.config if self.session.processes else self.config
@@ -557,10 +609,16 @@ class SessionManager(Node):
         msg.planner, msg.controller = config.planner, config.controller
         msg.can_interface, msg.imu_port = config.can_interface, config.imu_port
         msg.steer_delay_s = config.steer_delay_s
+        msg.vehicle_profile = config.vehicle_profile
+        runtime = self.runtime(config)
+        msg.operation = config.operation
+        msg.operations = list(runtime.operations)
+        msg.runtime_problem = runtime.problem
+        msg.mapping_problem = runtime.mapping_problem
         msg.maps = self.maps
-        msg.planners = planner_options(config.mode, config.trailer)
+        msg.planners = planner_options(config.mode, config.trailer, config.kinematics) if config.operation == "autonomy" else []
         msg.planner_labels = [PLANNERS[name][0] for name in msg.planners]
-        msg.controllers = controller_options(config.trailer)
+        msg.controllers = controller_options(config.trailer, config.kinematics) if config.operation == "autonomy" else []
         msg.controller_labels = [CONTROLLERS[name][0] for name in msg.controllers]
         msg.feedback = self.required_feedback(config)
         msg.feedback_fresh = [self.fresh(name) for name in msg.feedback]
@@ -568,7 +626,7 @@ class SessionManager(Node):
         msg.recording = self.session.recording
         msg.recording_path = str(self.session.recording_path or "")
         msg.log_dir = str(self.session.log_dir or "")
-        msg.sensors = list(SENSORS.values())
+        msg.sensors = [label for _, label in runtime.sensors]
         msg.sensor_states = self.sensor_states()
         msg.bags = self.bags
         now = time.monotonic()
@@ -581,6 +639,7 @@ class SessionManager(Node):
     def shutdown(self):
         """Finish any step in progress, then stop everything this manager started."""
         self.inhibit_pub.publish(self._Bool(data=True))
+        self.manual_inhibit_pub.publish(self._Bool(data=True))
         if self._task_running():
             self.task.stop()
         for thread in (self._worker, self._saver, self._tasker):

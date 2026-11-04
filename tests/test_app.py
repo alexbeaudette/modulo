@@ -457,3 +457,71 @@ def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
     panel.refresh()
     assert not panel.sim_delay_row.isVisible()
     panel.close()
+
+
+def test_vehicle_selector_sends_profile_and_keeps_active_session_configuration(app, tmp_path, monkeypatch):
+    from agilex_app.panel import Panel, IDLE, ENGAGED
+    from agilex_bringup.vehicle_profiles import save_profile, new_profile
+    monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
+    path = save_profile(new_profile())
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    panel.connected, panel.state = True, IDLE
+    panel._select_profile(panel.vehicle_selector.findData(path))
+    command, fields = bridge.sent[-1]
+    assert command == 'CONFIGURE'
+    assert fields['vehicle_profile'] == path and not fields['trailer']
+    assert fields['planner'] == 'truck_hybrid_astar'
+    assert panel._vehicle_path == ''  # selection waits for the manager's status
+    panel.state = ENGAGED
+    panel._select_profile(panel.vehicle_selector.findData(path))
+    assert len(bridge.sent) == 1
+    assert not bridge.reply[0] and 'Stop' in bridge.reply[1]
+
+
+def test_manual_session_displays_built_vehicle_without_world_pose_or_map(app):
+    from agilex_msgs.msg import SessionStatus
+    from agilex_app.window import Window
+    from agilex_bringup.vehicle_profiles import load_profile, robot_description
+
+    bridge = FakeBridge()
+    path = ROOT / "config/vehicles/diff_drive_robot.json"
+    urdf = robot_description(load_profile(path), static=True)
+    bridge.descriptions["vehicle"] = urdf
+    transforms = kinematics(urdf)
+    requested = []
+
+    def transform(target, source):
+        requested.append(target)
+        return transforms.get(source) if target == "base_link" else None
+
+    bridge.transform = transform
+    bridge.status.set(SessionStatus(state=2, mode="robot", operation="manual", operations=["manual"],
+                                   vehicle_profile=str(path), map="no_map_needed", ready=True,
+                                   sensors=["Base", "Gamepad"], sensor_states=[2, 2]))
+    bridge.base_diagnostic = Latest()
+    diagnostic = "USB connected; ESP32 feedback current. Firmware reports motor_ok=false, position_ok=false."
+    bridge.base_diagnostic.set(diagnostic)
+    window = Window(bridge)
+    window.show()
+    window._refresh_panel()
+    # A previously selected world map must not pan the base-frame vehicle out of view.
+    window.view._ways = [(np.array([[100., 100.], [101., 101.]]), "line")]
+    window._refresh_map()
+    app.processEvents()
+    assert window.view.frame == "base_link"
+    assert np.linalg.norm(window.view.center) < 1.
+    assert "vehicle" in window.view._models
+    assert not window.panel.goal_card.isVisible()
+    assert not window.panel.steering_row.isVisible()
+    assert window.panel.primary.text() == "Manual ready"
+    assert window.panel.base_diagnostic_row.isVisible()
+    assert window.panel.base_diagnostic.text() == diagnostic
+    bridge.base_diagnostic.at = 0.
+    window._refresh_panel()
+    assert window.panel.base_diagnostic.text() == "—"
+    requested.clear()
+    window.view.grab()
+    assert requested and set(requested) == {"base_link"}
+    window.close()

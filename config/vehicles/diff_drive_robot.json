@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "name": "Diff drive robot",
+  "kinematics": "differential",
+  "visual_model": "generic",
+  "geometry": {
+    "length": 1.1,
+    "width": 0.74,
+    "height": 0.4,
+    "wheelbase": 0.65,
+    "track_width": 0.585,
+    "wheel_radius": 0.164,
+    "wheel_width": 0.12,
+    "rear_overhang": 0.55
+  },
+  "limits": {
+    "forward_speed": 0.5,
+    "reverse_speed": 0.5,
+    "acceleration": 0.5,
+    "steering_angle_deg": 25.0,
+    "steering_rate_deg_s": 67.60901982543714,
+    "yaw_rate_deg_s": 90.0,
+    "steering_delay": 0.09
+  },
+  "running_gear": {
+    "axle_count": 1
+  },
+  "hardware": {
+    "transport": "serial",
+    "endpoint": "/dev/ttyACM0",
+    "port": 0,
+    "baud_rate": 115200,
+    "driver_package": "vehicle_serial",
+    "driver_executable": "vehicle_serial_node",
+    "adapter": "esp32_serial",
+    "parameters": {
+      "max_rpm": 150.0,
+      "steering_axis": 0
+    }
+  },
+  "hitch": {
+    "enabled": false,
+    "offset": 0.28,
+    "height": 0.408
+  },
+  "sensors": [],
+  "description": "Working ESP32 gamepad setup from diff_drive_robot. Body and wheel geometry are editable template dimensions, not measured calibration. Manual driving uses the RPM cap in I/O.",
+  "geometry_verified": false
+}

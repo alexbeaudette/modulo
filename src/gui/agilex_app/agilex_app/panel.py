@@ -10,6 +10,8 @@ import numpy as np
 from . import theme
 from .map_view import LAYERS
 from .qt import QtCore, QtGui, QtWidgets
+from agilex_bringup.vehicle_profiles import CONNECTIONS, KINEMATICS, available_profiles, load_profile
+from agilex_bringup.vehicle_runtime import resolve_runtime
 
 MOVING_SPEED = 0.02   # [m/s]
 # agilex_msgs/SessionStatus states
@@ -245,8 +247,17 @@ class Panel(QtWidgets.QScrollArea):
     def _header(self, layout):
         header = QtWidgets.QHBoxLayout()
         header.setSpacing(6)
-        title = QtWidgets.QLabel("AgileX")
-        title.setObjectName("title")
+        title = QtWidgets.QComboBox()
+        title.setObjectName("vehicleTitle")
+        self.vehicle_selector = title
+        title.setMinimumContentsLength(7)
+        title.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        title.setToolTip("Select a vehicle profile or open Vehicle Builder")
+        self._vehicle_path = ""
+        self._builders = []
+        self._profile_refresh_at = 0.
+        self._refresh_profiles()
+        title.activated.connect(self._select_profile)
         self.record = QtWidgets.QPushButton("●  Rec")
         self.record.setObjectName("record")
         self.record.setCheckable(True)
@@ -262,9 +273,66 @@ class Panel(QtWidgets.QScrollArea):
         self.terminals.setToolTip("Follow each part's output live in Terminator panes; closing them stops nothing"
                                   if self.has_terminator else "Install Terminator: sudo apt install terminator")
         self.terminals.clicked.connect(self._open_terminals)
-        for widget in (title, None, self.record, self.logs, self.terminals):
+        layout.addWidget(title)
+        for widget in (self.record, self.logs, None, self.terminals):
             header.addStretch() if widget is None else header.addWidget(widget)
         layout.addLayout(header)
+        self.profile_hint = QtWidgets.QLabel()
+        self.profile_hint.setWordWrap(True)
+        self.profile_hint.setObjectName("muted")
+        layout.addWidget(self.profile_hint)
+
+    def _refresh_profiles(self):
+        self.vehicle_selector.blockSignals(True)
+        self.vehicle_selector.clear()
+        for label, path in available_profiles():
+            self.vehicle_selector.addItem(label, path)
+        if self.vehicle_selector.findData(self._vehicle_path) < 0:
+            self.vehicle_selector.addItem(Path(self._vehicle_path).stem, self._vehicle_path)
+        self.vehicle_selector.insertSeparator(self.vehicle_selector.count())
+        self.vehicle_selector.addItem("Vehicle Builder…", "__builder__")
+        self.vehicle_selector.setCurrentIndex(self.vehicle_selector.findData(self._vehicle_path))
+        self.vehicle_selector.blockSignals(False)
+
+    def _select_profile(self, index):
+        path = self.vehicle_selector.itemData(index)
+        if path == "__builder__":
+            self.vehicle_selector.setCurrentIndex(self.vehicle_selector.findData(self._vehicle_path))
+            from .vehicle_builder import VehicleBuilder
+            try:
+                builder = VehicleBuilder(self._vehicle_path, self.window())
+            except (ValueError, OSError) as error:
+                QtWidgets.QMessageBox.warning(self, "Cannot open vehicle", str(error))
+                return
+            builder.saved.connect(lambda *_: self._refresh_profiles())
+            builder.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            self._builders.append(builder)
+            builder.destroyed.connect(lambda *_: self._builders.remove(builder))
+            builder.show()
+            return
+        if not self.connected or self.state != IDLE:
+            self.vehicle_selector.setCurrentIndex(self.vehicle_selector.findData(self._vehicle_path))
+            self.bridge.reply = (False, "Stop the session before selecting a vehicle profile.")
+            return
+        try:
+            profile = load_profile(path)
+        except (ValueError, OSError) as error:
+            self.bridge.reply = (False, str(error))
+            self._refresh_profiles()
+            return
+        # The manager's status confirms selection; do not assume CONFIGURE succeeded.
+        fields = self._setup_fields()
+        fields["vehicle_profile"] = path
+        if path:
+            fields.update(trailer=False, planner="truck_hybrid_astar", controller="truck_mpc",
+                          steer_delay_s=profile['limits']['steering_delay'])
+            if profile['kinematics'] == 'differential':
+                fields.update(mode="robot", operation="manual")
+            else:
+                fields['operation'] = 'autonomy'
+        else:
+            fields['operation'] = 'autonomy'
+        self.bridge.send("CONFIGURE", **fields)
 
     def _session(self, layout):
         self.state_chip = self._chip()
@@ -276,15 +344,22 @@ class Panel(QtWidgets.QScrollArea):
         modes, (self.simulation, self.robot) = self._segmented("Simulation", "Robot")
         self.simulation.setChecked(True)
         setup.addWidget(modes)
+        self.operation_box = QtWidgets.QComboBox()
+        self.operation_box.activated.connect(lambda *_: self._send_setup())
+        setup.addWidget(self._row("Operation", self.operation_box))
         self.trailer = ToggleSwitch()
         self.trailer.setChecked(True)
-        setup.addWidget(self._row("Trailer", self.trailer))
+        self.trailer_row = self._row("Trailer", self.trailer)
+        setup.addWidget(self.trailer_row)
+        self.autonomy_rows = []
         self.map_box, self.planner_box, self.controller_box = (QtWidgets.QComboBox() for _ in range(3))
         for label, combo in (("Map", self.map_box), ("Planner", self.planner_box), ("Controller", self.controller_box)):
             combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(8)
             combo.activated.connect(lambda *_: self._send_setup())
-            setup.addWidget(self._row(label, combo))
+            row = self._row(label, combo)
+            self.autonomy_rows.append(row)
+            setup.addWidget(row)
         self.robot_io = QtWidgets.QWidget()
         io = QtWidgets.QVBoxLayout(self.robot_io)
         io.setContentsMargins(0, 0, 0, 0)
@@ -348,6 +423,7 @@ class Panel(QtWidgets.QScrollArea):
         self.sensors_card = sensors.parentWidget()
         chips = QtWidgets.QHBoxLayout()
         chips.setSpacing(6)
+        self.sensor_chip_layout = chips
         self.sensor_chips = [self._chip() for _ in range(3)]
         for chip in self.sensor_chips:
             chips.addWidget(chip)
@@ -521,6 +597,7 @@ class Panel(QtWidgets.QScrollArea):
         self.speed = QtWidgets.QLabel("—")
         self.speed.setObjectName("speed")
         unit = QtWidgets.QLabel("m/s")
+        self.speed_unit = unit
         unit.setObjectName("unit")
         self.direction, self.mode = self._chip(), self._chip()
         top.addWidget(self.speed)
@@ -531,29 +608,43 @@ class Panel(QtWidgets.QScrollArea):
         vehicle.addLayout(top)
         self.steering = Gauge("°", 25.0, 20.0, 24.0)
         self.steering.setToolTip("Measured tire angle; the white tick is the command")
-        vehicle.addWidget(self._row("Steering", self.steering))
+        self.steering_row = self._row("Steering", self.steering)
+        vehicle.addWidget(self.steering_row)
+        self.wheel_feedback = QtWidgets.QLabel("—")
+        self.wheel_feedback_row = self._row("Positions", self.wheel_feedback)
+        vehicle.addWidget(self.wheel_feedback_row)
+        self.base_diagnostic = QtWidgets.QLabel("—")
+        self.base_diagnostic.setWordWrap(True)
+        self.base_diagnostic.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.base_diagnostic_row = self._row("Base status", self.base_diagnostic)
+        vehicle.addWidget(self.base_diagnostic_row)
         self.hitch = Gauge("°", 80.0, 50.0, 68.75)
         self.hitch.setToolTip("Hitch angle: V5 plans within 68.75°; 80° is a jackknife")
         self.hitch_row = self._row("Hitch", self.hitch)
         vehicle.addWidget(self.hitch_row)
         self.planner_status = QtWidgets.QLabel("—")
         self.planner_status.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        vehicle.addWidget(self._row("Planner", self.planner_status))
+        self.planner_row = self._row("Planner", self.planner_status)
+        vehicle.addWidget(self.planner_row)
         self.command = QtWidgets.QLabel("—")
         vehicle.addWidget(self._row("Command", self.command))
         tips = {"map": "Stop when the truck or trailer would come within the collision margin of a mapped wall "
                        "in the next second. Send the goal again to continue.",
                 "lidar": "Stop when the truck or trailer would come within the collision margin of anything the "
                          "LiDAR sees (red points on the map) in the next second. Robot only."}
+        self.collision_rows = []
         for source, label in (("map", "Map stop"), ("lidar", "LiDAR stop")):
             switch = ToggleSwitch()
             switch.setChecked(self.bridge.collision_stop[source])
             switch.setToolTip(tips[source])
             switch.clicked.connect(lambda on, source=source: self.bridge.set_collision_stop(source, on))
-            vehicle.addWidget(self._row(label, switch))
+            row = self._row(label, switch)
+            self.collision_rows.append(row)
+            vehicle.addWidget(row)
 
     def _goal(self, layout):
         goal = self._card(layout, "POSE AND GOAL")
+        self.goal_card = goal.parentWidget()
         tools = QtWidgets.QHBoxLayout()
         tools.setSpacing(8)
         self.pose_tool = QtWidgets.QPushButton("Set pose")
@@ -601,6 +692,7 @@ class Panel(QtWidgets.QScrollArea):
             self.fields.append(box)
         self.initial_button = QtWidgets.QPushButton("Set pose")
         send_goal = QtWidgets.QPushButton("Send goal")
+        self.send_goal = send_goal
         grid.addWidget(self.initial_button, 1, 0, 1, 3)
         grid.addWidget(send_goal, 1, 3, 1, 3)
         self.initial_button.clicked.connect(lambda: self._send_exact(False))
@@ -618,8 +710,9 @@ class Panel(QtWidgets.QScrollArea):
         buttons = QtWidgets.QHBoxLayout()
         buttons.setSpacing(8)
         fit = QtWidgets.QPushButton("Fit map")
+        self.fit_button = fit
         fit.setToolTip("Show the whole map")
-        fit.clicked.connect(self.view.fit_map)
+        fit.clicked.connect(lambda: self.view.frame_vehicle() if self.view.frame != "map" else self.view.fit_map())
         centre = QtWidgets.QPushButton("Center")
         centre.setToolTip("Follow the vehicle, about 14 m across")
         centre.clicked.connect(self.view.frame_vehicle)
@@ -652,7 +745,8 @@ class Panel(QtWidgets.QScrollArea):
             self.bridge.send(command)
 
     def _setup_fields(self):
-        return dict(mode="robot" if self.robot.isChecked() else "simulation", trailer=self.trailer.isChecked(),
+        return dict(vehicle_profile=self._vehicle_path, mode="robot" if self.robot.isChecked() else "simulation", trailer=self.trailer.isChecked(),
+                    operation=self.operation_box.currentData() or "",
                     map=self.map_box.currentData() or "", planner=self.planner_box.currentData() or "",
                     controller=self.controller_box.currentData() or "", can_interface=self.can.text().strip(),
                     imu_port=self.imu.text().strip(), steer_delay_s=self.sim_delay.value())
@@ -696,11 +790,32 @@ class Panel(QtWidgets.QScrollArea):
         status = bridge.status.value
         self.state = status.state if self.connected else 0
         self._show_session(status)
+        profile_path = getattr(status, "vehicle_profile", "") if self.connected else self._vehicle_path
+        if profile_path != self._vehicle_path or (time.monotonic() >= self._profile_refresh_at and
+                                                not self.vehicle_selector.view().isVisible()):
+            self._vehicle_path = profile_path
+            self._refresh_profiles()
+            if profile_path:
+                try:
+                    profile = load_profile(profile_path)
+                    kind = profile['kinematics']
+                    runtime = resolve_runtime(profile, mode="robot" if self.robot.isChecked() else "simulation",
+                                              operation="manual" if kind == "differential" else "autonomy",
+                                              trailer=self.trailer.isChecked())
+                    self.profile_hint.setText(KINEMATICS[kind] + " · " + CONNECTIONS[profile["hardware"]["transport"]] +
+                                              " · " + (runtime.problem or ("Manual gamepad driving" if kind == "differential" else "Truck-only simulation")))
+                except (ValueError, OSError) as error:
+                    self.profile_hint.setText(str(error))
+            else:
+                self.profile_hint.setText("")
+            self.profile_hint.setVisible(bool(profile_path))
+            self._profile_refresh_at = time.monotonic() + 2.
         self._show_sensors(status)
         self._show_hitch_calibration(status)
         trailer = status.trailer if self.connected else bridge.hitch.fresh(0.5)
         self._show_vehicle(status, trailer)
         self.view.trailer = trailer
+        self.view.manual = self.connected and getattr(status, "operation", "autonomy") == "manual"
         self.view.show_goal = bridge.goal_sent
         self.view.show_vehicle = not self.connected or self.state != 0
 
@@ -713,7 +828,8 @@ class Panel(QtWidgets.QScrollArea):
         combo.setCurrentIndex(max(0, combo.findData(current)))
 
     def _show_setup(self, status):
-        fields = (status.mode, status.trailer, status.map, status.planner, status.controller, status.can_interface,
+        fields = (getattr(status, "vehicle_profile", ""), getattr(status, "operation", "autonomy"),
+                  tuple(getattr(status, "operations", ("autonomy",))), status.mode, status.trailer, status.map, status.planner, status.controller, status.can_interface,
                   status.imu_port, tuple(status.maps), tuple(status.planners), tuple(status.planner_labels),
                   tuple(status.controllers), tuple(status.controller_labels))
         if fields == self.shown:
@@ -724,6 +840,15 @@ class Panel(QtWidgets.QScrollArea):
         self.simulation.setChecked(status.mode != "robot")
         self.robot.setChecked(status.mode == "robot")
         self.trailer.setChecked(status.trailer)
+        self.operation_box.blockSignals(True)
+        operations = list(getattr(status, "operations", ("autonomy",)))
+        self._fill(self.operation_box, operations, ["Manual driving" if name == "manual" else "Autonomous driving" for name in operations],
+                   getattr(status, "operation", "autonomy"))
+        self.operation_box.blockSignals(False)
+        manual = getattr(status, "operation", "autonomy") == "manual"
+        self.trailer_row.setVisible(not manual)
+        for row in self.autonomy_rows:
+            row.setVisible(not manual)
         self._fill(self.map_box, list(status.maps), list(status.maps), status.map)
         self._fill(self.planner_box, list(status.planners), list(status.planner_labels), status.planner)
         self._fill(self.controller_box, list(status.controllers), list(status.controller_labels), status.controller)
@@ -733,11 +858,14 @@ class Panel(QtWidgets.QScrollArea):
             self.can.setText(status.can_interface)
         if not self.imu.hasFocus():
             self.imu.setText(status.imu_port)
-        self.robot_io.setVisible(status.mode == "robot")
+        self.robot_io.setVisible(status.mode == "robot" and not getattr(status, "vehicle_profile", ""))
 
     def _show_session(self, status):
         connected, state = self.connected, self.state
-        self.sim_delay_row.setVisible(connected and status.mode == "simulation")
+        manual = connected and getattr(status, "operation", "autonomy") == "manual"
+        self.fit_button.setText("Fit view" if manual else "Fit map")
+        self.goal_card.setVisible(not manual)
+        self.sim_delay_row.setVisible(connected and status.mode == "simulation" and not manual)
         self.sim_delay.setEnabled(connected and state in (IDLE, OBSERVING, ENGAGED))
         if connected and not self.sim_delay.hasFocus():
             self.sim_delay.setValue(getattr(status, "steer_delay_s", 0.09))
@@ -750,11 +878,12 @@ class Panel(QtWidgets.QScrollArea):
         self.setup.setVisible(connected)
         self.actions.setVisible(connected)
         self.setup.setEnabled(connected and state == IDLE)
-        label, tone, enabled = "Start", "start", connected and state == IDLE
+        problem = getattr(status, "runtime_problem", "") if connected else ""
+        label, tone, enabled = "Start", "start", connected and state == IDLE and not problem
         if state == STARTING:
             label = "Starting…"
         elif state == OBSERVING:
-            label, tone, enabled = "Engage", "engage", status.ready
+            label, tone, enabled = ("Manual ready" if status.ready else "Waiting for controls", "start", False) if manual else ("Engage", "engage", status.ready)
         elif state == ENGAGED:
             label, tone, enabled = "Disengage", "disengage", True
         elif state == STOPPING:
@@ -769,7 +898,7 @@ class Panel(QtWidgets.QScrollArea):
             self.primary.setText(label)
         set_tone(self.primary, tone)
         self.primary.setEnabled(enabled)
-        self.primary.setToolTip("Waiting for the feedback marked red below" if state == OBSERVING and not status.ready else "")
+        self.primary.setToolTip(problem or ("Waiting for the feedback marked red below" if state == OBSERVING and not status.ready else ""))
         self.stop.setEnabled(connected and state in (OBSERVING, ENGAGED, CHECKING, RECORDING, MAPPING))
         # On the robot the sensors card shows LiDAR and IMU.
         feedback = [(name, fresh) for name, fresh in zip(status.feedback, status.feedback_fresh)
@@ -792,9 +921,15 @@ class Panel(QtWidgets.QScrollArea):
             self.record.setText(text)
         self.logs.setEnabled(connected and bool(status.log_dir))
         self.terminals.setEnabled(self.has_terminator and connected and bool(status.log_dir))
-        self.initial_button.setEnabled(state != 3)
+        self.initial_button.setEnabled(state != 3 and not manual)
+        for button in (self.pose_tool, self.goal_tool, self.send_goal, self.exact_toggle):
+            button.setEnabled(not manual)
+        if manual and self.view.tool:
+            self.view.set_tool("")
         trailer = status.trailer if connected else self.trailer.isChecked()
         hint = "Drag on the map. Goal = trailer rear axle." if trailer else "Drag on the map. Goal = truck rear axle."
+        if manual:
+            hint = "Live view around the robot. Release both bumpers, then hold the manual enable bumper to drive."
         if self.goal_hint.text() != hint:
             self.goal_hint.setText(hint)
         bad = self.reply is not None and not self.reply[0] and time.monotonic() < self.reply_until
@@ -803,7 +938,7 @@ class Panel(QtWidgets.QScrollArea):
         elif not connected:
             message = "Display only. Start ./launch.sh for session controls."
         else:
-            message = status.message
+            message = problem if state == IDLE and problem else status.message
         set_elided(self.message, message, 2)
         set_tone(self.message, "bad" if bad else "")
 
@@ -812,15 +947,31 @@ class Panel(QtWidgets.QScrollArea):
         self.sensors_card.setVisible(visible)
         if not visible:
             return
+        while len(self.sensor_chips) < len(status.sensors):
+            chip = self._chip()
+            self.sensor_chips.append(chip)
+            self.sensor_chip_layout.insertWidget(self.sensor_chip_layout.count() - 1, chip)
+        while len(self.sensor_chips) > len(status.sensors):
+            chip = self.sensor_chips.pop()
+            self.sensor_chip_layout.removeWidget(chip)
+            chip.deleteLater()
+        for index, chip in enumerate(self.sensor_chips):
+            chip.setVisible(index < len(status.sensors))
         for chip, name, code in zip(self.sensor_chips, status.sensors, status.sensor_states):
             set_chip(chip, name, SENSOR_TONES[min(code, 3)])
             chip.setToolTip(SENSOR_TIPS[min(code, 3)])
-        self.check_sensors.setEnabled(self.state == IDLE)
+        custom = bool(getattr(status, "vehicle_profile", ""))
+        self.check_sensors.setEnabled(self.state == IDLE and not getattr(status, "runtime_problem", ""))
+        if custom:
+            self.check_sensors.setToolTip("Check this vehicle's configured base, gamepad and sensors with motion inhibited.")
         text = "Checking…" if self.state == CHECKING else "Check sensors"
         if self.check_sensors.text() != text:
             self.check_sensors.setText(text)
         recording = self.state == RECORDING
-        self.record_sensors.setEnabled(self.state == IDLE or recording)
+        mapping_problem = getattr(status, "mapping_problem", "")
+        self.record_sensors.setEnabled((self.state == IDLE and not custom and not mapping_problem) or recording)
+        if custom:
+            self.record_sensors.setToolTip(mapping_problem or "Use Rec during the session to record this run.")
         self.record_sensors.setChecked(recording)
         seconds = int(time.monotonic() - self.recording_since)
         text = "●  Record rosbag" if not recording else \
@@ -836,13 +987,24 @@ class Panel(QtWidgets.QScrollArea):
             if not bags:
                 self.bag_box.addItem("No recordings yet", None)
         self.bag_box.setEnabled(self.state == IDLE and bool(bags))
-        self.make_map.setEnabled(self.state == IDLE and bool(bags))
+        self.make_map.setEnabled(self.state == IDLE and bool(bags) and not custom and not mapping_problem)
+        if custom:
+            self.make_map.setToolTip(mapping_problem or "Mapping is unavailable for this profile.")
         text = "Making…" if self.state == MAPPING else "Make map"
         if self.make_map.text() != text:
             self.make_map.setText(text)
 
     def _show_vehicle(self, status, trailer):
         bridge = self.bridge
+        manual = self.connected and getattr(status, "operation", "autonomy") == "manual"
+        for widget in (self.speed, self.speed_unit, self.direction):
+            widget.setVisible(not manual)
+        self.steering_row.setVisible(not manual)
+        self.wheel_feedback_row.setVisible(manual)
+        self.base_diagnostic_row.setVisible(manual)
+        self.planner_row.setVisible(not manual)
+        for row in self.collision_rows:
+            row.setVisible(not manual)
         if bridge.odometry.fresh(0.5):
             speed = bridge.odometry.value[3]
             if self.speed.text() != f"{abs(speed):.2f}":
@@ -865,6 +1027,14 @@ class Panel(QtWidgets.QScrollArea):
         self.hitch_row.setVisible(trailer)
         self.hitch.set(math.degrees(bridge.hitch.value) if bridge.hitch.fresh(0.5) else None, None)
         text = f"{bridge.command.value[0]:+.2f} m/s   {math.degrees(bridge.command.value[1]):+.1f}°" if commanded else "—"
+        if manual:
+            diagnostic = getattr(bridge, "base_diagnostic", None)
+            self.base_diagnostic.setText(diagnostic.value if diagnostic is not None and diagnostic.fresh(.5) else "—")
+            wheels = getattr(bridge, "wheel_feedback", None)
+            self.wheel_feedback.setText(f"L {wheels.value[0]:+.1f} · R {wheels.value[1]:+.1f} cm"
+                                       if wheels is not None and wheels.fresh(.5) else "—")
+            command = getattr(bridge, "wheel_command", None)
+            text = f"L {command.value[0]:+.0f} · R {command.value[1]:+.0f} RPM" if command is not None and command.fresh(.5) else "—"
         if self.command.text() != text:
             self.command.setText(text)
         planner = "Not running"

@@ -18,6 +18,7 @@ your installed distribution). Run commands from `agilex_stack/`.
 | All sensors / recording | `./scripts/install_deps.sh sensors` | `./scripts/build.sh sensors` |
 | Localization / map display | `./scripts/install_deps.sh localization` | `./scripts/build.sh localization` |
 | Planner and controllers in simulation, the GUI | `./scripts/install_deps.sh sim` | `./scripts/build.sh sim` |
+| Differential manual driving, Airy, WT905 and app | `./scripts/install_deps.sh manual` | `./scripts/build.sh manual` |
 | All four controllers and bringup | `./scripts/install_deps.sh sim` | `./scripts/build.sh controller` |
 | Full robot stack | `./scripts/install_deps.sh all` | `./scripts/build.sh all` |
 | Offline map creation | sensor dependencies, then `./scripts/install_mapping_deps.sh` | No workspace build needed to process an existing bag |

@@ -10,8 +10,9 @@ case "$profile" in
   localization) packages=(agilex_vehicle rslidar_sdk lidar_obstacles agilex_localization agilex_bringup agilex_description agilex_rviz agilex_app) ;;
   controller) packages=(truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr agilex_bringup) ;;
   sim) packages=(agilex_sim agilex_localization planner truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr agilex_bringup agilex_description agilex_rviz agilex_app) ;;
+  manual) packages=(agilex_vehicle vehicle_serial airy_lidar agilex_bringup agilex_app) ;;
   all) packages=() ;;
-  -h|--help) echo "Usage: $0 [sensors|vehicle|lidar|localization|controller|sim|all] [colcon build options]"; exit 0 ;;
+  -h|--help) echo "Usage: $0 [sensors|vehicle|lidar|localization|controller|sim|manual|all] [colcon build options]"; exit 0 ;;
   *) echo "Unknown build profile: $profile" >&2; exit 2 ;;
 esac
 source_ros

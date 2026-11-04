@@ -14,6 +14,8 @@ uint8 MAKE_MAP = 9        # while IDLE: make maps/generated/<map or bag> from th
 uint8 SET_SIM_STEERING_DELAY = 10 # simulation: change steering dead time, idle or running
 
 uint8 command
+string vehicle_profile        # empty: built-in Hunter; otherwise profile JSON path
+string operation              # CONFIGURE: autonomy | manual; empty retains/selects a default
 string mode               # CONFIGURE only: simulation | robot
 bool trailer
 string map                # CONFIGURE: selected map; MAKE_MAP: optional new map name

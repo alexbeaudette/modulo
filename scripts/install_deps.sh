@@ -17,13 +17,14 @@ packages=(git build-essential cmake python3-dev python3-colcon-common-extensions
 case "$profile" in
   sensors) ;;
   localization) packages+=(python3-scipy) ;;
+  manual) packages+=(python3-scipy python3-pytest "ros-${DISTRO}-joy") ;;
   sim|all) packages+=(python3-scipy python3-matplotlib python3-pytest "ros-${DISTRO}-joy") ;;
-  --help|-h) echo "Usage: $0 [sensors|localization|sim|all]"; exit 0 ;;
+  --help|-h) echo "Usage: $0 [sensors|localization|sim|manual|all]"; exit 0 ;;
   *) echo "Unknown dependency profile: $profile" >&2; exit 2 ;;
 esac
 sudo apt-get update
 sudo apt-get install -y "${packages[@]}"
-if [[ $profile == sim || $profile == all ]]; then
+if [[ $profile == sim || $profile == manual || $profile == all ]]; then
   # Qt for Python for ./launch.sh: PySide6 where packaged (Ubuntu 24.04+), else PyQt5.
   sudo apt-get install -y python3-pyside6.qtwidgets 2>/dev/null || sudo apt-get install -y python3-pyqt5
 fi

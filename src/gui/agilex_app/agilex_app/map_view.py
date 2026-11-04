@@ -134,6 +134,7 @@ class MapView(QtWidgets.QWidget):
         self.show_vehicle = True
         self.show_goal = False
         self.hitch_calibration = False
+        self.manual = False
         self.frame = "map"               # base_link while recording: the scan around the vehicle, no map yet
         self.layers = dict.fromkeys(LAYERS, True)
         self.tool = ""
@@ -239,12 +240,12 @@ class MapView(QtWidgets.QWidget):
                     self._models[role] = (urdf, VehicleModel(urdf))
                 except Exception:  # a malformed description must not stop the window
                     self._models.pop(role, None)
-        if not self._framed and (self._ways or self._map_image is not None) and self.width() > 200:
+        if self.frame == "map" and not self._framed and (self._ways or self._map_image is not None) and self.width() > 200:
             if bridge.transform("map", "base_link") is None:
                 self.fit_map()  # no vehicle yet: show the whole map
             self._framed = True
         if self.follow:
-            base = bridge.transform("map", "base_link")
+            base = bridge.transform(self.frame, "base_link")
             if base is not None:
                 ahead = -1.2 if self.trailer else 0.4  # centre of the whole vehicle
                 self.center = base[:2, 3] + ahead * base[:2, 0]
@@ -280,7 +281,9 @@ class MapView(QtWidgets.QWidget):
             if self.layers["LiDAR"]:
                 self._lidar(painter)
                 self._obstacles(painter)
-            self._vehicle_marker(painter)
+            if self.layers["Vehicle"] and self.show_vehicle:
+                if not self._model(painter, "vehicle", "", alpha=1.0):
+                    self._vehicle_marker(painter)
         else:
             self._map_layers(painter)
         if self.hitch_calibration:
@@ -402,9 +405,9 @@ class MapView(QtWidgets.QWidget):
     def _model(self, painter, role, prefix, alpha):
         entry = self._models.get(role)
         if entry is None:
-            return
+            return False
         model = entry[1]
-        transforms = {link: self.bridge.transform("map", prefix + link) for link in model.links}
+        transforms = {link: self.bridge.transform(self.frame, prefix + link) for link in model.links}
         outlines = model.outlines(transforms)
         for _, outline, color in outlines:
             fill = rgba(color, alpha)
@@ -418,6 +421,7 @@ class MapView(QtWidgets.QWidget):
                 painter.setPen(pen(rgba(color, alpha), 1.0))
                 painter.drawPolygon(polygon(outline))
         painter.setBrush(QtCore.Qt.NoBrush)
+        return bool(outlines)
 
     def _markers(self, painter, topics):
         for (topic, _, _), marker in list(self.bridge.markers.items()):
@@ -499,9 +503,11 @@ class MapView(QtWidgets.QWidget):
                 hint = "Waiting for trailer detection…"
         elif self.frame != "map":
             painter.setPen(theme.color(theme.MUTED))
+            manual = getattr(self, "manual", False)
             painter.drawText(QtCore.QRectF(0, 12, self.width(), 24), QtCore.Qt.AlignHCenter,
+                             "Manual driving · live view around the robot." if manual else
                              "Live LiDAR around the vehicle. The map is made from the recording afterwards.")
-            if not self.bridge.lidar.fresh(1.0):
+            if not manual and not self.bridge.lidar.fresh(1.0):
                 hint = "Waiting for the LiDAR…"
         elif self._map_image is None and not self._ways:
             hint = "Choose a setup and press Start to load the map."

@@ -14,6 +14,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Trajectory.msg"
   "msg/TrajectoryPoint.msg"
   "msg/VelocityReport.msg"
+  "msg/WheelRpm.msg"
   "msg/SteeringReport.msg"
   "msg/ControlModeReport.msg"
   "msg/TrailerState.msg"

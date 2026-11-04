@@ -101,7 +101,7 @@ LOCALIZATION_PROFILES = {
 }
 
 
-COMPONENTS = ("all", "tf", "can", "imu", "lidar", "localization", "planning",
+COMPONENTS = ("all", "tf", "can", "base", "imu", "lidar", "localization", "planning",
               "control", "hitch", "visualization", "sim", "joy", "rviz")
 
 
@@ -156,12 +156,34 @@ def _setup(context) -> list:
     if component not in COMPONENTS:
         raise RuntimeError(f"unknown component {component}; choose {', '.join(COMPONENTS)}")
     sim, trailer = flag("sim"), flag("trailer")
+    profile_path = context.launch_configurations.get("vehicle_profile", "")
+    profile, overrides = None, {}
+    if profile_path:
+        from agilex_bringup.vehicle_profiles import load_profile, parameter_overrides
+        from agilex_bringup.vehicle_runtime import resolve_runtime
+        profile = load_profile(profile_path)
+        operation = context.launch_configurations.get("operation", "auto")
+        if operation == "auto":
+            operation = "manual" if profile["kinematics"] == "differential" else "autonomy"
+        runtime = resolve_runtime(profile, mode="simulation" if sim else "robot", trailer=trailer, operation=operation)
+        runtime.require_supported()
+        if operation == "manual":
+            return _manual_actions(profile, runtime, component)
+        overrides = parameter_overrides(profile)
     selected = lambda name: component in ("all", name)
     actions = []
     map_dir = None
     if component in ("all", "localization", "planning", "visualization"):
         map_dir = _resolve_map(arg("map"))
-    if selected("tf"):
+    from agilex_bringup.vehicle_runtime import adapter_id
+    hunter_profile = bool(profile and profile["kinematics"] == "ackermann" and
+                          adapter_id(profile.get("hardware", {})) == "hunter_can")
+    if selected("tf") and hunter_profile:
+        from agilex_bringup.vehicle_profiles import robot_description
+        actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
+                            name="robot_state_publisher",
+                            parameters=[{"robot_description": robot_description(profile)}]))
+    if selected("tf") and not profile:
         for child, (x, y, z, roll, pitch, yaw) in STATIC_TRANSFORMS.items():
             actions.append(Node(
                 package="tf2_ros", executable="static_transform_publisher", name=f"tf_base_link_{child}",
@@ -176,6 +198,8 @@ def _setup(context) -> list:
         raise RuntimeError(f"unknown planner {planner}")
     if planner == "truck_hybrid_astar" and trailer:
         raise RuntimeError("truck_hybrid_astar requires trailer:=false")
+    if profile and planner != "truck_hybrid_astar":
+        raise RuntimeError("Custom Ackermann simulation requires the Hybrid A* planner")
     if selected("planning"):
         if planner == "v5_planner" and not trailer:
             raise RuntimeError("v5_planner requires trailer:=true; use truck_hybrid_astar or straight_line_planner")
@@ -190,12 +214,15 @@ def _setup(context) -> list:
         actions.append(Node(package=package,
                             executable="truck_hybrid_astar_node" if package != "planner" else planner,
                             name="planner", output="screen",
-                            parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)}]))
+                            parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)},
+                                        *([overrides["planning"]] if profile else [])]))
     if selected("control"):
         controller = arg("controller")
         expected = ("truck_trailer_mpc", "truck_trailer_lqr") if trailer else ("truck_mpc", "truck_lqr")
         if controller == "auto":
             controller = expected[0]
+        if profile and controller == "truck_mpc":
+            overrides["control"]["min_acceleration_mps2"] = -profile["limits"]["acceleration"]
         if controller not in expected:
             raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {' or '.join(expected)}")
         if trailer:
@@ -208,18 +235,25 @@ def _setup(context) -> list:
             actions.append(Node(package=controller, executable=controller, name=controller,
                                 output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
                                     {"reference_format": "hybrid_astar" if planner == "truck_hybrid_astar" else "agilex",
-                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory"}]))
+                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory"},
+                                    *([overrides["control"]] if profile else [])]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
-        actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz", parameters=[{"trailer": trailer}]))
-        actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
-                            name="robot_state_publisher",
-                            parameters=[{"robot_description": _robot_description(trailer)}]))
+        actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz",
+                            parameters=[{"trailer": trailer}, *([overrides["viz"]] if profile else [])]))
+        if profile:
+            from agilex_bringup.vehicle_profiles import robot_description
+        description = robot_description(profile) if profile else _robot_description(trailer)
+        goal_description = robot_description(profile, static=True) if profile else _robot_description(trailer, static=True)
+        if not hunter_profile:
+            actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
+                                name="robot_state_publisher",
+                                parameters=[{"robot_description": description}]))
         # A static copy under goal/: viz_node places goal/base_link at the goal.
         actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
                             name="goal_state_publisher", namespace="goal",
-                            parameters=[{"robot_description": _robot_description(trailer, static=True),
+                            parameters=[{"robot_description": goal_description,
                                          "frame_prefix": "goal/"}]))
     if component == "rviz" or (selected("visualization") and flag("rviz")):
         actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
@@ -227,23 +261,25 @@ def _setup(context) -> list:
                             arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
-            sim_overrides = {"trailer_enabled": trailer}
+            sim_overrides = {"trailer_enabled": trailer, **overrides.get("sim", {})}
             steer_delay = LaunchConfiguration("steer_delay_s", default="").perform(context)
             if steer_delay:
                 sim_overrides["steer_delay_s"] = float(steer_delay)
             actions.append(Node(package="agilex_sim", executable="sim", name="agilex_sim", output="screen",
                                 parameters=[_share("agilex_sim", "config", "sim.param.yaml"), sim_overrides]))
         return _supervise(actions)
-    if selected("can"):
-        actions.append(Node(package="agilex_vehicle", executable="hunter_can", name="hunter_can", output="screen",
-                            parameters=[_share("agilex_vehicle", "config", "hunter_can.param.yaml"),
-                                        {"can_interface": arg("can_interface"), "receive_only": flag("receive_only")}]))
-    if selected("imu"):
-        actions.append(Node(package="agilex_vehicle", executable="wt905_imu", name="wt905_imu", output="screen",
-                            parameters=[_share("agilex_vehicle", "config", "wt905_imu.param.yaml"), {"port": arg("imu_port")}]))
+    if any(selected(name) for name in ("can", "imu", "lidar")):
+        from agilex_bringup.vehicle_profiles import load_profile
+        from agilex_bringup.vehicle_runtime import resolve_runtime
+        hardware_profile = profile or load_profile()
+        if not profile:
+            hardware_profile["hardware"]["endpoint"] = arg("can_interface")
+            next(sensor for sensor in hardware_profile["sensors"] if sensor["type"] == "imu")["connection"]["endpoint"] = arg("imu_port")
+        runtime = resolve_runtime(hardware_profile, mode="robot", trailer=trailer, builtin=not profile)
+        for spec in runtime.nodes:
+            if selected(spec.component):
+                actions.append(_driver_node(spec, {"receive_only": flag("receive_only")} if spec.component == "can" else {}))
     if selected("lidar"):
-        actions.append(Node(package="rslidar_sdk", executable="rslidar_sdk_node", name="rslidar_sdk_node", output="screen",
-                            parameters=[{"config_path": _share("agilex_bringup", "config", "rslidar_helios.yaml")}]))
         # Obstacle points for the V5 planner's collision stop: the scan without floor, truck and trailer.
         actions.append(Node(package="lidar_obstacles", executable="lidar_obstacles", name="lidar_obstacles",
                             output="screen",
@@ -269,8 +305,35 @@ def _setup(context) -> list:
     return _supervise([LogInfo(msg=f"agilex component={component}, sim={sim}, trailer={trailer}")] + actions)
 
 
+def _manual_actions(profile, runtime, component):
+    """Manual sessions need neither a map nor an autonomous planner/controller."""
+    from agilex_bringup.vehicle_profiles import robot_description
+
+    selected = lambda name: component in ("all", name)
+    actions = [_driver_node(spec)
+               for spec in runtime.nodes if selected(spec.component)]
+    if selected("visualization"):
+        # No measured wheel angles/pose yet. A fixed model accurately displays
+        # the configured rig in base_link without publishing fictitious odometry.
+        actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
+                            name="robot_state_publisher", parameters=[{
+                                "robot_description": robot_description(profile, static=True)}]))
+    if component != "all" and component not in runtime.components:
+        raise RuntimeError(f"{component} is not part of this manual session")
+    return _supervise(actions)
+
+
+def _driver_node(spec, overrides=None):
+    parameters = {**spec.parameters,
+                  **{name: _share(*path) for name, path in spec.parameter_paths}, **(overrides or {})}
+    return Node(package=spec.package, executable=spec.executable, name=spec.name, output="screen",
+                parameters=[*[_share(*path) for path in spec.parameter_files], parameters])
+
+
 def generate_launch_description() -> LaunchDescription:
     args = {
+        "vehicle_profile": ("", "vehicle profile JSON path; empty retains built-in Hunter"),
+        "operation": ("auto", "auto | autonomy | manual; supported operations depend on the vehicle"),
         "component": ("all", "all or one independently runnable subsystem"),
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),

@@ -14,6 +14,11 @@ uint8 state
 string message                # result of the last command, or the reason motion stopped
 
 # Configuration of the current (or next) session
+string vehicle_profile        # empty: built-in Hunter; otherwise profile JSON path
+string operation              # autonomy | manual
+string[] operations           # operations implemented for the selected vehicle/mode
+string runtime_problem        # unsupported configuration; package/device checks follow at Start
+string mapping_problem        # empty when the selected vehicle supports mapping
 string mode                   # simulation | robot
 bool trailer
 string map

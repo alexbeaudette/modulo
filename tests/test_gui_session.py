@@ -216,6 +216,89 @@ def feedback(node, *names):
         node.seen[name] = time.monotonic()
 
 
+def test_manual_vehicle_readiness_and_loss_gate_without_restarting_base(manager, tmp_path, monkeypatch):
+    from agilex_bringup.vehicle_profiles import load_profile, save_profile
+    monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    monkeypatch.setattr(session_module.os, "access", lambda *_: True)
+    monkeypatch.setattr(session_module, "bring_up_can", lambda *_: pytest.fail("Serial robot checked CAN"))
+    profile = load_profile(ROOT / "config/vehicles/diff_drive_robot.json")
+    path = save_profile(profile)
+    node, _ = manager
+    assert command(node, "CONFIGURE", vehicle_profile=path, mode="robot", map="no_map_needed").accepted
+    assert node.config.operation == "manual"
+    assert command(node, "START").accepted
+    assert set(node.session.processes) == {"base", "joy", "visualization"}
+    assert node.required_feedback(node.session.config) == ["Base", "Gamepad"]
+    manual, auto = [], []
+    node.manual_inhibit_pub = SimpleNamespace(publish=lambda msg: manual.append(msg.data))
+    node.inhibit_pub = SimpleNamespace(publish=lambda msg: auto.append(msg.data))
+    feedback(node, "Base", "Gamepad")
+    node._tick()
+    assert node.ready() and manual[-1] is False and auto[-1] is True
+    assert not command(node, "ENGAGE").accepted
+    node.session.events.clear()
+    node.seen["Base"] -= 1.
+    node._tick()
+    assert manual[-1] is True
+    assert not node.session.events  # bridge stays connected; selector stops motion
+    assert command(node, "STOP").accepted
+    assert not node.session.processes
+
+
+def test_registered_driver_check_keeps_motion_inhibited(manager, tmp_path, monkeypatch):
+    from agilex_bringup.vehicle_profiles import load_profile, save_profile
+    monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    monkeypatch.setattr(session_module.os, "access", lambda *_: True)
+    monkeypatch.setattr(session_module, "Session", FakeSession)
+    path = save_profile(load_profile(ROOT / "config/vehicles/diff_drive_robot.json"))
+    node, _ = manager
+    command(node, "CONFIGURE", vehicle_profile=path, mode="robot")
+    gates = []
+    node.manual_inhibit_pub = SimpleNamespace(publish=lambda msg: gates.append(msg.data))
+    assert command(node, "CHECK_SENSORS").accepted
+    feedback(node, "Base", "Gamepad")
+    node._tick()
+    assert gates[-1] is True
+    node._tasker.join(timeout=3.)
+    assert not node._tasker.is_alive()
+    assert node.check.results == {"Base": "ok", "Gamepad": "ok"}
+    assert not node.check.session.processes
+
+
+def test_manual_session_explains_feedback_timeout_and_recovers(manager, tmp_path, monkeypatch):
+    from agilex_bringup.vehicle_profiles import load_profile, save_profile
+    monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    monkeypatch.setattr(session_module.os, "access", lambda *_: True)
+    path = save_profile(load_profile(ROOT / "config/vehicles/diff_drive_robot.json"))
+    node, _ = manager
+    command(node, "CONFIGURE", vehicle_profile=path, mode="robot")
+    command(node, "START")
+    feedback(node, "Gamepad")
+    fault = "USB connected; ESP32 feedback timed out."
+    node._diagnostics["Base"] = (time.monotonic(), fault)
+    node._tick()
+    assert node.message == "Base: " + fault
+    assert not node.ready()
+    feedback(node, "Base")
+    node._tick()
+    assert node.ready() and "Manual driving" in node.message
+
+
+def test_runtime_check_reports_link_diagnostic_instead_of_no_feedback(tmp_path, monkeypatch):
+    from agilex_bringup.session import RuntimeSensorCheck
+    from agilex_bringup.vehicle_profiles import load_profile, save_profile
+    monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    monkeypatch.setattr(session_module.os, "access", lambda *_: True)
+    monkeypatch.setattr(session_module, "Session", FakeSession)
+    path = save_profile(load_profile(ROOT / "config/vehicles/diff_drive_robot.json"))
+    config = SessionConfig().updated(vehicle_profile=path, mode="robot")
+    check = RuntimeSensorCheck(tmp_path, config, lambda name: name == "Gamepad", timeout=0.,
+                               detail=lambda name: "Base: USB connected; ESP32 feedback timed out.")
+    assert check.run() == "Base: USB connected; ESP32 feedback timed out."
+    assert check.results == {"Base": "failed", "Gamepad": "ok"}
+    assert not check.session.processes
+
+
 def test_lidar_timing_records_interruption_and_keeps_watchdog_freshness(manager, monkeypatch):
     import json
     from types import SimpleNamespace

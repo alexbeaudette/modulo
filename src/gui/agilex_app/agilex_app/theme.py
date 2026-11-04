@@ -64,6 +64,7 @@ QToolTip { background: #1f232b; color: #e6e9ef; border: 1px solid #323844; paddi
 #AgilexPanel QComboBox:disabled, #AgilexPanel QLineEdit:disabled, #AgilexPanel QDoubleSpinBox:disabled {
   color: #5d6573; background: #222630; border-color: #2b303a; }
 #AgilexPanel QComboBox::drop-down { border: none; width: 20px; }
+#AgilexPanel QComboBox#vehicleTitle { font-size: 13pt; font-weight: 700; }
 #AgilexPanel QComboBox QAbstractItemView { background: #282d37; color: #e6e9ef; border: 1px solid #353b47;
   selection-background-color: #4c9aff; outline: none; }
 
@@ -108,4 +109,43 @@ QToolTip { background: #1f232b; color: #e6e9ef; border: 1px solid #323844; paddi
 #AgilexPanel QLabel#chip[tone="warn"] { color: #f5a524; background: rgba(245, 165, 36, 0.14); }
 #AgilexPanel QLabel#chip[tone="bad"] { color: #f04f5f; background: rgba(240, 79, 95, 0.14); }
 #AgilexPanel QLabel#chip[tone="accent"] { color: #4c9aff; background: rgba(76, 154, 255, 0.16); }
+"""
+
+# The builder uses the same panel controls/cards so palette changes stay consistent.
+STYLESHEET += STYLESHEET.replace("#AgilexPanel", "#VehicleBuilder")
+STYLESHEET += """
+#VehicleBuilder { background: #16181d; }
+#VehicleBuilder QLabel#builderTitle { font-size: 17pt; font-weight: 700; }
+#VehicleBuilder QPushButton#builderSave { background: #4c9aff; color: #0f1115;
+  border-color: #4c9aff; font-weight: 700; padding: 8px 22px; }
+#VehicleBuilder QPushButton#builderSave:hover { background: #64a8ff; }
+#VehicleBuilder QTabWidget::pane { border: none; background: #16181d; }
+#VehicleBuilder QTabBar::tab { background: #222731; color: #8b93a3; border: none;
+  padding: 10px 10px; margin-right: 3px; border-radius: 7px; font-size: 8.5pt; }
+#VehicleBuilder QTabBar::tab:selected { background: #29394f; color: #9dc6ff; }
+#VehicleBuilder QTabBar::tab:hover { color: #e6e9ef; background: #2a3342; }
+#VehicleBuilder QScrollArea, #VehicleBuilder QScrollArea > QWidget > QWidget { background: #16181d; }
+#VehicleBuilder QScrollBar:vertical { background: #16181d; width: 6px; margin: 0; }
+#VehicleBuilder QScrollBar::handle:vertical { background: #323844; border-radius: 3px; min-height: 28px; }
+#VehicleBuilder QScrollBar::add-line:vertical, #VehicleBuilder QScrollBar::sub-line:vertical { height: 0; }
+#VehicleBuilder QScrollBar::add-page:vertical, #VehicleBuilder QScrollBar::sub-page:vertical { background: none; }
+#VehicleBuilder QListWidget { background: #282d37; border: 1px solid #353b47; border-radius: 7px; padding: 4px; }
+#VehicleBuilder QListWidget::item { padding: 7px; border-radius: 4px; }
+#VehicleBuilder QListWidget::item:selected { background: #303d51; color: #c9e0ff; }
+#VehicleBuilder QDoubleSpinBox::up-button, #VehicleBuilder QDoubleSpinBox::down-button {
+  width: 16px; border: none; background: transparent; }
+#VehicleBuilder QCheckBox { spacing: 9px; color: #c9ced8; }
+#VehicleBuilder QCheckBox::indicator { width: 16px; height: 16px; border-radius: 5px;
+  border: 1px solid #48556a; background: #282d37; }
+#VehicleBuilder QCheckBox::indicator:checked { background: #4c9aff; border-color: #6aafff; }
+#VehicleBuilder QDoubleSpinBox#dimensionEditor { background: #243b5b; color: #e6f0ff;
+  border: 1px solid #4c9aff; border-radius: 7px; padding: 0 4px; min-height: 0; }
+"""
+
+STYLESHEET += """
+#VehicleBuilder QSpinBox { background: #282d37; color: #e6e9ef; border: 1px solid #353b47;
+  border-radius: 6px; padding: 3px 8px; min-height: 20px; }
+#VehicleBuilder QSpinBox:disabled { color: #5d6573; background: #222630; }
+#VehicleBuilder QSpinBox::up-button, #VehicleBuilder QSpinBox::down-button {
+  width: 16px; border: none; background: transparent; }
 """

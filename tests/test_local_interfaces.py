@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_custom_interfaces_belong_to_one_local_package():
     names = ("Control", "Lateral", "Longitudinal", "Trajectory", "TrajectoryPoint",
-             "VelocityReport", "SteeringReport", "ControlModeReport", "TrailerState")
+             "VelocityReport", "SteeringReport", "ControlModeReport", "TrailerState", "WheelRpm")
     for name in names:
         message = get_message(f"agilex_msgs/msg/{name}")
         assert message.__module__.startswith("agilex_msgs.msg.")

@@ -10,9 +10,23 @@ are defined locally and it needs no other driving framework or workspace.
 
 ```bash
 ./scripts/setup.sh      # first time only: dependencies, build and the offline mapper
-./launch.sh             # the AgileX app
+./launch.sh             # the driving app; select a vehicle in the top-left menu
+./launch_vehicle_builder.sh # create/edit independent vehicle profiles
 ./launch_terminals.sh   # or the stack in Terminator panes, without the app
 ```
+
+The top-left vehicle menu also opens **Vehicle Builder…**. Create a profile,
+set its geometry and motion limits, and place sensors using the top/side preview.
+Profiles are saved as JSON under `config/vehicles/`, without manufacturer grouping.
+Custom Ackermann profiles support truck-only simulation using Hybrid A* and
+truck MPC/LQR. **Diff drive robot** now supports manual driving through the
+app using its ESP32 serial base and gamepad. Build with `./scripts/build.sh manual`,
+select it, check **Vehicle Builder → I/O**, then Start in Robot / Manual driving.
+Release both bumpers, then hold the configured manual enable bumper. Airy and
+WT905 sensors can be added to its profile. Differential simulation/autonomy,
+custom trailers and four-wheel-steering runtime remain unavailable. The built-in
+Hunter retains its existing robot/trailer workflow. See [modular vehicles](docs/vehicles.md)
+for setup, architecture and supported capabilities.
 
 The app does everything from one window: it drives the simulator or the robot,
 checks the sensors, records rosbags and makes maps ([The AgileX app](#the-agilex-app)).
@@ -147,7 +161,7 @@ and [independent tests](docs/testing.md) for details and individual commands.
 source install/lyrical/local_setup.bash
 ```
 
-Profiles: `vehicle`, `lidar`, `sensors`, `localization`, `sim`, `all`.
+Profiles: `vehicle`, `lidar`, `sensors`, `localization`, `sim`, `manual`, `all`.
 Build/install folders are separated by `ROS_DISTRO`, for example
 `build/lyrical` and `install/lyrical`. The original copied Humble artifacts
 are not used. Scripts source the current ROS distribution and this workspace

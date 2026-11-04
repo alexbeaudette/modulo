@@ -118,6 +118,27 @@
   <xacro:steered_wheel side="left" y="${track_half}"/>
   <xacro:steered_wheel side="right" y="${-track_half}"/>
 
+  <!-- Rear coupling remains fitted when the trailer is detached. The height
+       matches the trailer kingpin's visual centre; hitch kinematics stay at z=0. -->
+  <joint name="hunter_hitch_mount_joint" type="fixed">
+    <parent link="base_link"/><child link="hunter_hitch_mount"/>
+    <origin xyz="${-(hitch_offset + 0.15) / 2} 0 0.383"/>
+  </joint>
+  <link name="hunter_hitch_mount">
+    <visual><geometry><box size="${hitch_offset - 0.15} 0.06 0.05"/></geometry>
+      <material name="hunter_hitch_steel"><color rgba="0.28 0.34 0.42 1"/></material>
+    </visual>
+  </link>
+  <joint name="hunter_hitch_coupling_joint" type="fixed">
+    <parent link="base_link"/><child link="hunter_hitch_coupling"/>
+    <origin xyz="${-hitch_offset} 0 0.408"/>
+  </joint>
+  <link name="hunter_hitch_coupling">
+    <visual><geometry><sphere radius="0.035"/></geometry>
+      <material name="hunter_hitch_metal"><color rgba="0.65 0.72 0.80 1"/></material>
+    </visual>
+  </link>
+
   <!-- RViz colours each link by its first visual, so every trailer part is its own link. -->
   <xacro:macro name="trailer_part" params="name material *origin *geometry">
     <joint name="${name}" type="fixed">

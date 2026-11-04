@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "name": "AgileX Hunter 2.0",
+  "kinematics": "ackermann",
+  "visual_model": "generic",
+  "geometry": {
+    "length": 1.1,
+    "width": 0.74,
+    "height": 0.4,
+    "wheelbase": 0.65,
+    "track_width": 0.585,
+    "wheel_radius": 0.164,
+    "wheel_width": 0.12,
+    "rear_overhang": 0.15
+  },
+  "limits": {
+    "forward_speed": 0.5,
+    "reverse_speed": 0.5,
+    "acceleration": 0.5,
+    "steering_angle_deg": 25.0,
+    "steering_rate_deg_s": 67.60901982543714,
+    "yaw_rate_deg_s": 90.0,
+    "steering_delay": 0.09
+  },
+  "running_gear": {
+    "axle_count": 2
+  },
+  "hardware": {
+    "transport": "can",
+    "endpoint": "can0",
+    "port": 0,
+    "baud_rate": 115200,
+    "driver_package": "agilex_vehicle",
+    "driver_executable": "hunter_can",
+    "adapter": "hunter_can",
+    "parameters": {}
+  },
+  "hitch": {
+    "enabled": true,
+    "offset": 0.28,
+    "height": 0.408
+  },
+  "sensors": [
+    {
+      "name": "lidar",
+      "type": "helios",
+      "x": 0.82,
+      "y": 0.0,
+      "z": 0.305,
+      "roll": 0.0,
+      "pitch": 0.0,
+      "yaw": 0.0,
+      "connection": {
+        "transport": "udp",
+        "endpoint": "192.168.1.200",
+        "port": 6699,
+        "baud_rate": 115200,
+        "driver_package": "rslidar_sdk",
+        "driver_executable": "rslidar_sdk_node",
+        "adapter": "helios",
+        "parameters": {
+          "difop_port": 7788
+        }
+      }
+    },
+    {
+      "name": "imu_link",
+      "type": "imu",
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.15,
+      "roll": 0.0,
+      "pitch": 0.0,
+      "yaw": 0.0,
+      "connection": {
+        "transport": "serial",
+        "endpoint": "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0",
+        "port": 0,
+        "baud_rate": 115200,
+        "driver_package": "agilex_vehicle",
+        "driver_executable": "wt905_imu",
+        "adapter": "wt905",
+        "parameters": {}
+      }
+    }
+  ],
+  "description": "AgileX Hunter 2.0 tractor with calibrated Hunter CAN driver, Helios LiDAR and WT905 IMU. Editable Vehicle Builder profile; use the built-in Hunter for the existing trailer workflow."
+}

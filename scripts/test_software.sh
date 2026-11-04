@@ -7,12 +7,13 @@ paths=("$STACK_ROOT"/tests/test_*.py)
 packages=()
 case "$profile" in
   hardware) packages=(agilex_vehicle) ;;
+  manual) packages=(vehicle_serial) ;;
   localization) packages=(agilex_localization lidar_obstacles) ;;
   planner) packages=(planner planner_core) ;;
   controller) packages=(truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr) ;;
   sim) packages=(agilex_sim) ;;
-  all) packages=(agilex_vehicle agilex_localization lidar_obstacles planner planner_core truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr agilex_sim) ;;
-  --help|-h) echo "Usage: $0 [hardware|localization|planner|controller|sim|all] [pytest options]"; exit 0 ;;
+  all) packages=(agilex_vehicle vehicle_serial agilex_localization lidar_obstacles planner planner_core truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr agilex_sim) ;;
+  --help|-h) echo "Usage: $0 [hardware|manual|localization|planner|controller|sim|all] [pytest options]"; exit 0 ;;
   *) echo "Unknown test profile: $profile" >&2; exit 2 ;;
 esac
 source_stack

@@ -15,7 +15,7 @@ separate conversion before replay into this stack.
 | Frame | Meaning |
 |---|---|
 | `map` | Fixed world frame of the map (`pointcloud_map.pcd`, `lanelet2_map.osm`). |
-| `base_link` | Truck **rear-axle centre**, on the ground. x forward, y left, z up. |
+| `base_link` | Hunter rear-axle centre; drive-axle midpoint for the single-axle differential preset. On the ground, x forward, y left, z up. |
 | `lidar` | RoboSense Helios. Static `base_link → lidar`: x 0.82, y 0, z 0.305, no rotation. |
 | `imu_link` | WT905 IMU. Static `base_link → imu_link`: x 0, y 0, z 0.15, no rotation. |
 
@@ -41,6 +41,12 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/planning/planner/trailer_path` | `nav_msgs/Path` (latched) | planner | `truck_trailer_mpc`, `truck_trailer_lqr`, viz |
 | `/control/command/control_cmd` | `agilex_msgs/Control` | selected `truck_mpc` / `truck_lqr` (`trailer:=false`) or `truck_trailer_mpc` / `truck_trailer_lqr` (`trailer:=true`) | vehicle node, sim |
 | `/vehicle/auto_inhibit` | `std_msgs/Bool` (latched), 20 Hz: true blocks autonomous commands; once received, a heartbeat older than 0.3 s also blocks them | GUI session manager | vehicle command arbiter; joystick deadman retains priority |
+| `/vehicle/manual_inhibit` | `std_msgs/Bool` (latched), 20 Hz: inhibits ESP32 manual input; absent/stale heartbeat also inhibits it | GUI session manager | ESP32 command selector |
+| `/vehicle/status/base_ready` | `std_msgs/Bool`: open USB link, fresh validated progressing ESP32 replies and a live command selector; firmware flags are diagnostic in manual mode | ESP32 serial bridge | session manager, ESP32 selector |
+| `/vehicle/status/base_diagnostic` | `std_msgs/String`: USB connection, reply/selector freshness and raw firmware `motor_ok`/`position_ok` reports | ESP32 serial bridge | session manager, app, run recording |
+| `/vehicle/command_json`, `/vehicle/status_json` | `std_msgs/String`: ESP32 command and feedback wire fields; wheel feedback positions are cm | ESP32 selector / serial bridge | serial bridge / app |
+| `/vehicle/status/command_sent` | `std_msgs/String`: exact command JSON including sequence, published only after a complete serial write; compare reply sequence to confirm receipt | ESP32 serial bridge | diagnostics, run recording |
+| `/vehicle/rpm_command` | `agilex_msgs/WheelRpm`: logical LEFT/RIGHT RPM, reserved for a supported ROS-control operation | external motion adapter | ESP32 selector; manual sessions inhibit this input |
 | `/vehicle/status/velocity_status` | `agilex_msgs/VelocityReport` | vehicle node, sim | localization |
 | `/vehicle/status/steering_status` | `agilex_msgs/SteeringReport` | vehicle node, sim | controllers, localization |
 | `/vehicle/status/control_mode` | `agilex_msgs/ControlModeReport` | vehicle node, sim | (monitoring) |
@@ -68,6 +74,14 @@ control again after an e-stop or RC takeover.
 Service: `/agilex/session/command` (`agilex_msgs/SessionCommand`) configures,
 starts, engages, disengages and stops the GUI's session, and starts or stops
 its recording. Commands return at once; progress appears on the status topic.
+
+Session configuration now includes `operation` (`autonomy` or `manual`). Status
+reports supported operations, runtime/mapping limitations and the selected
+vehicle's feedback/sensor list. Manual ESP32 sessions require Base and Gamepad,
+without Pose or Steering; they publish no fabricated steering/odometry. Their
+view is in `base_link` (the drive-axle midpoint for a single-axle differential
+profile). Driver details and capability limits are in [vehicles.md](vehicles.md).
+Rebuild message consumers, including the RViz panel, after this interface update.
 
 The manager retains the latest goal across feedback stops and Disengage. On
 Engage, it waits for the planner subscription and fresh feedback, then resends

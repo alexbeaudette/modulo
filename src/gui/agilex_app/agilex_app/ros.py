@@ -79,6 +79,9 @@ class RosBridge:
         self.hitch_reply = None
         self.control_mode = Latest()
         self.command = Latest()        # (speed, steering)
+        self.wheel_feedback = Latest() # ESP32 logical LEFT/RIGHT positions, centimetres
+        self.wheel_command = Latest()  # ESP32 logical LEFT/RIGHT commands, RPM
+        self.base_diagnostic = Latest()
         self.planner_status = {}       # planner id -> latest status text
         self.goal = None               # (x, y, yaw) of the last goal
         self.goal_sent = False         # since the session started
@@ -101,6 +104,9 @@ class RosBridge:
         sub(ControlModeReport, "/vehicle/status/control_mode", lambda m: self.control_mode.set(m.mode), 1)
         sub(Control, "/control/command/control_cmd",
             lambda m: self.command.set((m.longitudinal.velocity, m.lateral.steering_tire_angle)), 1)
+        sub(String, "/vehicle/status_json", lambda m: self._wheel_data(m, feedback=True), 1)
+        sub(String, "/vehicle/command_json", lambda m: self._wheel_data(m, feedback=False), 1)
+        sub(String, "/vehicle/status/base_diagnostic", lambda m: self.base_diagnostic.set(m.data), 1)
         sub(String, "/planning/hybrid_astar/status", lambda m: self.planner_status.update(truck_hybrid_astar=m.data),
             latched)
         sub(String, "/planner/status", lambda m: self.planner_status.update(v5_planner=m.data), latched)
@@ -155,6 +161,16 @@ class RosBridge:
         self.node.destroy_node()
 
     # ------------------------------------------------------------ callbacks
+
+    def _wheel_data(self, msg, feedback):
+        try:
+            value = json.loads(msg.data)
+            keys = ("LEFT_Feedback", "RIGHT_Feedback") if feedback else ("LEFT", "RIGHT")
+            wheels = tuple(float(value[key]) for key in keys)
+            if all(map(math.isfinite, wheels)):
+                (self.wheel_feedback if feedback else self.wheel_command).set(wheels)
+        except (TypeError, ValueError, KeyError):
+            pass
 
     def _odometry(self, msg):
         p = msg.pose.pose
