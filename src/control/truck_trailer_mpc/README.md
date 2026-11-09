@@ -52,11 +52,23 @@ The stack uses a 40-step horizon at 0.05 s, ±0.5 m/s speed and ±25° steering.
 
 `gamma_reference_mode: planned` uses the planner's truck and trailer headings.
 The ROS adapter computes `wrap(truck_yaw - trailer_yaw)` per paired sample;
-the core reads it at the trailer's path projection and, for each horizon
-step, where the trailer will be at the planned speed, clamped to
-`gamma_max_rad`. The alternative `lookahead` mode computes articulation
+the core reads it at the trailer's path projection, clamped to `gamma_max_rad`.
+For each horizon step, it reconstructs truck station from the paired poses
+before advancing at the planned truck speed. Trailer position, heading, hitch
+angle and speed references therefore describe the same point in the plan.
+Physical steering feedforward comes from truck yaw per signed truck distance.
+The alternative `lookahead` mode computes articulation
 from a target ahead on the trailer path, using virtual path continuation
 near the endpoint. Changing modes is a tuning decision.
+
+In planned mode, the prediction is linearized stage by stage along a nonlinear
+rollout of rate-limited nominal planned inputs from the current pose. This
+preserves steering authority in the predicted future motion even at zero
+measured speed, including a stopped cusp or a highly articulated reverse.
+It does not force a nonzero speed or change the weights, horizon or bounds.
+Steering command-rate constraints start at the last published steering command;
+measured wheel angle is supplied separately. Anchoring the command rate to
+lagged feedback instead would repeatedly delay a steering reversal.
 
 Over each whole segment, `lock_speed_to_path_direction` constrains speed to the
 segment's direction: the MPC never changes gear, the planner does. The

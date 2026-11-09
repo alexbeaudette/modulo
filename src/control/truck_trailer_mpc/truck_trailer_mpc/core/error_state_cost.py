@@ -47,9 +47,12 @@ def build_error_state_multi_input_qp_problem(
     umax,
     rate_min,
     rate_max,
+    *,
+    prediction_matrices=None,
 ) -> tuple[QpProblem, ErrorStatePrediction]:
     """Build the joint-input QP using a path-aligned lateral error cost."""
-    Ax, Bu, D = build_prediction_matrices(Ad, Bd, Wd, N)
+    Ax, Bu, D = (build_prediction_matrices(Ad, Bd, Wd, N)
+                 if prediction_matrices is None else prediction_matrices)
     prediction = build_error_state_prediction(Ax, Bu, D, ref)
     H, f = build_error_state_multi_input_cost_terms(
         prediction, Q, R, P, N, U0, X0, U_ref

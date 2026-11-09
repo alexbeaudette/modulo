@@ -60,3 +60,4 @@ def test_publish_control_uses_both_joint_mpc_decisions():
     assert message.longitudinal.velocity == -0.73
     assert message.longitudinal.is_defined_acceleration is False
     assert message.longitudinal.is_defined_jerk is False
+    assert adapter._previous_steering_command == 0.21

@@ -172,6 +172,24 @@ def build_prediction_matrices(Ad, Bd, Wd, N: int):
     return Ax, Bu, D
 
 
+def build_time_varying_prediction_matrices(Ad, Bd, Wd):
+    """Condense stagewise affine models into X = Ax*x0 + Bu*U + D."""
+    Ad, Bd, Wd = (np.asarray(value, dtype=float) for value in (Ad, Bd, Wd))
+    N, nx, nu = Bd.shape
+    if Ad.shape != (N, nx, nx) or Wd.shape != (N, nx):
+        raise ValueError("Stagewise affine model dimensions do not match.")
+    Ax, Bu, D = np.zeros((N * nx, nx)), np.zeros((N * nx, N * nu)), np.zeros(N * nx)
+    state_map, input_map, offset = np.eye(nx), np.zeros((nx, N * nu)), np.zeros(nx)
+    for stage in range(N):
+        state_map = Ad[stage] @ state_map
+        input_map = Ad[stage] @ input_map
+        offset = Ad[stage] @ offset + Wd[stage]
+        input_map[:, stage * nu:(stage + 1) * nu] += Bd[stage]
+        row = slice(stage * nx, (stage + 1) * nx)
+        Ax[row], Bu[row], D[row] = state_map, input_map, offset
+    return Ax, Bu, D
+
+
 def build_cost_terms(Ax, Bu, D, Q, R, P, N, U0, X0, X_ref):
     """Build Hessian and gradient for the MATLAB prototype objective."""
     nx = np.asarray(Q).shape[0]

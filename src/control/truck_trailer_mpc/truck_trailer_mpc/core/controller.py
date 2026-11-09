@@ -15,6 +15,7 @@ from .geometry import measurement_from_state
 from .math_utils import wrap_to_pi_float
 from .models import build_affine_model
 from .path_reference import PathReference
+from .planned_tracking import planned_tracking_reference, rollout_prediction
 from .qp_solver import QpSolver
 from .reference_builder import generate_reference
 from .two_input_model import build_affine_v1_input_model
@@ -52,17 +53,23 @@ class TruckTrailerMpcController:
         path_reference: PathReference,
         search_start_idx: int = 0,
         measured_V1: float | None = None,
+        measured_delta: float | None = None,
     ) -> ControllerOutput:
         """Run one joint steering/speed MPC step.
 
         The physical prediction remains ``[X2,Y2,psi2,gamma]``. Only its cost
         is projected into ``[e_y,e_psi,e_gamma]`` at each reference stage.
+        ``delta_prev`` contains the last commanded steering (and optionally
+        speed) for input-rate constraints. Pass wheel feedback separately as
+        ``measured_delta`` for the measured-state model.
         """
         config = self.config
         previous_input = np.asarray(delta_prev, dtype=float).reshape(-1)
         if previous_input.size not in (1, 2):
             raise ValueError("previous input must contain delta, optionally followed by V1")
         delta_previous = float(previous_input[0])
+        delta_measured = (delta_previous if measured_delta is None
+                          else _finite_float(measured_delta, "measured_delta"))
         X = np.asarray(state, dtype=float).reshape(4).copy()
         X[2] = wrap_to_pi_float(float(X[2]))
         X[3] = wrap_to_pi_float(float(X[3]))
@@ -79,17 +86,18 @@ class TruckTrailerMpcController:
         active_label, active_idx = _active_label_from_nearest_path_sample(
             X, path_reference, search_start_idx
         )
-        model = build_affine_v1_input_model(X, delta_previous, V1_linearization, config)
+        model = build_affine_v1_input_model(X, delta_measured, V1_linearization, config)
 
-        # Retain the lateral controller's proven reference rollout and curve-fit
-        # virtual lookahead. The two-input model is used by the actual QP below.
-        reference_model = build_affine_model(X, delta_previous, V1_linearization, config)
+        # Retain closest-point/lookahead diagnostics and the legacy lookahead
+        # mode. Planned mode replaces the stage references and QP prediction
+        # below with a matched preview and nonlinear nominal rollout.
+        reference_model = build_affine_model(X, delta_measured, V1_linearization, config)
         ref = generate_reference(
             X,
             reference_model.Ad,
             reference_model.Bd,
             reference_model.Wd,
-            np.array([delta_previous]),
+            np.array([delta_measured]),
             V1_linearization,
             active_label,
             path_reference,
@@ -104,6 +112,17 @@ class TruckTrailerMpcController:
         # inside the allowed gear or the QP is infeasible after a gear lock.
         V1_previous = float(np.clip(V1_previous, V1_lower, V1_upper))
         u_previous = np.array([delta_previous, V1_previous])
+        prediction_matrices = None
+        nominal_states, nominal_inputs = None, None
+        if config.gamma_reference_mode == "planned":
+            ref, U_ref, V1_ref_indices = planned_tracking_reference(
+                X, ref, path_reference, active_label, V1_reference, config
+            )
+            V1_ref_horizon = U_ref[1]
+            prediction_matrices, nominal_states, nominal_inputs = rollout_prediction(
+                X, U_ref, u_previous, np.array([config.umin, V1_lower]),
+                np.array([config.umax, V1_upper]), config,
+            )
         motion_sign = float(np.sign(V1_ref_horizon[0]) or np.sign(V1_reference) or 1.0)
         Q, weight_mode = config.weights_for_mode(motion_sign)
         problem, error_prediction = build_error_state_multi_input_qp_problem(
@@ -122,6 +141,7 @@ class TruckTrailerMpcController:
             np.array([config.umax, V1_upper]),
             np.array([config.delta_umin, config.V1_rate_min]),
             np.array([config.delta_umax, config.V1_rate_max]),
+            prediction_matrices=prediction_matrices,
         )
         solution = self.solver.solve(problem)
         u_plan = solution.U.reshape((config.nu, config.N), order="F")
@@ -137,6 +157,11 @@ class TruckTrailerMpcController:
             "measurement": measurement,
             "model": model,
             "reference_model": reference_model,
+            "prediction_mode": "planned_rollout" if prediction_matrices is not None else "measured_affine",
+            "nominal_states": nominal_states,
+            "nominal_inputs": nominal_inputs,
+            "delta_measured": delta_measured,
+            "delta_previous_command": delta_previous,
             "ref": ref,
             "u_plan": u_plan,
             "u_reference": U_ref,

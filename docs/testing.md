@@ -146,6 +146,42 @@ invalid inputs. Controller folders contain no test suites, demos, or offline
 parameter sweeps. Use the script above for controllers; `colcon test` only
 collects tests that remain inside ROS packages.
 
+For the lab T parking maneuver, replay the V5 planner, source MPC and simulated
+steering/speed actuators together without ROS:
+
+```bash
+OPENBLAS_NUM_THREADS=1 .venv-mapping/bin/python scripts/check_parking_mpc.py
+```
+
+The default truck start is `(2.89, -0.04, -2.9 deg)` and trailer goal is
+`(6.07, 8.42, -82.5 deg)`, rounded from the Nov 8 runtime log. `--start`,
+`--goal`, `--hitch-deg` and `--steer-delay-s` select another case; use
+`--planner-params` and `--controller-config` to compare settings. The check fails
+on a stall, jackknife, excessive path deviation, timeout, or final pose outside
+the planner's existing 0.20 m / 5 deg tolerances. It does not run collision-stop
+supervision or reproduce sensor noise. It stops at each reference endpoint and
+requires completion without replanning.
+
+The Nov 8 controller correction uses a matched planned preview and a stagewise
+prediction along a feasible nonlinear rollout. The adapter anchors steering
+command-rate limits to the previous command, with measured steering supplied
+separately. The provisional tuning changes were removed: reverse weights remain
+`[73, 205, 200]`, the whole-segment direction lock remains enabled, and the
+planner's section steering remains `stop`.
+
+The nominal offline replay finished with 0.058 m / 0.11 deg goal error; reverse
+motion began 0.10 s after the segment handoff. The normal one-second stopped
+hold before that handoff is separate. Regression tests also exercise a cusp
+with wheels initially turned in the opposite direction and a stopped rig at
+62.8 deg articulation through the measured actuator model. These are simulation
+checks, not hardware validation. Restart the app session to reload the code.
+
+Additional logged-pose checks passed without replanning: the later cusp case
+(`--start 2.86 -0.20 1.5 --goal 5.84 8.76 -88.1`) finished within 0.099 m /
+2.59 deg; recovery from `--start 6.89 -2.34 -18.4 --hitch-deg 62.8` finished
+within 0.145 m / 0.52 deg. A run with `--start 3.39 -0.15 -2.2
+--goal 5.97 8.39 -86.4 --steer-delay-s 0.15` finished within 0.019 m / 0.05 deg.
+
 After pulling the LQR additions on the ROS machine:
 
 ```bash

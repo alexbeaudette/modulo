@@ -86,9 +86,12 @@ def make_tracking_diagnostic(
     steering_limit_rad: float,
     steering_rate_limit_step_rad: float,
     saturation_margin_rad: float,
+    previous_steering_command_rad: float | None = None,
 ) -> TrackingDiagnostic:
     """Classify saturation and speed-direction issues without changing control."""
-    steering_rate_step_rad = commanded_steering_rad - current_steering_rad
+    steering_rate_step_rad = commanded_steering_rad - (
+        current_steering_rad if previous_steering_command_rad is None else previous_steering_command_rad
+    )
     margin = max(float(saturation_margin_rad), 0.0)
     steering_saturated = abs(commanded_steering_rad) >= max(abs(steering_limit_rad) - margin, 0.0)
     steering_rate_limited = abs(steering_rate_step_rad) >= max(
@@ -156,6 +159,7 @@ class TruckTrailerMpcNode:
         self._latest_trailer_state = CachedMessage()
         self._latest_steering = CachedMessage()
         self._previous_v1_command: float | None = None
+        self._previous_steering_command: float | None = None
         self._search_start_idx = 0
         # Identity of the reference in use, and whether the vehicle is holding
         # stopped at its end (released when the reference changes).
@@ -409,13 +413,16 @@ class TruckTrailerMpcNode:
             V1_reference = nearest_velocity_reference(truck_trajectory_points, active_idx)
             measured_v1 = float(self._latest_odometry.message.twist.twist.linear.x)
             previous_v1 = measured_v1 if self._previous_v1_command is None else self._previous_v1_command
+            previous_delta = (current_steering if self._previous_steering_command is None
+                              else self._previous_steering_command)
             output = self._controller.step(
                 plant_state,
-                np.array([current_steering, previous_v1], dtype=float),
+                np.array([previous_delta, previous_v1], dtype=float),
                 V1_reference,
                 path_reference,
                 self._search_start_idx,
                 measured_V1=measured_v1,
+                measured_delta=current_steering,
             )
         except Exception as exc:  # ROS boundary: publish safe command and surface the error.
             self._node.get_logger().error(f"Truck-trailer MPC step failed: {exc}")
@@ -529,6 +536,7 @@ class TruckTrailerMpcNode:
         msg.longitudinal.is_defined_acceleration = False
         msg.longitudinal.is_defined_jerk = False
         self._control_pub.publish(msg)
+        self._previous_steering_command = float(steering_rad)
 
     def _log_tracking_diagnostic(
         self,
@@ -556,6 +564,7 @@ class TruckTrailerMpcNode:
             commanded_speed_mps=float(output.command.V1),
             current_steering_rad=current_steering_rad,
             commanded_steering_rad=float(output.command.delta),
+            previous_steering_command_rad=debug.get("delta_previous_command", current_steering_rad),
             steering_limit_rad=float(self._controller.config.umax),
             steering_rate_limit_step_rad=float(self._controller.config.delta_umax),
             saturation_margin_rad=float(
@@ -645,6 +654,7 @@ class TruckTrailerMpcNode:
         msg.longitudinal.acceleration = float(self._node.get_parameter("safe_command_acceleration_mps2").value)
         msg.longitudinal.is_defined_acceleration = True
         self._control_pub.publish(msg)
+        self._previous_steering_command = float(msg.lateral.steering_tire_angle)
 
     def _explicit_state_from_messages(self):
         truck_pose = self._planar_pose_from_odometry(self._latest_odometry.message)
