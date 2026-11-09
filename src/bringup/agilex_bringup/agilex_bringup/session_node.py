@@ -345,7 +345,7 @@ class SessionManager(Node):
                 self._saved_goal, self._last_replayed_goal = None, None
                 self._goal_pending = False
             self._refresh_files()
-            self.message = self.config.runtime.problem or ("Ready to start." if self.config.operation == "manual" or self.config.map_name in self.maps else
+            self.message = self.config.runtime.problem or ("Ready to start." if self.config.operation in ("manual", "mapping") or self.config.map_name in self.maps else
                 f"Map {self.config.map_name} not found under maps/.")
             return self.message
         if request.command == C.SET_SIM_STEERING_DELAY:
@@ -424,7 +424,35 @@ class SessionManager(Node):
             config = self.config
             return self._work(lambda: self._wait_for_others() or self.session.start(config),
                               "Manual driving: release both bumpers, then hold the manual enable bumper."
-                              if config.operation == "manual" else "Observing: set the initial pose, then Engage.")
+                              if config.operation == "manual" else
+                              "2D mapping: release both bumpers, hold the manual enable bumper to drive. Save SLAM map before Stop."
+                              if config.operation == "mapping" else "Observing: set the initial pose, then Engage.")
+        if request.command == C.SAVE_SLAM_MAP:
+            if not active or self.session.config.operation != "mapping":
+                raise RuntimeError("Start a 2D mapping session first")
+            from .session import artifact_name
+            name = artifact_name(request.map)
+            if not name:
+                raise RuntimeError("Enter a new map name")
+            client = self.create_client(self.Command, "/agilex/slam/save")
+
+            def save_slam():
+                try:
+                    if not client.wait_for_service(timeout_sec=3.):
+                        raise RuntimeError("SLAM map saver is not ready; check the slam component log")
+                    future = client.call_async(self.Command.Request(map=name))
+                    finished = threading.Event()
+                    future.add_done_callback(lambda _: finished.set())
+                    if not finished.wait(15.):
+                        raise RuntimeError("SLAM map save timed out; check maps/generated before retrying")
+                    result = future.result()
+                    if not result.accepted:
+                        raise RuntimeError(result.message)
+                    self._refresh_files()
+                    self.config = self.config.updated(map_name=f"generated/{name}")
+                finally:
+                    self.destroy_client(client)
+            return self._work(save_slam, f"Saved maps/generated/{name}. Review the map before autonomous driving.")
         if request.command in (C.RECORD_SENSORS, C.MAKE_MAP):
             problem = self.config.runtime.mapping_problem
             if problem:
@@ -465,7 +493,7 @@ class SessionManager(Node):
         if request.command == C.ENGAGE:
             if not active or self.session.motion or self.session.sensor_recording:
                 raise RuntimeError("Start a session first")
-            if self.session.config.operation == "manual":
+            if self.session.config.operation in ("manual", "mapping"):
                 raise RuntimeError("This is a manual session. Use the gamepad enable bumper to drive.")
             if not self.ready():
                 raise RuntimeError("Waiting for feedback: " + ", ".join(self._missing()))
@@ -622,7 +650,7 @@ class SessionManager(Node):
         session = self.session
         active = bool(session.processes)
         failures = session.failures() if active and not self.busy else []
-        manual_allowed = (active and session.config.mode == "robot" and session.config.operation == "manual"
+        manual_allowed = (active and session.config.mode == "robot" and session.config.operation in ("manual", "mapping")
                           and not self.busy and not failures and self.ready())
         self.manual_inhibit_pub.publish(self._Bool(data=not manual_allowed))
         if active and session.config.mode == "robot":
@@ -675,7 +703,7 @@ class SessionManager(Node):
             self.message = f"Making the map from {self.task.bag.name}: {self.task.progress}"
         if time.monotonic() - self._files_s > FILES_PERIOD_S and not self.busy:
             self._refresh_files()
-        if active and session.config.operation == "manual" and not self.busy and not failures:
+        if active and session.config.operation in ("manual", "mapping") and not self.busy and not failures:
             missing = self._missing()
             if missing:
                 self.message = " ".join(self.feedback_detail(name) or f"Waiting for {name}." for name in missing)

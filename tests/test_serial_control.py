@@ -10,6 +10,20 @@ sys.path.insert(0, str(ROOT / "src/vehicle/vehicle_serial"))
 from vehicle_serial.control import Command, CommandSelector, base_diagnostic, parse_command, valid_feedback
 
 
+def test_application_reset_releases_boot_pin_and_pulses_enable(monkeypatch):
+    from vehicle_serial import reset
+    events = []
+
+    class Device:
+        def __setattr__(self, name, value):
+            events.append((name, value))
+
+    monkeypatch.setattr(reset.time, "sleep", lambda duration: events.append(("sleep", duration)))
+    reset.hard_reset(Device())
+    assert events == [("dtr", False), ("rts", True), ("sleep", .2),
+                      ("rts", False), ("sleep", .2)]
+
+
 def inputs(selector, now=1., *, manual=True, auto=False, throttle=-1., turn=0., up=False, down=False):
     selector.base(True, now)
     selector.inhibit("manual", False, now)

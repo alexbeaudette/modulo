@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/gui/agilex_app"))
 pytest.importorskip("scipy")
 qt = pytest.importorskip("agilex_app.qt")
-from agilex_app.map_view import MapView, lanelet_ways, raster, display_points, load_display_mask  # noqa: E402
+from agilex_app.map_view import MapView, lanelet_ways, raster, display_points, load_display_mask, load_recording_start  # noqa: E402
 from agilex_app.model import VehicleModel, origin_matrix  # noqa: E402
 from agilex_app.ros import Latest, RosBridge  # noqa: E402
 
@@ -167,6 +167,48 @@ def test_lanelet_ways_and_map_raster(tmp_path):
     lit = image[image[..., 3] > 0]
     assert len(lit) == 2  # two occupied cells; the higher point of a cell sets its brightness
     assert sorted(lit[:, 0]) == [84, 200]
+
+
+def test_recording_start_uses_saved_pose_and_clears_when_switching_maps(tmp_path, app):
+    recorded = tmp_path / "recorded"
+    recorded.mkdir()
+    # A nonzero origin and heading must survive without a live robot pose.
+    (recorded / "map_metadata.yaml").write_text(
+        "recording_start: {frame: map, x: 2, y: -3, yaw: 1.5707963267948966}\n")
+    np.testing.assert_allclose(load_recording_start(recorded), [2, -3, math.pi / 2])
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view.refresh(str(recorded))
+    np.testing.assert_allclose(view._recording_start, [2, -3, math.pi / 2])
+    view.grab()  # Marker can render without localization, paths or debug overlays.
+    view.refresh(str(tmp_path / "unknown"))
+    assert view._recording_start is None
+    view.close()
+
+
+def test_recording_start_reads_existing_trajectory_without_assuming_grid_origin(tmp_path):
+    (tmp_path / "occupancy.yaml").write_text("origin: [-100, -50, 0]\n")
+    assert load_recording_start(tmp_path) is None
+    (tmp_path / "trajectory.csv").write_text("x,y,T00,T10\n1.25,-2,0,1\n9,9,1,0\n")
+    np.testing.assert_allclose(load_recording_start(tmp_path), [1.25, -2, math.pi / 2])
+    (tmp_path / "trajectory.csv").write_text("x,y,T00,T10\nnan,0,1,0\n")
+    assert load_recording_start(tmp_path) is None
+
+
+def test_live_map_overlay_distinguishes_clear_and_blocked_cells(app):
+    bridge = FakeBridge()
+    bridge.map_updates = Latest()
+    pose = SimpleNamespace(position=SimpleNamespace(x=0., y=0.),
+                           orientation=SimpleNamespace(w=1., z=0.))
+    bridge.map_updates.set(SimpleNamespace(header=SimpleNamespace(frame_id="map"),
+        info=SimpleNamespace(width=2, height=2, resolution=.05, origin=pose), data=[-1, 0, 100, -1]))
+    view = MapView(bridge)
+    view.grab()
+    assert view._live_update_image.pixelColor(0, 0).alpha() == 0
+    free = view._live_update_image.pixelColor(1, 0)
+    blocked = view._live_update_image.pixelColor(0, 1)
+    assert free.green() > free.red() and blocked.red() > blocked.green()
+    view.close()
 
 
 def test_display_mask_crops_cloud_without_mutating_localization_data(tmp_path, app, monkeypatch):
@@ -644,4 +686,33 @@ def test_manual_session_displays_built_vehicle_without_world_pose_or_map(app):
     requested.clear()
     window.view.grab()
     assert requested and set(requested) == {"base_link"}
+    window.close()
+
+
+def test_slam_mapping_shows_save_and_disables_goals(app, monkeypatch):
+    from agilex_msgs.msg import SessionStatus
+    from agilex_app.window import Window
+    bridge = FakeBridge()
+    path = ROOT / 'config/vehicles/diff_drive_robot.json'
+    status = SessionStatus(state=1, mode='robot', operation='mapping', operations=['manual', 'autonomy', 'mapping'],
+                           vehicle_profile=str(path), map='old_map', controller='differential_controller', ready=True)
+    bridge.status.set(status)
+    window = Window(bridge)
+    window.show()
+    window.view._display_mask = object()
+    window.view._ways = [(np.array([[100., 100.], [101., 101.]]), 'line')]
+    window._refresh_panel()
+    assert window.view._display_mask is None and not window.view._ways
+    status.state = 2
+    window._refresh_panel()
+    window._refresh_map()
+    app.processEvents()
+    assert window.view.frame == 'map'
+    assert not window.panel.goal_card.isVisible()
+    assert not window.panel.goal_tool.isEnabled()
+    assert not window.panel.primary.isEnabled()
+    assert window.panel.save_slam.isVisible() and window.panel.save_slam.isEnabled()
+    monkeypatch.setattr(window.panel, '_new_name', lambda *_: 'new_room')
+    window.panel.save_slam.click()
+    assert bridge.sent[-1] == ('SAVE_SLAM_MAP', {'map': 'new_room'})
     window.close()

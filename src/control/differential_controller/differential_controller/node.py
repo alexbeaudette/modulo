@@ -15,7 +15,7 @@ from std_msgs.msg import Bool, String
 
 from differential_drive.kinematics import Geometry, wrap
 from differential_drive.state_node import pose_of
-from differential_planner.grid import Grid
+from differential_planner.grid import FootprintGrid, Grid
 from .controller import Follower, Parameters, collision_free, collision_source, sweep
 
 
@@ -23,7 +23,8 @@ class ControllerNode(Node):
     def __init__(self):
         super().__init__("differential_controller")
         defaults = {**Geometry().__dict__, **Parameters().__dict__, "max_rpm": 150.,
-                    "require_session": True, "require_lidar": False, "collision_margin": .08}
+                    "require_session": True, "require_lidar": False, "collision_margin": .08,
+                    "footprint_model": "circle"}
         for key, value in defaults.items():
             self.declare_parameter(key, value)
         p = {key: self.get_parameter(key).value for key in defaults}
@@ -31,6 +32,14 @@ class ControllerNode(Node):
         self.follower = Follower(Parameters(**{key: p[key] for key in Parameters.__dataclass_fields__}))
         self.limit, self.require_session, self.require_lidar = p["max_rpm"], p["require_session"], p["require_lidar"]
         self.radius = self.geometry.radius + p["collision_margin"]
+        if p["footprint_model"] not in ("circle", "oriented_rectangle"):
+            raise ValueError("Unknown footprint model")
+        self.rectangular = p["footprint_model"] == "oriented_rectangle"
+        self.margin = p["collision_margin"]
+        if self.rectangular:
+            # The heading-aware planner verifies pivots at its line endpoints.
+            from dataclasses import replace
+            self.follower.p = replace(self.follower.p, stop_at_corners=True)
         self.pose, self.pose_at, self.grid = None, -float("inf"), None
         self.velocity = self.yaw_rate = 0.
         self.inhibited, self.inhibit_at = True, -float("inf")
@@ -138,7 +147,8 @@ class ControllerNode(Node):
         preview = Path()
         preview.header.frame_id, preview.header.stamp = "map", msg.header.stamp
         if self.pose is not None and (abs(velocity) > 1e-6 or abs(yaw_rate) > 1e-6):
-            for x, y, yaw in sweep(self.pose, velocity, yaw_rate, self.follower.p.acceleration):
+            for x, y, yaw in sweep(self.pose, velocity, yaw_rate, self.follower.p.acceleration,
+                                   angular_acceleration=self.follower.p.angular_acceleration):
                 point = PoseStamped()
                 point.header = preview.header
                 point.pose.position.x, point.pose.position.y = x, y
@@ -169,11 +179,15 @@ class ControllerNode(Node):
             # Map checks can be disabled with the existing app switch. Planning
             # always retains footprint clearance; LiDAR is checked independently.
             grid = self.grid if self.map_stop else Grid(np.zeros_like(self.grid.blocked), self.grid.resolution, self.grid.origin)
+            if self.rectangular:
+                grid = FootprintGrid(grid, self.geometry, self.margin)
             safe = lambda v, w: collision_free(grid, self.pose, v, w, acceleration=self.follower.p.acceleration,
+                                               angular_acceleration=self.follower.p.angular_acceleration,
                                                obstacles=obstacles, radius=self.radius)
             velocity, yaw_rate = self.follower.command(self.pose, self.velocity, self.yaw_rate, dt, collision_check=safe)
             for v, w in ((velocity, yaw_rate), (self.velocity, self.yaw_rate)):
                 source = collision_source(grid, self.pose, v, w, acceleration=self.follower.p.acceleration,
+                                          angular_acceleration=self.follower.p.angular_acceleration,
                                           obstacles=obstacles, radius=self.radius)
                 if source:
                     self.publish(0., 0.)

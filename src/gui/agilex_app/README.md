@@ -56,6 +56,10 @@ measured dimensions, wheel/encoder signs and sensor localization.
 
 The reference path is green, planned footprints are blue and the command
 preview is magenta. Paths, Prediction and Debug control these overlays.
+On maps with physical planning occupancy, the Map layer shows live LiDAR
+changes: green cells were observed clear, red cells contain new obstacles.
+The saved map remains the localization reference. Updates require fresh,
+accepted localization; hidden space stays blocked.
 Differential Pure Pursuit looks through waypoints and turns while moving,
 retaining collision stopping and final-heading alignment.
 
@@ -66,6 +70,17 @@ the configured LiDAR/IMU and the recording's saved sensor calibration.
 Differential map recording uses manual gamepad driving. Profile-based trailer
 runtime is not integrated; unsupported combinations show a reason.
 A hitch in the builder represents coupling geometry only.
+
+Generated maps show a cyan **Recording start** marker and initial-heading arrow
+on the Map layer. It stays at the first recorded base pose independently of
+live localization. Existing maps use their saved `trajectory.csv`; maps without
+a recorded start pose have no start marker. Red filled map polygons are saved
+obstacle/excluded regions, not the start location.
+
+For live 2D SLAM on the ESP32 differential base, select **Robot → 2D mapping
+(SLAM) → Start**. Drive with the manual enable bumper and revisit mapped areas
+for loop closure. **Save SLAM map** saves a new named map before **Stop**.
+See [setup and mapping details](../../../docs/differential.md#live-2d-mapping-with-slam-toolbox).
 
 The GUI uses the shared session service/status API. It never writes directly
 to a device. Vehicle connections, sensor transforms, geometry and motion limits

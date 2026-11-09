@@ -228,25 +228,40 @@ class Follower:
         return velocity_command, max(-p.max_yaw_rate, min(p.max_yaw_rate, angular_command))
 
 
-def sweep(pose, velocity, yaw_rate, acceleration=.5, resolution=.05):
+def sweep(pose, velocity, yaw_rate, acceleration=.5, resolution=.05, angular_acceleration=2.):
     """Conservative constant-speed sweep covering reaction + braking distance."""
-    horizon = .3 + abs(velocity) / acceleration
+    horizon = .3 + max(abs(velocity) / acceleration, abs(yaw_rate) / angular_acceleration)
     count = max(1, ceil(max(abs(velocity) * horizon / (resolution / 3), horizon / .05)))
     return [integrate(pose, velocity * horizon * i / count, yaw_rate * horizon * i / count)
             for i in range(count + 1)]
 
 
-def collision_source(grid, pose, velocity, yaw_rate, *, acceleration=.5, obstacles=(), radius=0.):
+def collision_source(grid, pose, velocity, yaw_rate, *, acceleration=.5, angular_acceleration=2., obstacles=(), radius=0.):
     """Blocking input for the reaction/braking sweep, or None when clear."""
-    points = sweep(pose, velocity, yaw_rate, acceleration, grid.resolution)
+    points = sweep(pose, velocity, yaw_rate, acceleration, grid.resolution, angular_acceleration)
     if not all(grid.free(point) for point in points):
         return "map"
+    if hasattr(grid, "motion_free"):
+        if not all(grid.motion_free(a, b) for a, b in zip(points, points[1:])):
+            return "map"
+        # Check the same oriented body against live LiDAR. The circumscribed
+        # radius is only a query bound; nearby side walls need not block travel.
+        for point in points:
+            nearby = ([obstacles.data[i] for i in obstacles.query_ball_point(point[:2], grid.radius)]
+                      if hasattr(obstacles, "query_ball_point") else obstacles)
+            c, s = cos(point[2]), sin(point[2])
+            for x, y in nearby:
+                dx, dy = x - point[0], y - point[1]
+                longitudinal, lateral = c * dx + s * dy, -s * dx + c * dy
+                if -grid.rear <= longitudinal <= grid.front and abs(lateral) <= grid.half_width:
+                    return "lidar"
+        return None
     if hasattr(obstacles, "query"):
         return None if (obstacles.query([point[:2] for point in points])[0] > radius).all() else "lidar"
     return "lidar" if any(hypot(point[0] - x, point[1] - y) <= radius
                           for point in points for x, y in obstacles) else None
 
 
-def collision_free(grid, pose, velocity, yaw_rate, *, acceleration=.5, obstacles=(), radius=0.):
+def collision_free(grid, pose, velocity, yaw_rate, *, acceleration=.5, angular_acceleration=2., obstacles=(), radius=0.):
     return collision_source(grid, pose, velocity, yaw_rate, acceleration=acceleration,
-                            obstacles=obstacles, radius=radius) is None
+                            angular_acceleration=angular_acceleration, obstacles=obstacles, radius=radius) is None

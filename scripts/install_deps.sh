@@ -22,6 +22,9 @@ case "$profile" in
   --help|-h) echo "Usage: $0 [sensors|localization|sim|differential|manual|all]"; exit 0 ;;
   *) echo "Unknown dependency profile: $profile" >&2; exit 2 ;;
 esac
+if [[ $profile == localization || $profile == differential || $profile == manual || $profile == all ]]; then
+  packages+=("ros-${DISTRO}-slam-toolbox")
+fi
 sudo apt-get update
 sudo apt-get install -y "${packages[@]}"
 if [[ $profile == sim || $profile == manual || $profile == differential || $profile == all ]]; then

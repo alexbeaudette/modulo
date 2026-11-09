@@ -93,6 +93,14 @@ chip reset. Restart the session and verify both flags and actual movement.
 
 ## Permissions and timeouts
 
+Every base-driver launch resets the ESP32 application through DTR/RTS, waits
+one second for startup, and reopens USB before sending commands. Power the
+motor controllers before Start so firmware can initialize them during boot.
+USB reconnects within a running driver do not repeat the explicit reset.
+The reset does not enter the bootloader or flash firmware. The ROS parameter
+`reset_on_start:=false` disables it for pseudo-terminal emulators or devices
+without reset-line support. Reset failures keep the transport unavailable.
+
 Manual and autonomous permissions are distinct manager heartbeats:
 `/vehicle/manual_inhibit` and `/vehicle/auto_inhibit` (`std_msgs/Bool`, transient
 local). A missing or older-than-300-ms heartbeat inhibits that input.

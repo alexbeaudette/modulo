@@ -28,6 +28,7 @@ class StateNode(Node):
         defaults = {**Geometry().__dict__, "simulation": False, "velocity_only": False, "max_speed": .5,
                     "max_yaw_rate": 1.5707963267948966, "acceleration": .5,
                     "angular_acceleration": 2., "max_rpm": 150., "swap_wheels": True,
+                    "odom_frame": "map", "odom_topic": "/localization/kinematic_state",
                     "left_feedback_sign": -1., "right_feedback_sign": 1.}
         for key, value in defaults.items():
             self.declare_parameter(key, value)
@@ -35,17 +36,18 @@ class StateNode(Node):
         geometry = Geometry(**{key: p[key] for key in Geometry.__dataclass_fields__})
         self.simulation = p["simulation"]
         self.velocity_only = p["velocity_only"] and not self.simulation
+        self.odom_frame = p["odom_frame"]
         self.model = (Simulation(geometry, **{key: p[key] for key in
                       ("max_speed", "max_yaw_rate", "acceleration", "angular_acceleration", "max_rpm")})
                       if self.simulation else WheelOdometry(geometry,
                           **{key: p[key] for key in ("swap_wheels", "left_feedback_sign", "right_feedback_sign")},
                           max_wheel_speed=p["max_rpm"] * 2 * 3.141592653589793 * geometry.wheel_radius / 60 * 1.5))
         self.publisher = (None if self.velocity_only else
-                          self.create_publisher(Odometry, "/localization/kinematic_state", 10))
+                          self.create_publisher(Odometry, p["odom_topic"], 10))
         self.velocity_pub = self.create_publisher(VelocityReport, "/vehicle/status/velocity_status", 10)
         self.tf = None if self.velocity_only else TransformBroadcaster(self)
         self.last = time.monotonic()
-        if not self.velocity_only:
+        if not self.velocity_only and self.odom_frame == "map":
             self.create_subscription(PoseWithCovarianceStamped, "/initialpose", self.initial_pose, 1)
         if self.simulation:
             self._apply_on_accept = not hasattr(self, "add_post_set_parameters_callback")
@@ -122,7 +124,7 @@ class StateNode(Node):
         stamp = self.get_clock().now().to_msg()
         x, y, yaw = self.model.pose
         msg = Odometry()
-        msg.header.stamp, msg.header.frame_id, msg.child_frame_id = stamp, "map", "base_link"
+        msg.header.stamp, msg.header.frame_id, msg.child_frame_id = stamp, self.odom_frame, "base_link"
         msg.pose.pose.position.x, msg.pose.pose.position.y = x, y
         msg.pose.pose.orientation.z, msg.pose.pose.orientation.w = sin(yaw / 2), cos(yaw / 2)
         msg.twist.twist.linear.x, msg.twist.twist.angular.z = self.model.velocity, self.model.yaw_rate

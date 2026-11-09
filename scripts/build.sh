@@ -11,7 +11,7 @@ case "$profile" in
   controller) packages=(truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr differential_controller agilex_bringup) ;;
   sim) packages=(agilex_sim agilex_localization planner truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr differential_controller agilex_bringup agilex_description agilex_rviz agilex_app) ;;
   differential) packages=(differential_controller vehicle_serial airy_lidar lidar_obstacles agilex_localization agilex_vehicle agilex_bringup agilex_description agilex_app) ;;
-  manual) packages=(agilex_vehicle vehicle_serial differential_drive airy_lidar agilex_bringup agilex_description agilex_app) ;;
+  manual) packages=(agilex_localization agilex_vehicle vehicle_serial differential_drive airy_lidar agilex_bringup agilex_description agilex_app) ;;
   all) packages=() ;;
   -h|--help) echo "Usage: $0 [sensors|vehicle|lidar|localization|controller|sim|differential|manual|all] [colcon build options]"; exit 0 ;;
   *) echo "Unknown build profile: $profile" >&2; exit 2 ;;

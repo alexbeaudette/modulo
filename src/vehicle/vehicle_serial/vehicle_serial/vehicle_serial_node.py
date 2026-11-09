@@ -15,13 +15,14 @@ from rclpy.node import Node
 from std_msgs.msg import Bool, String
 
 from .control import Command, base_diagnostic, parse_command, valid_feedback
+from .reset import hard_reset
 
 
 class VehicleSerialNode(Node):
     def __init__(self):
         super().__init__("vehicle_serial")
         defaults = dict(port="/dev/ttyACM0", baud=115200, command_timeout=.3,
-                        feedback_timeout=.5, command_rate=10., max_rpm=150.)
+                        feedback_timeout=.5, command_rate=10., max_rpm=150., reset_on_start=True)
         for name, value in defaults.items():
             self.declare_parameter(name, value)
         self.port = str(self.get_parameter("port").value)
@@ -29,6 +30,7 @@ class VehicleSerialNode(Node):
         self.command_timeout = float(self.get_parameter("command_timeout").value)
         self.feedback_timeout = float(self.get_parameter("feedback_timeout").value)
         self.limit = float(self.get_parameter("max_rpm").value)
+        self._reset_pending = bool(self.get_parameter("reset_on_start").value)
         rate = float(self.get_parameter("command_rate").value)
         if not all(value > 0 for value in (self.command_timeout, self.feedback_timeout, rate)):
             raise ValueError("Command/feedback timeouts and command rate must be positive")
@@ -125,6 +127,17 @@ class VehicleSerialNode(Node):
         import serial
         while self._running and rclpy.ok():
             try:
+                if self._reset_pending:
+                    self.get_logger().info(f"Resetting ESP32 application on {self.port}")
+                    # Do not expose the port to the writer until reset and
+                    # startup finish. Reopen afterward for USB re-enumeration.
+                    with serial.Serial(self.port, self.baud, timeout=.1, write_timeout=.1,
+                                       exclusive=True) as reset_device:
+                        hard_reset(reset_device)
+                    self._reset_pending = False
+                    time.sleep(1.)
+                    if not self._running or not rclpy.ok():
+                        break
                 with serial.Serial(self.port, self.baud, timeout=.1, write_timeout=.1, exclusive=True) as device:
                     with self._lock:
                         self._feedback_valid = False

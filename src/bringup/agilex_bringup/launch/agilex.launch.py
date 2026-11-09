@@ -108,7 +108,7 @@ LOCALIZATION_PROFILES = {
 
 
 COMPONENTS = ("all", "tf", "can", "base", "imu", "lidar", "localization", "planning",
-              "control", "hitch", "visualization", "sim", "joy", "rviz")
+              "control", "hitch", "visualization", "sim", "joy", "rviz", "slam")
 
 
 def _rviz_environment(rendering="auto"):
@@ -168,8 +168,8 @@ def _setup(context) -> list:
         operation = "manual" if profile["kinematics"] == "differential" and not sim else "autonomy"
     runtime = resolve_runtime(profile, mode="simulation" if sim else "robot", trailer=trailer, operation=operation)
     runtime.require_supported()
-    if operation == "manual":
-        return _manual_actions(profile, runtime, component)
+    if operation in ("manual", "mapping"):
+        return _manual_actions(profile, runtime, component, profile_path)
     if profile["kinematics"] == "differential":
         return _differential_actions(context, profile, runtime, component, sim)
     overrides = parameter_overrides(profile)
@@ -283,7 +283,7 @@ def _differential_actions(context, profile, runtime, component, simulation):
         raise RuntimeError("Differential autonomy requires differential_controller")
     overrides = parameter_overrides(profile)
     sensor_localization = any(spec.name == "localization" for spec in runtime.nodes)
-    needs_map = component in ("all", "planning", "visualization") or (selected("localization") and sensor_localization)
+    needs_map = component in ("all", "planning", "control", "visualization") or (selected("localization") and sensor_localization)
     map_dir = _resolve_map(arg("map")) if needs_map else None
     if not simulation and map_dir is not None and component in ("all", "localization", "planning"):
         _check_lidar_projection(map_dir, profile)
@@ -305,18 +305,28 @@ def _differential_actions(context, profile, runtime, component, simulation):
                           "scan_matching_enabled": matching}
         actions.append(_driver_node(spec, parameters))
     if selected("planning"):
-        map_file = map_dir / "lanelet2_map.osm"
+        map_file = map_dir / "planning_occupancy.yaml"
+        if not map_file.is_file():
+            map_file = map_dir / "lanelet2_map.osm"
         if not map_file.is_file():
             map_file = map_dir / "map.yaml"
         if not map_file.is_file():
             raise RuntimeError(f"Differential planner needs lanelet2_map.osm or map.yaml in {map_dir}")
         actions.append(Node(package="differential_planner", executable="differential_planner", name="planner",
                             output="screen", parameters=[*([arg("planner_param_file")] if arg("planner_param_file") else []),
-                                                        {"map_file": str(map_file), **overrides["planning"]}]))
+                                                        {"map_file": str(map_file), **overrides["planning"],
+                                                         "live_mapping": not simulation and any(node.component == "lidar" for node in runtime.nodes),
+                                                         "obstacle_min_z": _map_localization_parameters(map_dir).get("scan_min_z_m", .25),
+                                                         "obstacle_max_z": _map_localization_parameters(map_dir).get("scan_max_z_m", 1.5),
+                                                         "self_return_boxes": overrides["obstacles"]["self_return_boxes"],
+                                                         "footprint_model": "oriented_rectangle" if
+                                                         (map_dir / "planning_occupancy.yaml").is_file() else "circle"}]))
     if selected("control"):
         actions.append(Node(package="differential_controller", executable="differential_controller",
                             name="differential_controller", output="screen", parameters=[{
                                 **overrides["control"], "require_session": not simulation,
+                                "footprint_model": "oriented_rectangle" if
+                                (map_dir / "planning_occupancy.yaml").is_file() else "circle",
                                 "require_lidar": any(node.component == "lidar" for node in runtime.nodes)}]))
     if selected("lidar") and not simulation and any(node.component == "lidar" for node in runtime.nodes):
         g = profile["geometry"]
@@ -345,22 +355,48 @@ def _differential_actions(context, profile, runtime, component, simulation):
     return _supervise(actions)
 
 
-def _manual_actions(profile, runtime, component):
+def _manual_actions(profile, runtime, component, profile_path=""):
     """Manual sessions need neither a map nor an autonomous planner/controller."""
     from agilex_bringup.vehicle_profiles import robot_description
 
-    selected = lambda name: component in ("all", name)
-    actions = [_driver_node(spec)
-               for spec in runtime.nodes if selected(spec.component)]
+    selected = lambda name: (name in runtime.components if component == "all" else component == name)
+    actions = []
+    lifecycle = []
+    for spec in runtime.nodes:
+        if not selected(spec.component):
+            continue
+        if spec.name == "slam_bridge":
+            actions.append(_driver_node(spec, {
+                "vehicle_profile": profile_path, "maps_root": str((_maps_dir() or Path.cwd() / "maps") / "generated")}))
+        elif spec.name == "slam_toolbox" and os.environ.get("ROS_DISTRO") != "humble":
+            from launch_ros.actions import LifecycleNode
+            from launch_ros.event_handlers import OnStateTransition
+            from launch_ros.events.lifecycle import ChangeState
+            from launch.events import matches_action
+            from launch.event_handlers import OnProcessStart
+            from lifecycle_msgs.msg import Transition
+            node = LifecycleNode(package=spec.package, executable=spec.executable, name=spec.name,
+                                 namespace="", output="screen",
+                                 parameters=[_share(*path) for path in spec.parameter_files])
+            actions.append(node)
+            lifecycle.extend([
+                RegisterEventHandler(OnProcessStart(target_action=node, on_start=[EmitEvent(event=ChangeState(
+                    lifecycle_node_matcher=matches_action(node), transition_id=Transition.TRANSITION_CONFIGURE))])),
+                RegisterEventHandler(OnStateTransition(target_lifecycle_node=node, start_state="configuring",
+                    goal_state="inactive", entities=[EmitEvent(event=ChangeState(
+                        lifecycle_node_matcher=matches_action(node), transition_id=Transition.TRANSITION_ACTIVATE))])),
+            ])
+        else:
+            actions.append(_driver_node(spec))
     if selected("visualization"):
         # No measured wheel angles/pose yet. A fixed model accurately displays
         # the configured rig in base_link without publishing fictitious odometry.
         actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
                             name="robot_state_publisher", parameters=[{
                                 "robot_description": robot_description(profile, static=True)}]))
-    if component != "all" and component not in runtime.components:
+    if component != "all" and component not in (*runtime.components, *(spec.component for spec in runtime.nodes)):
         raise RuntimeError(f"{component} is not part of this manual session")
-    return _supervise(actions)
+    return lifecycle + _supervise(actions)
 
 
 def _driver_node(spec, overrides=None):
@@ -373,7 +409,7 @@ def _driver_node(spec, overrides=None):
 def generate_launch_description() -> LaunchDescription:
     args = {
         "vehicle_profile": ("", "required saved vehicle profile JSON path"),
-        "operation": ("auto", "auto | autonomy | manual; supported operations depend on the vehicle"),
+        "operation": ("auto", "auto | autonomy | manual | mapping; supported operations depend on the vehicle"),
         "component": ("all", "all or one independently runnable subsystem"),
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),

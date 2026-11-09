@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Evaluate the selected launch component without executing any nodes."""
 import importlib.util
+import os
 from pathlib import Path
 import sys
 
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from ament_index_python.packages import PackageNotFoundError, get_package_prefix, get_package_share_directory
 from launch import LaunchContext
 from launch.actions import DeclareLaunchArgument
 from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
@@ -31,7 +32,13 @@ def main():
         if isinstance(action, Node):
             package = perform_substitutions(context, normalize_to_list_of_substitutions(action.node_package))
             executable = perform_substitutions(context, normalize_to_list_of_substitutions(action.node_executable))
-            get_package_prefix(package)
+            try:
+                get_package_prefix(package)
+            except PackageNotFoundError:
+                if package == "slam_toolbox":
+                    raise RuntimeError("2D mapping needs SLAM Toolbox. Install with: sudo apt-get install "
+                                       f"ros-{os.environ.get('ROS_DISTRO', 'lyrical')}-slam-toolbox") from None
+                raise
             ExecutableInPackage(package=package, executable=executable).perform(context)
 
 

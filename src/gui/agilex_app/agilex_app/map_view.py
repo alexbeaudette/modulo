@@ -4,12 +4,14 @@ LiDAR, the vehicle model and its goal preview.
 The mouse wheel zooms, dragging pans, and the pose and goal tools work like
 RViz's: press at the position, drag towards the heading, release to send.
 """
+import csv
 import math
 import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
+import yaml
 
 from . import theme
 from .model import VehicleModel
@@ -20,6 +22,31 @@ RASTER = 0.05            # [m] map cloud cell
 FRAME_WIDTH = 14.0       # [m] across the view when framing the vehicle
 SCAN_WIDTH = 30.0        # [m] across the live scan while recording
 DEBUG_TOPICS = ("/planner/markers", "/planning/hybrid_astar/markers", "/planning/differential/markers")
+
+
+def load_recording_start(directory):
+    """Return the recorded base pose, never infer it from a grid's origin."""
+    directory = Path(directory)
+    try:
+        metadata = yaml.safe_load((directory / "map_metadata.yaml").read_text()) or {}
+        pose = metadata["recording_start"]
+        if pose["frame"] == "map":
+            values = tuple(float(pose[key]) for key in ("x", "y", "yaw"))
+            if all(math.isfinite(value) for value in values):
+                return values
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+        pass
+    # Existing generated maps already save the first registered base pose.
+    try:
+        with (directory / "trajectory.csv").open(newline="") as stream:
+            row = next(csv.DictReader(stream))
+        values = (float(row["x"]), float(row["y"]),
+                  math.atan2(float(row["T10"]), float(row["T00"])))
+        if all(math.isfinite(value) for value in values):
+            return values
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        pass
+    return None
 
 
 def lanelet_ways(path):
@@ -145,6 +172,9 @@ class MapView(QtWidgets.QWidget):
         self._map_image = self._map_rect = None
         self._lanelet_name = None
         self._display_mask = None
+        self._recording_start = None
+        self._live_update_message = None
+        self._live_update_image = None
         self._ways = []
         self._framed = False
         self.setMouseTracking(True)
@@ -221,6 +251,7 @@ class MapView(QtWidgets.QWidget):
             maps = Path(os.environ.get("AGILEX_MAPS") or Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")
             path = (Path(map_name) if Path(map_name).is_absolute() else maps / map_name) / "lanelet2_map.osm"
             self._display_mask = load_display_mask(path.parent / "display_mask.npz")
+            self._recording_start = load_recording_start(path.parent)
             self._map_version = -1  # re-crop even when only the selected map changed
             if path.is_file():
                 try:
@@ -302,6 +333,7 @@ class MapView(QtWidgets.QWidget):
                 painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
                 painter.drawImage(QtCore.QRectF(x, y, w, h), self._map_image)
             self._lanelets(painter, areas=False)
+            self._live_map_updates(painter)
         if self.layers["Paths"] and overlays:
             self._path(painter, "trailer", theme.TRAILER, 3.0)
             self._path(painter, "planned", theme.REFERENCE, 3.0)
@@ -317,6 +349,53 @@ class MapView(QtWidgets.QWidget):
             self._markers(painter, ("/viz/vehicle",))
         if self.layers["Prediction"] and overlays:
             self._path(painter, "prediction", theme.PREDICTION, 4.0)
+        if self.layers["Map"]:
+            self._start_marker(painter)
+
+    def _start_marker(self, painter):
+        if self._recording_start is None:
+            return
+        x, y, yaw = self._recording_start
+        point = self.world_transform().map(QtCore.QPointF(x, y))
+        painter.save()
+        painter.resetTransform()  # Keep the marker and label readable at any zoom.
+        painter.translate(point)
+        painter.rotate(-math.degrees(yaw))
+        painter.setPen(pen("#53e0df", 2.5))
+        painter.drawLine(QtCore.QPointF(0, 0), QtCore.QPointF(30, 0))
+        painter.drawPolyline(polygon([[23, -5], [30, 0], [23, 5]]))
+        painter.setBrush(theme.color(theme.WINDOW))
+        painter.drawEllipse(QtCore.QPointF(0, 0), 7, 7)
+        painter.resetTransform()
+        label = QtCore.QRectF(point.x() + 12, point.y() + 12, 138, 26)
+        painter.fillRect(label, theme.color(theme.WINDOW, 235))
+        painter.setPen(theme.color("#53e0df"))
+        painter.drawText(label, QtCore.Qt.AlignCenter, "Recording start")
+        painter.restore()
+
+    def _live_map_updates(self, painter):
+        latest = getattr(self.bridge, "map_updates", None)
+        if latest is None or not latest.fresh(2.):
+            return
+        msg = latest.value
+        if msg.header.frame_id != "map" or len(msg.data) != msg.info.width * msg.info.height:
+            return
+        if msg is not self._live_update_message:
+            self._live_update_message = msg
+            cells = np.asarray(msg.data).reshape(msg.info.height, msg.info.width)
+            pixels = np.zeros((*cells.shape, 4), dtype=np.uint8)
+            pixels[cells == 0] = [58, 195, 130, 150]
+            pixels[cells > 0] = [235, 85, 95, 200]
+            self._live_update_image = qimage(pixels)
+        origin = msg.info.origin
+        yaw = math.atan2(2 * origin.orientation.w * origin.orientation.z,
+                         1 - 2 * origin.orientation.z ** 2)
+        painter.save()
+        painter.translate(origin.position.x, origin.position.y)
+        painter.rotate(math.degrees(yaw))
+        painter.drawImage(QtCore.QRectF(0, 0, msg.info.width * msg.info.resolution,
+                                      msg.info.height * msg.info.resolution), self._live_update_image)
+        painter.restore()
 
     def _grid(self, painter, low, high):
         step = 1.0 if self.scale >= 18 else 5.0

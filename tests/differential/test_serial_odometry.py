@@ -59,7 +59,8 @@ def test_autonomous_wheel_mapping_measured_odometry_and_permission_loss():
 
     thread = threading.Thread(target=firmware, daemon=True)
     thread.start()
-    rclpy.init(args=["--ros-args", "-p", f"port:={os.ttyname(slave)}"])
+    rclpy.init(args=["--ros-args", "-p", f"port:={os.ttyname(slave)}",
+                     "-p", "reset_on_start:=false"])
     executor, nodes = SingleThreadedExecutor(), []
     bridge = None
     try:

@@ -1,11 +1,11 @@
-from math import hypot, pi
+from math import atan2, hypot, pi
 
 import numpy as np
 import pytest
 
 from differential_drive.kinematics import Geometry, Simulation, WheelOdometry, integrate, wrap
-from differential_planner.grid import Grid, load_map
-from differential_planner.planner import plan, round_corners
+from differential_planner.grid import FootprintGrid, Grid, load_map
+from differential_planner.planner import plan, plan_footprint, round_corners
 from differential_controller.controller import Follower, Parameters, collision_free, collision_source
 from vehicle_serial.control import physical_to_wire
 
@@ -66,6 +66,84 @@ def test_footprint_includes_rotation_sweep_wheels_and_offcentre_axle():
     inflated = grid.inflated(centered.radius + .08)
     assert not inflated.free((.2, 3.))
     assert inflated.free((3., 3.))
+
+
+def narrow_passage():
+    blocked = np.ones((40, 100), bool)
+    blocked[13:27, 3:97] = False  # 70 cm physical passage.
+    geometry = Geometry(length=.62, width=.39, rear_overhang=.24,
+                        track_width=.2, wheel_radius=.08, wheel_width=.09)
+    return Grid(blocked, .05, (-.5, -1., 0.)), geometry
+
+
+def test_rectangle_fits_lengthwise_without_granting_rotation_clearance():
+    raw, geometry = narrow_passage()
+    footprint = FootprintGrid(raw, geometry, .08)
+    start, goal = (1., 0., 0.), (3., 0., 0.)
+    assert not raw.inflated(geometry.radius + .08).free(start)
+    assert footprint.free(start)
+    assert not footprint.free((1., 0., pi / 2))
+    assert plan_footprint(footprint, start, goal) == [start[:2], goal[:2]]
+    assert collision_free(footprint, start, .15, 0., obstacles=[(1., .34)])
+    assert not collision_free(footprint, start, 0., 2.)
+    assert collision_source(footprint, start, .1, 0., obstacles=[(1.1, .1)]) == 'lidar'
+    with pytest.raises(ValueError, match='Goal lacks rectangular'):
+        plan_footprint(footprint, start, (3., 0., pi / 2))
+
+
+def test_rectangular_footprint_checks_obstacle_cells_wheels_and_grid_rotation():
+    raw, geometry = narrow_passage()
+    footprint = FootprintGrid(raw, geometry, .08)
+    assert not footprint.free((1., -.2, 0.))
+    assert not footprint.free((-.4, 0., 0.))
+    rotated = Grid(raw.blocked, raw.resolution, (2., 3., pi / 2))
+    other = FootprintGrid(rotated, geometry, .08)
+    # Raw-grid pose (1,0) is 1.5 m right and 1 m above its grid origin.
+    assert other.free((1., 4.5, pi / 2)) == footprint.free((1., 0., 0.))
+    wide = Geometry(length=.62, width=.39, rear_overhang=.24,
+                    track_width=.7, wheel_radius=.08, wheel_width=.09)
+    assert not FootprintGrid(raw, wide, 0.).free((1., 0., 0.))
+
+
+def test_heading_aware_astar_checks_every_leg_and_pivot_around_obstacle():
+    blocked = np.zeros((50, 70), bool)
+    blocked[19:31, 30:36] = True
+    raw = Grid(blocked, .1)
+    geometry = Geometry(length=.62, width=.39, rear_overhang=.24,
+                        track_width=.2, wheel_radius=.08, wheel_width=.09)
+    footprint = FootprintGrid(raw, geometry, .08)
+    start, goal = (1.5, 2.5, 0.), (5., 2.5, 0.)
+    route = plan_footprint(footprint, start, goal)
+    assert len(route) > 2
+    pose = start
+    for point in route[1:]:
+        assert footprint.leg_free(pose, point)
+        pose = (*point, atan2(point[1] - pose[1], point[0] - pose[0]))
+    assert footprint.motion_free(pose, goal)
+
+
+def test_rectangular_controller_traverses_passage_without_requesting_a_pivot():
+    from scipy.spatial import cKDTree
+    raw, geometry = narrow_passage()
+    footprint = FootprintGrid(raw, geometry, .08)
+    start, goal = (1., 0., 0.), (3., 0., 0.)
+    path = plan_footprint(footprint, start, goal)
+    follower = Follower(Parameters(max_speed=.25, stop_at_corners=True))
+    follower.set_path([(*point, 0.) for point in path])
+    model = Simulation(geometry, max_speed=.25)
+    model.reset(start)
+    walls = cKDTree([[x, side] for x in np.arange(.5, 4., .05) for side in (-.35, .35)])
+    for _ in range(500):
+        v, w = follower.command(model.pose, model.velocity, model.yaw_rate)
+        assert collision_free(footprint, model.pose, v, w, obstacles=walls)
+        model.command(v, w)
+        for _ in range(5):
+            model.step(.01)
+        assert footprint.free(model.pose)
+        if follower.phase == 'done':
+            break
+    assert follower.phase == 'done'
+    assert hypot(model.pose[0] - goal[0], model.pose[1] - goal[1]) < .05
 
 
 def test_direct_astar_shortcutting_and_unreachable_goals():

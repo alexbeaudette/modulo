@@ -29,7 +29,9 @@ def main():
     if joy == "true" and "joy" not in components:
         components.append("joy")
     if config.mode == "robot" and dry_run != "true":
-        for _, connection in runtime.connections:
+        for component, connection in runtime.connections:
+            if component not in components:
+                continue
             if connection["transport"] == "can":
                 bring_up_can(connection["endpoint"])
             elif connection["transport"] in ("serial", "usb"):

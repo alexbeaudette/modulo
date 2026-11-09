@@ -23,6 +23,7 @@ setup(
         "console_scripts": [
             "localization = agilex_localization.localization_node:main",
             "map_cloud_publisher = agilex_localization.map_cloud_publisher:main",
+            "slam_bridge = agilex_localization.slam_node:main",
         ],
     },
 )

@@ -1,6 +1,6 @@
 """Conservative circular-footprint maps; unknown and out-of-map space is blocked."""
 from dataclasses import dataclass
-from math import ceil, cos, floor, hypot, isfinite, sin
+from math import atan2, ceil, cos, floor, hypot, isfinite, sin
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -50,6 +50,73 @@ class Grid:
         # Pad explicitly: map boundaries are obstacles even on all-free maps.
         distance = distance_transform_edt(np.pad(~self.blocked, 1))[1:-1, 1:-1] * self.resolution
         return Grid(distance <= radius + self.resolution * 2 ** .5, self.resolution, self.origin)
+
+    def refined(self, resolution):
+        """Subdivide without inventing free space; live rays can refine it later."""
+        if not isfinite(resolution) or resolution <= 0:
+            raise ValueError("Invalid grid resolution")
+        factor = max(1, ceil(self.resolution / resolution))
+        return Grid(np.repeat(np.repeat(self.blocked, factor, axis=0), factor, axis=1),
+                    self.resolution / factor, self.origin)
+
+
+class FootprintGrid:
+    """Uninflated physical occupancy checked against an oriented body and wheels."""
+    def __init__(self, grid, geometry, margin=.08):
+        if not isfinite(margin) or margin < 0:
+            raise ValueError("Invalid collision margin")
+        self.grid, self.geometry, self.margin = grid, geometry, margin
+        self.resolution, self.origin, self.blocked = grid.resolution, grid.origin, grid.blocked
+        self.front = max(geometry.length - geometry.rear_overhang, geometry.wheel_radius) + margin
+        self.rear = max(geometry.rear_overhang, geometry.wheel_radius) + margin
+        self.half_width = max(geometry.width, geometry.track_width + geometry.wheel_width) / 2 + margin
+        self.radius = hypot(max(self.front, self.rear), self.half_width)
+
+    def free(self, pose):
+        if len(pose) != 3 or not all(map(isfinite, pose)):
+            return False
+        # Transform to grid coordinates, including rotated occupancy origins.
+        x, y = pose[0] - self.origin[0], pose[1] - self.origin[1]
+        c, s = cos(self.origin[2]), sin(self.origin[2])
+        x, y = c * x + s * y, -s * x + c * y
+        yaw = pose[2] - self.origin[2]
+        c, s = cos(yaw), sin(yaw)
+        corners = np.array([[-self.rear, -self.half_width], [self.front, -self.half_width],
+                            [self.front, self.half_width], [-self.rear, self.half_width]])
+        corners = corners @ np.array([[c, s], [-s, c]]) + [x, y]
+        if (np.any(corners.min(0) < 0) or
+                np.any(corners.max(0) >= np.array(self.blocked.shape[::-1]) * self.resolution)):
+            return False
+        # Separating-axis test against each complete square cell. Include
+        # obstacle area without adding a circular raster margin to the body.
+        half_cell = self.resolution / 2
+        padding = half_cell * (abs(c) + abs(s))
+        lo = np.maximum(np.floor((corners.min(0) - padding) / self.resolution).astype(int), 0)
+        hi = np.minimum(np.floor((corners.max(0) + padding) / self.resolution).astype(int) + 1,
+                        self.blocked.shape[::-1])
+        rows, columns = np.nonzero(self.blocked[lo[1]:hi[1], lo[0]:hi[0]])
+        dx, dy = (columns + lo[0] + .5) * self.resolution - x, (rows + lo[1] + .5) * self.resolution - y
+        longitudinal, lateral = c * dx + s * dy, -s * dx + c * dy
+        return not np.any((longitudinal >= -self.rear - padding) & (longitudinal <= self.front + padding)
+                          & (np.abs(lateral) <= self.half_width + padding)
+                          & (dx >= corners[:, 0].min() - x - half_cell)
+                          & (dx <= corners[:, 0].max() - x + half_cell)
+                          & (dy >= corners[:, 1].min() - y - half_cell)
+                          & (dy <= corners[:, 1].max() - y + half_cell))
+
+    def motion_free(self, start, end):
+        angle = atan2(sin(end[2] - start[2]), cos(end[2] - start[2]))
+        travel = hypot(end[0] - start[0], end[1] - start[1]) + self.radius * abs(angle)
+        count = max(1, ceil(travel / (self.resolution / 3)))
+        return all(self.free((start[0] + (end[0] - start[0]) * i / count,
+                              start[1] + (end[1] - start[1]) * i / count,
+                              start[2] + angle * i / count)) for i in range(count + 1))
+
+    def leg_free(self, start, end, final_yaw=None):
+        yaw = atan2(end[1] - start[1], end[0] - start[0]) if hypot(end[0] - start[0], end[1] - start[1]) > 1e-9 else start[2]
+        departure, arrival = (*start[:2], yaw), (*end[:2], yaw)
+        return (self.motion_free(start, departure) and self.motion_free(departure, arrival)
+                and (final_yaw is None or self.motion_free(arrival, (*end[:2], final_yaw))))
 
 
 def _fill(grid, polygon, value):

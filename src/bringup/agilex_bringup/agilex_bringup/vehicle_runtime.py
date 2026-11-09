@@ -194,7 +194,7 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
     kind = profile["kinematics"]
     hardware = profile.get("hardware", {})
     base = adapter_id(hardware)
-    operations = (("manual", "autonomy") if kind == "differential" and mode == "robot" else ("autonomy",))
+    operations = (("manual", "autonomy", "mapping") if kind == "differential" and mode == "robot" else ("autonomy",))
     problem = ""
     if mode == "simulation":
         if kind == "differential":
@@ -274,6 +274,24 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
     sensors.extend(sensor_labels)
     if sensor_problems and not problem:
         problem = "; ".join(sensor_problems)
+    if operation == "mapping":
+        from .vehicle_profiles import parameter_overrides
+        if kind != "differential" or base != "esp32_serial" or axle_count(profile) != 1:
+            problem = problem or "2D mapping requires a single-axle ESP32 differential base."
+        if not any(node.component == "lidar" for node in sensor_specs):
+            problem = problem or "2D mapping requires a configured LiDAR adapter."
+        if kind == "differential":
+            overrides = parameter_overrides(profile)
+            nodes.append(NodeSpec("slam", "differential_drive", "differential_state", "differential_state", {
+                **overrides["state"], "odom_frame": "odom", "odom_topic": "/odom"}))
+            nodes.append(NodeSpec("slam", "agilex_localization", "slam_bridge", "slam_bridge", {}))
+            nodes.append(NodeSpec("slam", "slam_toolbox", "async_slam_toolbox_node", "slam_toolbox", {},
+                                  (("agilex_localization", "config", "slam_toolbox.yaml"),)))
+        return RuntimePlan(operation, ("base", "joy", "visualization", *dict.fromkeys(
+            node.component for node in sensor_specs), "slam"),
+            ("Base", "Gamepad", "LiDAR", "Pose"), tuple(sensors), tuple(nodes), tuple(connections),
+            operations=operations, problem=problem,
+            mapping_problem="Use Save SLAM map during a 2D mapping session; switch operation for recording-based mapping.")
     if kind == "differential" and operation == "manual" and sensor_specs:
         from .vehicle_profiles import parameter_overrides
         nodes.append(NodeSpec("base", "differential_drive", "differential_state", "differential_state",
@@ -292,6 +310,10 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
             }, (("agilex_localization", "config", "localization.param.yaml"),)))
     components = ("base", "joy", "visualization", *dict.fromkeys(
         node.component for node in nodes if node.component not in ("base", "joy")))
+    if operation == "manual":
+        # Keep sensor specifications available for explicit checks/recordings,
+        # without making them prerequisites for ordinary gamepad driving.
+        components = ("base", "joy", "visualization")
     feedback = ("Base", "Gamepad") + (("Pose",) if operation == "autonomy" else ())
     if operation == "autonomy" and any(node.component == "lidar" for node in nodes):
         feedback += ("LiDAR",)

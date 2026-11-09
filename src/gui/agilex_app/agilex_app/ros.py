@@ -57,7 +57,7 @@ class RosBridge:
         from agilex_msgs.msg import Control, ControlModeReport, SessionStatus, SteeringReport, TrailerState
         from agilex_msgs.srv import SessionCommand
         from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamped
-        from nav_msgs.msg import Odometry, Path
+        from nav_msgs.msg import OccupancyGrid, Odometry, Path
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from sensor_msgs.msg import PointCloud2
         from std_msgs.msg import Bool, String
@@ -92,6 +92,7 @@ class RosBridge:
         self.map_version = 0
         self.lidar = Latest()          # (frame, Nx3 array)
         self.obstacles = Latest()      # (frame, Nx3 array): what the LiDAR collision stop checks
+        self.map_updates = Latest()
         self.collision_stop = {"map": True, "lidar": True}
         self.paths = {name: Latest() for name in ("planned", "trailer", "prediction")}
         self.markers = {}              # (topic, ns, id) -> Marker
@@ -101,6 +102,7 @@ class RosBridge:
         sub = node.create_subscription
         sub(SessionStatus, "/agilex/session/status", self.status.set, latched)
         sub(Odometry, "/localization/kinematic_state", self._odometry, 1)
+        sub(OccupancyGrid, "/planning/differential/map_updates", self.map_updates.set, latched)
         sub(SteeringReport, "/vehicle/status/steering_status", lambda m: self.steering.set(m.steering_tire_angle), 1)
         sub(TrailerState, "/vehicle/trailer_state", lambda m: self.hitch.set(m.hitch_angle), 1)
         sub(ControlModeReport, "/vehicle/status/control_mode", lambda m: self.control_mode.set(m.mode), 1)

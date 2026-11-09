@@ -69,15 +69,29 @@ the saved map, independently of the live scan. A mapped free goal can still be
 rejected after footprint inflation. The saved robot needs about 0.58 m from
 blocked space to the axle midpoint, including the margin and grid allowance.
 
-A conservative enclosing circle covers the body, wheels and off-centre axle,
-plus 8 cm margin and grid discretization allowance. This makes all rotations
-clearance checked, but can reject passages a rectangular footprint could use.
+Newly generated maps export `planning_occupancy.yaml` with physical observed
+free space, separate from the clearance-filtered display/parking boundary.
+Differential planning on these maps checks an oriented rectangle covering the
+body, wheels and off-centre axle, plus the existing 8 cm margin. Translation
+and the complete pivot sweep are checked against occupied and unknown cells.
+The heading-aware planner permits a lengthwise passage without assuming the
+robot can rotate there. These routes use measured stops at corners before
+turning. Older maps without physical occupancy retain the enclosing-circle
+planner and its conservative clearance.
 New goals cancel the old path and wait for measured standstill before planning.
 Planner and controller status are displayed separately; planning failures stay
 visible while the controller is idle. Planner decisions and failures are saved
 in the session's `planning.log`.
-The planner does not route around moving obstacles; the controller stops for
-them when a configured LiDAR supplies obstacle points.
+On a robot with LiDAR and physical planning occupancy, a session-local planning
+grid adapts to fresh scans within 8 m. Repeated rays can clear saved obstacles
+or reveal previously unknown free cells; repeated obstacle hits mark new
+blocked cells. Floor/self returns still stop visibility rays. Hidden space,
+the sensor's near blind zone and missing returns cannot be cleared by timeout.
+Updates require a fresh accepted scan match, fresh odometry and TF at the scan
+timestamp. Pose jumps reset the live grid. The localization map files stay
+fixed. A changed route is cancelled and replanned from measured standstill;
+the controller independently checks current LiDAR and its braking sweep.
+The app shows live-cleared cells in green and new blocked cells in red.
 
 The current robot profile includes an Airy floor plane and two narrow front-corner
 self-return boxes, measured from `diff_drive_test_2` and a stationary scan.
@@ -96,8 +110,8 @@ It looks through intermediate waypoints instead of stopping at each one.
 At tight corners it tries shorter lookaheads and lower speeds, accepting only
 collision-free motion. It pivots if the target lies substantially behind it.
 At the final position it rotates to the goal heading and holds stopped.
-The optional controller parameter `stop_at_corners:=true` retains the original
-stop-and-turn behaviour. Initial position/yaw tolerances are
+The controller parameter `stop_at_corners:=true` selects stop-and-turn behaviour;
+rectangular-footprint routes require it. Initial position/yaw tolerances are
 4 cm / 0.04 rad. Driving is forward only; a goal behind the robot starts with
 an in-place turn. These are geometric paths, without scheduled arrival times.
 
@@ -143,6 +157,10 @@ controller/session watchdogs inhibit motion. In-place turns are excluded from
 stationary gyro-bias calibration. This is planar wheel/gyro dead reckoning
 with scan-to-map correction, not full inertial SLAM.
 
+Ordinary **Manual driving → Start** requires only the ESP32 base and gamepad;
+the configured IMU and LiDAR are started by **Check sensors** and **Record
+rosbag**, or by an autonomous session.
+
 To create a new map using the app:
 
 1. Build with `./scripts/build.sh differential`. Install the offline mapper
@@ -167,6 +185,58 @@ not a mapping recording. Offline processing remains available via
 when present. Bags without a profile still require explicit calibration in the
 mapper config. Sensor profiles with only an IMU use wheel/gyro dead reckoning;
 profiles with no sensors retain wheel-only odometry. Neither corrects map drift.
+
+## Live 2D mapping with SLAM Toolbox
+
+Install the optional algorithm package in your terminal (sudo asks for your
+computer login password):
+
+```bash
+sudo apt-get install ros-lyrical-slam-toolbox
+./scripts/build.sh differential
+./launch.sh
+```
+
+Replace `lyrical` with your ROS distribution when needed. The dependency setup
+script includes SLAM Toolbox for differential/manual/localization/all installs.
+An ordinary driving session can still run without this optional package.
+
+1. Select the differential robot profile with a connected LiDAR adapter.
+2. Select **Robot → 2D mapping (SLAM) → Start**. No existing map is required.
+3. Wait for wheel feedback, LiDAR, gamepad and SLAM pose readiness. Release
+   both bumpers, then hold the manual enable bumper to drive slowly.
+4. Return through previously mapped areas so SLAM can find loop closures.
+5. Release the bumper and click **Save SLAM map**, enter a new name, and wait
+   for the saved message before pressing **Stop**. Stop discards the unsaved
+   in-memory mapping session.
+6. Inspect `maps/generated/<name>/map.pgm` and the live wall alignment. For
+   autonomy, switch to **Autonomous driving**, select the saved map, Start,
+   set Initial pose, then Engage as usual.
+
+Mapping uses measured encoder odometry on `/odom` and `odom → base_link`;
+SLAM Toolbox owns `map → odom`. The app receives the corrected map-frame pose
+on its existing `/localization/kinematic_state` interface. Autonomous planners
+and controllers cannot engage during mapping. Loss of required feedback or a
+component exit inhibits manual commands until readiness recovers.
+
+The bridge transforms LiDAR points using the frozen vehicle profile, excludes
+the body and configured self-return boxes, and projects the 0.25–1.5 m height
+band into `/slam/scan`. The virtual scanner is level and sits at the LiDAR's
+configured x/y position. This is a flat-floor mapping mode. Its local odometry
+uses wheel encoders; the IMU is launched if configured but is not fused into
+this mapping odometry. Airy has no per-point timing, so no scan deskew is
+applied. Wheel signs and distance calibration still need physical verification.
+Parameters live in `agilex_localization/config/slam_toolbox.yaml`.
+
+Saving writes standard `map.yaml`/`map.pgm`, physical `planning_occupancy.yaml`,
+a vertically extended wall reference `pointcloud_map.pcd` for the existing
+planar localizer, metadata and the frozen vehicle profile. Unknown cells remain
+blocked for planning. Maps are marked draft/unreviewed and existing names are
+never overwritten. This saves a map snapshot, not a resumable SLAM pose graph.
+The existing **Record rosbag → Make map** workflow remains separate; its
+KISS-ICP backend still has no loop closure.
+
+Upstream: [SLAM Toolbox](https://github.com/SteveMacenski/slam_toolbox).
 
 ## Wheel feedback and hardware assumptions
 

@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "src/vehicle/vehicle_serial"))
 
 @pytest.mark.skipif(os.environ.get("RUN_ROS_INTEGRATION") != "1", reason="Requires local DDS sockets")
 @pytest.mark.parametrize("reported_ok", [True, False])
-def test_joystick_to_serial_stop_heartbeat_rearm_and_shutdown(reported_ok):
+def test_joystick_to_serial_stop_heartbeat_rearm_and_shutdown(reported_ok, monkeypatch):
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
@@ -28,6 +28,7 @@ def test_joystick_to_serial_stop_heartbeat_rearm_and_shutdown(reported_ok):
     from std_msgs.msg import Bool, String
     from vehicle_serial.vehicle_joy_node import VehicleJoyNode
     from vehicle_serial.vehicle_serial_node import VehicleSerialNode
+    import vehicle_serial.vehicle_serial_node as bridge_module
 
     master, slave = os.openpty()
     commands = []
@@ -61,6 +62,13 @@ def test_joystick_to_serial_stop_heartbeat_rearm_and_shutdown(reported_ok):
 
     thread = threading.Thread(target=firmware, daemon=True)
     thread.start()
+    resets = []
+
+    def reset(device):
+        assert not commands  # The bridge must not send before startup reset.
+        resets.append(device.port)
+
+    monkeypatch.setattr(bridge_module, "hard_reset", reset)
     rclpy.init(args=["--ros-args", "-p", f"port:={os.ttyname(slave)}", "-p", "max_rpm:=60.0"])
     bridge = VehicleSerialNode()
     selector = VehicleJoyNode()
@@ -97,7 +105,8 @@ def test_joystick_to_serial_stop_heartbeat_rearm_and_shutdown(reported_ok):
             executor.spin_once(timeout_sec=.01)
 
     try:
-        pump(1.0)
+        pump(2.0)
+        assert resets == [os.ttyname(slave)]
         assert commands and all(c["LEFT"] == c["RIGHT"] == 0 for c in commands)
         hold[0] = True
         pump(.6)
@@ -183,6 +192,7 @@ def test_joystick_to_serial_stop_heartbeat_rearm_and_shutdown(reported_ok):
         bridge.shutdown()
         time.sleep(.1)
         assert commands[-1]["LEFT"] == commands[-1]["RIGHT"] == commands[-1]["up"] == commands[-1]["down"] == 0
+        assert resets == [os.ttyname(slave)]  # Timeouts must not repeatedly reset the board.
     finally:
         bridge.shutdown()
         executor.shutdown()

@@ -27,7 +27,7 @@ def test_manual_plan_needs_base_and_gamepad_without_map_or_steering(differential
     assert plan.components == ("base", "joy", "visualization")
     assert not plan.restart_on_engage
     assert not {node.package for node in plan.nodes} & {"agilex_vehicle", "agilex_sim"}
-    assert plan.operations == ("manual", "autonomy")
+    assert plan.operations == ("manual", "autonomy", "mapping")
 
 
 def test_sensors_compose_with_base_and_use_configured_frames(differential):
@@ -42,6 +42,10 @@ def test_sensors_compose_with_base_and_use_configured_frames(differential):
     assert by_component["imu"].package == "agilex_vehicle"  # reused WT905 driver
     assert by_component["imu"].parameters["frame_id"] == "mounted_imu"
     assert plan.feedback == ("Base", "Gamepad")  # sensor absence cannot gate manual input
+    assert plan.components == ("base", "joy", "visualization")
+    autonomy = resolve_runtime(differential, mode="robot", operation="autonomy")
+    assert {"imu", "lidar", "localization"} <= set(autonomy.components)
+    assert {"IMU", "LiDAR", "Pose"} <= set(autonomy.feedback)
 
 
 def test_manual_profile_launches_left_stick_drive_and_preserves_custom_mapping(differential):
@@ -75,10 +79,13 @@ def test_driver_settings_are_typed_and_bounded(differential, settings):
         validate(differential)
 
 
-def test_manual_launch_and_session_use_same_plan_and_no_map(differential, tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_sensors", [False, True])
+def test_manual_launch_and_session_use_same_plan_and_no_map(differential, tmp_path, monkeypatch, with_sensors):
     pytest.importorskip("launch")
     from launch import LaunchContext
     monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    if with_sensors:
+        differential["sensors"] = load_profile(ROOT / "config/vehicles/diff_drive_robot.json")["sensors"]
     path = save_profile(differential)
     config = SessionConfig().updated(vehicle_profile=path, mode="robot", map_name="missing")
     assert config.operation == "manual"
@@ -92,29 +99,50 @@ def test_manual_launch_and_session_use_same_plan_and_no_map(differential, tmp_pa
     context.launch_configurations.update(dict(argument.split(":=", 1) for argument in config.arguments("all")))
     nodes = module._setup(context)
     assert {node["name"] for node in nodes} == {
-        "vehicle_serial", "vehicle_control", "gamepad", "robot_state_publisher"}
+        "vehicle_serial", "vehicle_control", "gamepad", "robot_state_publisher",
+        *(["differential_state"] if with_sensors else [])}
     assert 'type="fixed"' in nodes[-1]["parameters"][0]["robot_description"]
+    if with_sensors:
+        context.launch_configurations["component"] = "imu"
+        assert [node["name"] for node in module._setup(context)] == ["vehicle_imu"]
 
 
-def test_manual_start_checks_serial_only_and_snapshots_runtime(differential, tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_sensors", [False, True])
+def test_manual_start_checks_serial_only_and_snapshots_runtime(differential, tmp_path, monkeypatch, with_sensors):
     import agilex_bringup.session as session_module
     monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    if with_sensors:
+        differential["sensors"] = load_profile(ROOT / "config/vehicles/diff_drive_robot.json")["sensors"]
     path = save_profile(differential)
     config = SessionConfig().updated(vehicle_profile=path, mode="robot")
     monkeypatch.setattr(session_module, "bring_up_can", lambda *_: pytest.fail("Manual startup touched CAN"))
     checked = []
-    monkeypatch.setattr(session_module.os, "access", lambda path, _: checked.append(path) or True)
+    monkeypatch.setattr(session_module.os, "access", lambda path, _: checked.append(path) or path == "/dev/ttyACM0")
     session = Session(tmp_path)
     monkeypatch.setattr(session, "_preflight", lambda *_: None)
-    monkeypatch.setattr(session, "_launch", lambda *_: None)
+    launched = []
+    monkeypatch.setattr(session, "_launch", launched.append)
     session.start(config)
     assert checked == ["/dev/ttyACM0"]
+    assert launched == ["base", "joy", "visualization"]
     differential["hardware"]["parameters"]["max_rpm"] = 20.
     save_profile(differential, path)
     assert session.runtime_for(config).nodes[0].parameters["max_rpm"] == 150.
     assert load_profile(session.profile_snapshot)["hardware"]["parameters"]["max_rpm"] == 150.
     saved = json.loads((session.log_dir / "runtime.json").read_text())
     assert saved["feedback"] == ["Base", "Gamepad"]
+
+
+def test_manual_mapping_and_sensor_check_still_require_configured_imu(tmp_path, monkeypatch):
+    import agilex_bringup.session as session_module
+    from agilex_bringup.session import RuntimeSensorCheck
+    config = SessionConfig(mode="robot", vehicle_profile=str(ROOT / "config/vehicles/diff_drive_robot.json"))
+    monkeypatch.setattr(session_module.os, "access", lambda path, _: path == "/dev/ttyACM0")
+    with pytest.raises(RuntimeError, match="Device missing or inaccessible:.*usb-1a86"):
+        Session(tmp_path).record_sensors(config)
+    check = RuntimeSensorCheck(tmp_path, config, lambda _: False, timeout=0.)
+    with pytest.raises(RuntimeError, match="Device missing or inaccessible:.*usb-1a86"):
+        check.run()
 
 
 def test_builder_can_select_registered_base_and_roundtrip_settings(tmp_path, monkeypatch):

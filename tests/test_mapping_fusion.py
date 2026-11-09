@@ -124,6 +124,13 @@ def test_green_region_excludes_walls_and_unknown_and_v5_reads_it(tmp_path):
     assert not point_in_polygon(2.5, 2.5, yard.drivable[0])
     assert report["unobserved_is_drivable"] is False
     assert (tmp_path / "preview.png").is_file() and (tmp_path / "occupancy.pgm").is_file()
+    from PIL import Image
+    physical = np.asarray(Image.open(tmp_path / "planning_occupancy.pgm"))[::-1]
+    np.testing.assert_array_equal(physical == 254, floor.observed & ~floor.occupied)
+    assert np.all(physical[floor.occupied] == 0)
+    assert np.all(physical[~floor.observed & ~floor.occupied] == 205)
+    metadata = yaml.safe_load((tmp_path / "planning_occupancy.yaml").read_text())
+    assert metadata["footprint_model"] == "oriented_rectangle"
     with np.load(tmp_path / "display_mask.npz") as data:
         assert np.all(data["mask"][region])
         assert not data["mask"][0, 0]

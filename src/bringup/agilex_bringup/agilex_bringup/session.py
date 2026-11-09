@@ -137,8 +137,8 @@ class SessionConfig:
             object.__setattr__(self, "steer_delay_s", self.profile["limits"]["steering_delay"] if self.vehicle_profile else 0.)
         if not self.operation:
             object.__setattr__(self, "operation", "manual" if self.kinematics == "differential" and self.mode == "robot" else "autonomy")
-        if self.operation not in ("manual", "autonomy"):
-            raise ValueError("Choose manual driving or autonomy")
+        if self.operation not in ("manual", "autonomy", "mapping"):
+            raise ValueError("Choose manual driving, autonomy or 2D mapping")
         if not isfinite(self.steer_delay_s) or self.steer_delay_s < 0:
             raise ValueError("Steering delay must be finite and nonnegative")
         if self.mode not in MODES:
@@ -181,7 +181,7 @@ class SessionConfig:
         if not path:
             return replace(self, **{**values, "planner": "", "controller": "", "trailer": False})
         kinematics = load_profile(path)["kinematics"]
-        if mode == "simulation" and kinematics == "differential" and values.get("operation", self.operation) == "manual":
+        if mode == "simulation" and kinematics == "differential" and values.get("operation", self.operation) in ("manual", "mapping"):
             values["operation"] = "autonomy"
         if kinematics != "ackermann":
             trailer = values["trailer"] = False
@@ -403,7 +403,8 @@ class Session:
             # Mapping needs the established manual deadman control and encoder
             # velocity, without a map, pose localizer or autonomous controller.
             config = config.updated(operation="manual")
-            components = config.runtime.components
+            components = tuple(dict.fromkeys((*config.runtime.components,
+                                              *(node.component for node in config.runtime.nodes))))
         else:
             components = tuple(dict.fromkeys(("tf", *(node.component for node in config.runtime.nodes))))
         self.start(config, components)
@@ -420,7 +421,7 @@ class Session:
         if self.failures():
             raise RuntimeError("A session component has exited; inspect its log")
         runtime = self.runtime_for(self.config)
-        if runtime.operation == "manual":
+        if runtime.operation in ("manual", "mapping"):
             raise RuntimeError("Manual driving is available after Start; release both bumpers, then hold the manual enable bumper.")
         self._preflight(("planning", "control", *runtime.restart_on_engage),
                         active_can=True)
@@ -579,7 +580,8 @@ class RuntimeSensorCheck(ScriptTask):
             config = self.config
             if config.kinematics == "differential":
                 config = config.updated(operation="manual")
-                components = config.runtime.components
+                components = tuple(dict.fromkeys((*config.runtime.components,
+                                                  *(node.component for node in config.runtime.nodes))))
             else:
                 components = tuple(dict.fromkeys(("tf", *(node.component for node in config.runtime.nodes))))
             # Check drivers before a map exists. This separate session never

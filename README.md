@@ -68,6 +68,12 @@ manual gamepad control. Review the map before autonomy; see
 [sensor setup and mapping](docs/differential.md). **Rec** records ordinary runs
 without raw LiDAR.
 
+For live 2D mapping on the ESP32 differential robot, select **Robot →
+2D mapping (SLAM) → Start**. Drive with the manual enable bumper, revisit areas
+for loop closure, then **Save SLAM map** before Stop. Install SLAM Toolbox with
+`sudo apt-get install ros-lyrical-slam-toolbox` (substitute your ROS distribution).
+See [2D mapping](docs/differential.md#live-2d-mapping-with-slam-toolbox).
+
 ## Build and test
 
 ```bash

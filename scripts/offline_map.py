@@ -408,6 +408,9 @@ def create_map(args):
                       full_cloud_points=len(points),
                       duration_s=(last_stamp-first_stamp)/1e9, estimated_distance_m=fusion_report["fused_distance_m"],
                       origin="first base_link pose, using configured sensor mounting",
+                      recording_start=dict(frame="map", x=float(poses[0][1][0, 3]),
+                                           y=float(poses[0][1][1, 3]),
+                                           yaw=math.atan2(poses[0][1][1, 0], poses[0][1][0, 0])),
                       trailer_filter=args.trailer, deskew=False, loop_closure=False, mapping_config=config,
                       fusion=fusion_report, parking=parking_report)
         (staging / "map_metadata.yaml").write_text(yaml.safe_dump(report, sort_keys=False))

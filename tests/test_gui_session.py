@@ -277,7 +277,7 @@ def test_manual_vehicle_readiness_and_loss_gate_without_restarting_base(manager,
     assert command(node, "CONFIGURE", vehicle_profile=path, mode="robot", map="no_map_needed").accepted
     assert node.config.operation == "manual"
     assert command(node, "START").accepted
-    assert set(node.session.processes) == {"base", "joy", "visualization", "lidar", "imu"}
+    assert set(node.session.processes) == {"base", "joy", "visualization"}
     assert node.required_feedback(node.session.config) == ["Base", "Gamepad"]
     manual, auto = [], []
     node.manual_inhibit_pub = SimpleNamespace(publish=lambda msg: manual.append(msg.data))
@@ -1050,3 +1050,23 @@ def test_robot_does_not_accept_or_launch_sim_delay(manager):
     assert command(node, 'CONFIGURE', mode='robot').accepted
     assert not command(node, 'SET_SIM_STEERING_DELAY', steer_delay_s=0.3).accepted
     assert not any(arg.startswith('steer_delay_s:=') for arg in node.config.arguments('can'))
+
+
+def test_slam_mapping_uses_manual_permission_and_rejects_autonomous_engage(manager):
+    node, stops = manager
+    node.config = SessionConfig(vehicle_profile=str(ROOT / 'config/vehicles/diff_drive_robot.json'),
+                                mode='robot', operation='mapping', map_name='missing')
+    assert command(node, 'START').accepted
+    assert 'slam' in node.session.processes
+    manual, auto = [], []
+    node.manual_inhibit_pub = SimpleNamespace(publish=lambda msg: manual.append(msg.data))
+    node.inhibit_pub = SimpleNamespace(publish=lambda msg: auto.append(msg.data))
+    feedback(node, 'Base', 'Gamepad', 'LiDAR', 'Pose')
+    node._tick()
+    assert manual[-1] is False and auto[-1] is True
+    assert not command(node, 'ENGAGE').accepted
+    assert not {'control', 'planning'} & node.session.processes.keys()
+    node.seen['Pose'] = -float('inf')
+    node._tick()
+    assert manual[-1] is True
+    assert command(node, 'STOP').accepted

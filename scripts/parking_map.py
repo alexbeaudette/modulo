@@ -223,6 +223,19 @@ def export_parking_map(directory, floor, positions):
     (directory / "occupancy.yaml").write_text(yaml.safe_dump(dict(image="occupancy.pgm", mode="trinary",
         resolution=floor.resolution, origin=[*map(float, floor.origin), 0.0], negate=0, occupied_thresh=0.65, free_thresh=0.196)))
 
+    # Planning uses physical observed space before display/parking clearances.
+    # The vehicle footprint and margin are applied once by the planner.
+    physical = np.full(region.shape, 205, dtype=np.uint8)
+    physical[floor.observed & ~floor.occupied] = 254
+    physical[floor.occupied] = 0
+    with (directory / "planning_occupancy.pgm").open("wb") as stream:
+        stream.write(f"P5\n{width} {height}\n255\n".encode())
+        stream.write(physical[::-1].tobytes())
+    (directory / "planning_occupancy.yaml").write_text(yaml.safe_dump(dict(
+        image="planning_occupancy.pgm", mode="trinary", resolution=floor.resolution,
+        origin=[*map(float, floor.origin), 0.0], negate=0, occupied_thresh=0.65, free_thresh=0.196,
+        footprint_model="oriented_rectangle")))
+
     fig, ax = plt.subplots(figsize=(9, 10))
     cells = floor.cell(floor.walls[:, :2])
     walls = floor.walls[display_mask[cells[:, 1], cells[:, 0]]]
@@ -234,7 +247,12 @@ def export_parking_map(directory, floor, positions):
     ax.scatter(walls[:, 0], walls[:, 1], s=0.4, c="black", alpha=0.4)
     positions = np.asarray(positions)
     ax.plot(positions[:, 0], positions[:, 1], "--", color="tab:blue", linewidth=0.8)
-    ax.plot(0, 0, "ro")
+    start = positions[0, :2]
+    ax.plot(*start, "o", color="teal")
+    ax.annotate("Recording start", xy=start, xytext=(12, 20), textcoords="offset points",
+                color="teal", fontsize=9,
+                bbox=dict(facecolor="white", edgecolor="teal", alpha=0.9),
+                arrowprops=dict(arrowstyle="->", color="teal"))
     minimum, maximum = outer.min(0) - 1.5, outer.max(0) + 1.5
     ax.set_xlim(minimum[0], maximum[0])
     ax.set_ylim(minimum[1], maximum[1])
@@ -247,7 +265,7 @@ def export_parking_map(directory, floor, positions):
     handles = [Line2D([], [], color="black", marker=".", linestyle="", label="recorded walls / outline"),
                Patch(facecolor="tab:green", alpha=0.25, edgecolor="tab:green", label="candidate drivable space"),
                Line2D([], [], color="tab:blue", linestyle="--", label="fused recorded path"),
-               Line2D([], [], color="red", marker="o", linestyle="", label="start (map origin)")]
+               Line2D([], [], color="teal", marker="o", linestyle="", label="recording start")]
     ax.legend(handles=handles, fontsize=8, loc="upper right")
     ax.set(xlabel="x (m)", ylabel="y (m)", title="Recorded map: reachable floor, vehicle-width passages")
     ax.set_aspect("equal")

@@ -452,6 +452,10 @@ class Panel(QtWidgets.QScrollArea):
         mapping.addWidget(self.bag_box, 1)
         mapping.addWidget(self.make_map)
         sensors.addLayout(mapping)
+        self.save_slam = QtWidgets.QPushButton("Save SLAM map")
+        self.save_slam.clicked.connect(self._save_slam)
+        self.save_slam.setToolTip("Save the live 2D SLAM map before stopping the session.")
+        sensors.addWidget(self.save_slam)
         self.sensors_card.hide()
 
     def _new_name(self, title, label, default=""):
@@ -574,6 +578,11 @@ class Panel(QtWidgets.QScrollArea):
         self.record_sensors.setChecked(False)
         if name is not None:
             self.bridge.send("RECORD_SENSORS", bag=name)
+
+    def _save_slam(self):
+        name = self._new_name("Save SLAM map", "New map name:")
+        if name:
+            self.bridge.send("SAVE_SLAM_MAP", map=name)
 
     def _make_map(self):
         bag = self.bag_box.currentData() or ""
@@ -816,7 +825,7 @@ class Panel(QtWidgets.QScrollArea):
         trailer = status.trailer if self.connected else bridge.hitch.fresh(0.5)
         self._show_vehicle(status, trailer)
         self.view.trailer = trailer
-        self.view.manual = self.connected and getattr(status, "operation", "autonomy") == "manual"
+        self.view.manual = self.connected and getattr(status, "operation", "autonomy") in ("manual", "mapping")
         self.view.show_goal = bridge.goal_sent
         self.view.show_vehicle = not self.connected or self.state != 0
 
@@ -843,10 +852,10 @@ class Panel(QtWidgets.QScrollArea):
         self.trailer.setChecked(status.trailer)
         self.operation_box.blockSignals(True)
         operations = list(getattr(status, "operations", ("autonomy",)))
-        self._fill(self.operation_box, operations, ["Manual driving" if name == "manual" else "Autonomous driving" for name in operations],
+        self._fill(self.operation_box, operations, [{"manual": "Manual driving", "autonomy": "Autonomous driving", "mapping": "2D mapping (SLAM)"}[name] for name in operations],
                    getattr(status, "operation", "autonomy"))
         self.operation_box.blockSignals(False)
-        manual = getattr(status, "operation", "autonomy") == "manual"
+        manual = getattr(status, "operation", "autonomy") in ("manual", "mapping")
         self.trailer_row.setVisible(not manual and status.controller != "differential_controller")
         for row in self.autonomy_rows:
             row.setVisible(not manual)
@@ -863,7 +872,7 @@ class Panel(QtWidgets.QScrollArea):
 
     def _show_session(self, status):
         connected, state = self.connected, self.state
-        manual = connected and getattr(status, "operation", "autonomy") == "manual"
+        manual = connected and getattr(status, "operation", "autonomy") in ("manual", "mapping")
         self.fit_button.setText("Fit view" if manual else "Fit map")
         self.goal_card.setVisible(not manual)
         self.max_speed_row.setVisible(connected and not manual)
@@ -937,7 +946,9 @@ class Panel(QtWidgets.QScrollArea):
             self.view.set_tool("")
         trailer = status.trailer if connected else self.trailer.isChecked()
         hint = "Drag on the map. Goal = trailer rear axle." if trailer else "Drag on the map. Goal = truck rear axle."
-        if manual:
+        if getattr(status, "operation", "autonomy") == "mapping":
+            hint = "Drive with the manual enable bumper. Revisit mapped areas to close loops, then Save SLAM map before Stop."
+        elif manual:
             hint = "Live view around the robot. Release both bumpers, then hold the manual enable bumper to drive."
         if self.goal_hint.text() != hint:
             self.goal_hint.setText(hint)
@@ -975,6 +986,9 @@ class Panel(QtWidgets.QScrollArea):
         text = "Checking…" if self.state == CHECKING else "Check sensors"
         if self.check_sensors.text() != text:
             self.check_sensors.setText(text)
+        slam = getattr(status, "operation", "autonomy") == "mapping"
+        self.save_slam.setVisible(slam)
+        self.save_slam.setEnabled(slam and self.state == OBSERVING and status.ready)
         recording = self.state == RECORDING
         mapping_problem = getattr(status, "mapping_problem", "")
         self.record_sensors.setEnabled((self.state == IDLE and not mapping_problem) or recording)
@@ -1002,7 +1016,7 @@ class Panel(QtWidgets.QScrollArea):
 
     def _show_vehicle(self, status, trailer):
         bridge = self.bridge
-        manual = self.connected and getattr(status, "operation", "autonomy") == "manual"
+        manual = self.connected and getattr(status, "operation", "autonomy") in ("manual", "mapping")
         differential = self.connected and status.controller == "differential_controller"
         for widget in (self.speed, self.speed_unit, self.direction):
             widget.setVisible(not manual)
