@@ -1,0 +1,265 @@
+"""ROS reference conversion and measured stop/gear supervision.
+
+The optimization/feedback formulation lives only in the installed shared core.
+ROS poses have spatial samples rather than CarSim timestamps; this adapter
+retains planned articulation, derives steering from signed truck distance and
+builds explicit time previews without mixing gears.
+"""
+
+import numpy as np
+from truck_lqr.core import wrap
+from truck_lqr.reference import split_path
+
+
+def path_reference(segment):
+    from four_state_mpc import PathReference
+
+    row = segment.rows
+    theta = np.unwrap(row[:, 5])
+    kappa = np.gradient(theta, segment.station) * segment.direction
+    return PathReference(
+        row[:, 3],
+        row[:, 4],
+        theta,
+        segment.station,
+        kappa,
+        np.full(len(row), segment.direction),
+        np.ones(len(row)),
+        gamma=wrap(row[:, 2] - row[:, 5]),
+    )
+
+
+def moving_speed(segment, station, backend):
+    """Same departure/interior preview and braking cap as the saved-path suite."""
+    row = segment.sample(station)
+    ahead = segment.sample(min(station + 0.35, 0.5 * (station + segment.station[-1])))
+    remaining = max(0.0, segment.station[-1] - station)
+    magnitude = min(
+        backend.config.max_speed,
+        max(abs(row[6]), abs(ahead[6])),
+        np.sqrt(2 * backend.config.max_acceleration * remaining),
+    )
+    if remaining < 0.02:
+        magnitude = 0.0
+    return segment.direction * magnitude
+
+
+def stage_reference(segment, station, backend, previous):
+    config = backend.mpc_config
+    states, controls, cursor = [], [], float(station)
+    old_speed = float(previous[1])
+    for k in range(config.N + 1):
+        row = segment.sample(cursor)
+        states.append([row[3], row[4], row[5], wrap(row[2] - row[5])])
+        speed = moving_speed(segment, cursor, backend)
+        increment = config.V1_rate_max_mps2 * config.Ts
+        speed = float(np.clip(speed, old_speed - increment, old_speed + increment))
+        controls.append([float(np.clip(row[7], config.umin, config.umax)), speed])
+        old_speed = speed
+        cursor = min(
+            segment.station[-1], cursor + backend.station_speed(row, speed) * config.Ts
+        )
+    return {
+        "positions": np.asarray(states),
+        "controls": np.asarray(controls[:-1]),
+        "direction": int(segment.direction),
+        "speed_transition": np.ones(config.N, dtype=bool),
+    }
+
+
+class ThesisFollower:
+    """Common robot supervisor around three unchanged shared formulations."""
+
+    def __init__(
+        self,
+        backend,
+        *,
+        stop_distance=0.05,
+        stopped_speed=0.03,
+        stop_hold_s=1.0,
+        presteer_tolerance=0.02,
+    ):
+        self.backend, self.config = backend, backend.config
+        self.stop_distance, self.stopped_speed = stop_distance, stopped_speed
+        self.stop_hold_s, self.presteer_tolerance = stop_hold_s, presteer_tolerance
+        self.path, self.segments, self.index, self.finished = None, [], 0, False
+        self.prediction = None
+        self.reset()
+
+    def reset(self):
+        self.station = self.reference_station = None
+        self.previous = self.previous_point = None
+        self._stopped_since = None
+        self._time = 0.0
+        self._presteer = True
+        self.last_debug = {}
+        self.status = "ready" if self.segments else "waiting_reference"
+        self.backend.reset()
+
+    def set_path(self, rows):
+        rows = np.asarray(rows, dtype=float)
+        if self.path is not None and np.array_equal(rows, self.path):
+            return
+        segments = split_path(rows, self.backend)
+        self.path, self.segments, self.index, self.finished = (
+            rows.copy(),
+            segments,
+            0,
+            False,
+        )
+        self.reset()
+
+    def step(self, state, measured_steering, *, now_s=None):
+        state = np.asarray(state, dtype=float)
+        c = self.config
+        if (
+            state.shape != (5,)
+            or not np.isfinite(np.r_[state, measured_steering]).all()
+        ):
+            raise ValueError("Invalid measured state or steering")
+        if abs(wrap(state[2] - state[3])) > self.backend.max_articulation_rad:
+            raise ValueError("Measured articulation exceeds physical limit")
+        if (
+            abs(measured_steering) > c.max_steering + 1e-6
+            or abs(state[4]) > c.max_speed + 1e-6
+        ):
+            raise ValueError("Measured steering or speed exceeds robot limits")
+        self._time = self._time + c.dt if now_s is None else float(now_s)
+        if self.previous is None:
+            self.previous = np.array([measured_steering, state[4]], dtype=float)
+        if self.finished or not self.segments:
+            self.status = "complete" if self.finished else "waiting_reference"
+            self.previous = np.array([measured_steering, 0.0])
+            return 0.0, float(measured_steering)
+        segment = self.segments[self.index]
+        point = self.backend.tracking_point(state)
+        measured_distance = (
+            0.0
+            if self.previous_point is None
+            else float(np.linalg.norm(point - self.previous_point))
+        )
+        projected = segment.project(point, self.station)
+        self.station = (
+            projected
+            if self.station is None
+            else min(projected, self.station + 2 * measured_distance)
+        )
+        self.previous_point = point.copy()
+        remaining = segment.station[-1] - self.station
+        end_error = float(np.linalg.norm(point - segment.positions[-1]))
+        if remaining <= self.stop_distance:
+            stop_delta = float(self.previous[0])
+            self.status = "stopping_at_endpoint"
+            self.previous[1] = 0.0
+            if abs(state[4]) <= self.stopped_speed:
+                if end_error > self.stop_distance:
+                    self.status = "endpoint_deviation"
+                elif self._stopped_since is None:
+                    self._stopped_since = self._time
+                elif self._time - self._stopped_since >= self.stop_hold_s:
+                    self.index += 1
+                    self.finished = self.index == len(self.segments)
+                    self.reset()
+                    # The cusp resets progress and optimizer history, not the
+                    # last published steering command. Measured wheel lag must
+                    # not reset command-rate continuity at the gear change.
+                    self.previous = np.array([stop_delta, 0.0])
+                    self.status = "complete" if self.finished else "segment_stop"
+            else:
+                self._stopped_since = None
+            return 0.0, stop_delta
+        if state[4] * segment.direction < -self.stopped_speed:
+            self.status = "waiting_stop"
+            self.previous[1] = 0.0
+            return 0.0, float(self.previous[0])
+        if self.reference_station is None:
+            self.reference_station = 0.0
+        ref_station = (
+            self.reference_station
+            if self.backend.name == "thesis_lqr"
+            else self.station
+        )
+        row = segment.sample(ref_station)
+        # The virtual LQR pose clock can reach its endpoint before measured
+        # progress. Keep the common measured-progress motion target until the
+        # measured stop gate above latches; endpoint reference speed must not
+        # strand the real vehicle short of that gate.
+        row[6] = moving_speed(segment, self.station, self.backend)
+        if abs(row[6]) < 1e-12:
+            # A virtual cursor at the end cannot create a moving zero-speed gain.
+            self.status = "reference_end_waiting_stop"
+            self.previous[1] = 0.0
+            return 0.0, float(self.previous[0])
+        kwargs = {}
+        if self.backend.name == "thesis_baseline_mpc":
+            kwargs["path"] = path_reference(segment)
+        elif self.backend.name == "thesis_new_mpc":
+            kwargs["preview"] = stage_reference(
+                segment, self.station, self.backend, self.previous
+            )
+        result = self.backend.evaluate(
+            state, row, self.previous, speed_limit=abs(row[6]), **kwargs
+        )
+        if not np.isfinite([result.delta, result.speed]).all():
+            raise ValueError("Nonfinite shared-core command")
+        if result.speed * segment.direction < -1e-5:
+            raise ValueError("Shared core commanded motion against the active gear")
+        target_speed = segment.direction * np.clip(
+            result.speed * segment.direction, 0.0, abs(row[6])
+        )
+        target_delta = float(np.clip(result.delta, -c.max_steering, c.max_steering))
+        step = min(c.max_steering_rate, float(np.deg2rad(20))) * c.dt
+        delta = float(
+            np.clip(target_delta, self.previous[0] - step, self.previous[0] + step)
+        )
+        self.last_debug = {
+            "raw_delta": result.raw_delta,
+            "raw_speed": result.raw_speed,
+            "station_m": self.station,
+            "reference_station_m": self.reference_station,
+            "segment": self.index,
+            "direction": segment.direction,
+            "shared_core": result.debug,
+        }
+        if self._presteer:
+            self.status = "presteer"
+            if (
+                abs(state[4]) > self.stopped_speed
+                or abs(measured_steering - target_delta) > self.presteer_tolerance
+            ):
+                self.previous = np.array([delta, 0.0])
+                return 0.0, delta
+            self._presteer = False
+        speed = float(
+            np.clip(
+                target_speed,
+                self.previous[1] - c.max_acceleration * c.dt,
+                self.previous[1] + c.max_acceleration * c.dt,
+            )
+        )
+        speed = segment.direction * max(0.0, speed * segment.direction)
+        self.previous = np.array([delta, speed])
+        # Independent virtual clock retains longitudinal feedback. Advancement
+        # also needs measured motion; a stationary vehicle cannot consume a path.
+        if self.backend.name == "thesis_lqr":
+            from thesis_lqr import advance_reference_station
+
+            self.reference_station = advance_reference_station(
+                self.reference_station,
+                segment.station[-1],
+                self.backend.last_lqr_reference,
+                self.backend.controller.geometry,
+                c.dt,
+                measured_distance,
+            )
+        else:
+            self.reference_station = min(
+                segment.station[-1],
+                self.reference_station
+                + min(
+                    self.backend.station_speed(row, row[6]) * c.dt,
+                    2 * measured_distance,
+                ),
+            )
+        self.status = "tracking"
+        return speed, delta

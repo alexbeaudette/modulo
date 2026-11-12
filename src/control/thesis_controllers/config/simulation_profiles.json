@@ -1,0 +1,434 @@
+{
+  "thesis_baseline_mpc": {
+    "controller_config": {
+      "geom": {
+        "L1": 2.95,
+        "L1c": 0.127,
+        "L2": 10.0
+      },
+      "Llook": 2.7,
+      "gamma_lookahead_mode": "fixed",
+      "adaptive_gamma_curvature_gain": 2.0,
+      "adaptive_gamma_curvature_window_m": null,
+      "adaptive_gamma_lookahead_min_m": null,
+      "adaptive_gamma_lookahead_max_m": null,
+      "adaptive_gamma_lookahead_min_L2_ratio": 0.15,
+      "adaptive_gamma_lookahead_max_L2_ratio": 0.45,
+      "Ts": 0.05,
+      "nx": 4,
+      "nu": 1,
+      "N": 40,
+      "umin": -0.5235987755982988,
+      "umax": 0.5235987755982988,
+      "max_steer_rate_radps": 0.3490658503988659,
+      "Q_fwd": [
+        [
+          200.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          50.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          90.0
+        ]
+      ],
+      "Q_rev": [
+        [
+          100.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          50.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          150.0
+        ]
+      ],
+      "Q_forward_correction_fwd": [
+        [
+          50.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          100.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "R": 15.0,
+      "P": 50.0,
+      "osqp_max_iter": 20000,
+      "osqp_eps_abs": 1e-07,
+      "osqp_eps_rel": 1e-07,
+      "osqp_polish": false,
+      "osqp_warm_start": true,
+      "V1_reference_mps": -1.0,
+      "V1_min_abs_mps": 0.2,
+      "V1_max_abs_mps": 1.0,
+      "V1_rate_max_mps2": 0.5,
+      "enable_adaptive_V1_reference": true,
+      "adaptive_V1_min_scale": 0.35,
+      "adaptive_V1_cte_start_m": 0.2,
+      "adaptive_V1_cte_full_m": 1.0,
+      "adaptive_V1_heading_start_rad": 0.08726646259971647,
+      "adaptive_V1_heading_full_rad": 0.4363323129985824,
+      "adaptive_V1_gamma_start_rad": 0.3490658503988659,
+      "adaptive_V1_gamma_full_rad": 0.6981317007977318,
+      "enable_start_end_V1_profile": false,
+      "V1_profile_start_ramp_m": 6.0,
+      "V1_profile_end_ramp_m": 8.0,
+      "V1_profile_stop_tolerance_mps": 0.05,
+      "enable_geometry_adaptive_V1_ref": false,
+      "geometry_adaptive_V1_min_scale": 0.5,
+      "geometry_adaptive_V1_kappa_start_1pm": 0.1,
+      "geometry_adaptive_V1_kappa_full_1pm": 0.5,
+      "R_v1": [
+        [
+          15.0,
+          0.0
+        ],
+        [
+          0.0,
+          80.0
+        ]
+      ],
+      "P_v1": [
+        [
+          50.0,
+          0.0
+        ],
+        [
+          0.0,
+          50.0
+        ]
+      ],
+      "error_state_slack_mode": "soft_bound",
+      "error_state_slack_lateral_bound_m": 0.25,
+      "error_state_slack_heading_bound_rad": 0.08726646259971647,
+      "error_state_slack_gamma_bound_rad": 0.17453292519943295,
+      "error_state_slack_Ws": [
+        [
+          100000.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          100000.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          100000.0
+        ]
+      ],
+      "error_state_slack_linear_weight": [
+        1000.0,
+        1000.0,
+        1000.0
+      ],
+      "error_state_slack_active_tolerance": 1e-06,
+      "qp_constraint_infinity": 1e+20,
+      "soft_error_band_lateral_m": 0.25,
+      "soft_error_band_heading_rad": 0.1308996938995747,
+      "soft_error_band_gamma_rad": 0.17453292519943295,
+      "soft_error_band_inside_lateral_weight_scale": 0.1,
+      "soft_error_band_inside_heading_weight_scale": 0.1,
+      "soft_error_band_inside_gamma_weight_scale": 0.1,
+      "soft_error_band_slack_lateral_weight": 100000.0,
+      "soft_error_band_slack_heading_weight": 100000.0,
+      "soft_error_band_slack_gamma_weight": 100000.0,
+      "soft_error_band_slack_lateral_linear_weight": 0.0,
+      "soft_error_band_slack_heading_linear_weight": 0.0,
+      "soft_error_band_slack_gamma_linear_weight": 0.0,
+      "supervisor_mode": "off",
+      "supervisor_gamma_trigger_rad": 1.0471975511965976,
+      "supervisor_cross_track_trigger_m": 1.5,
+      "supervisor_curvature_trigger_1pm": 0.1,
+      "supervisor_harsh_turn_gamma_weight_scale": 2.0,
+      "supervisor_harsh_turn_slack_gamma_weight_scale": 2.0,
+      "enable_forward_correction": false,
+      "forward_correction_gamma_trigger_rad": 1.0471975511965976,
+      "forward_correction_cross_track_trigger_m": 1.5,
+      "forward_correction_heading_trigger_rad": 0.2617993877991494,
+      "forward_correction_terminal_heading_threshold_rad": 0.2617993877991494,
+      "forward_correction_solver_failure_trigger_count": 1,
+      "forward_correction_no_progress_trigger_steps": 25,
+      "forward_correction_max_steps": 250,
+      "forward_correction_gamma_exit_rad": 0.6108652381980153,
+      "forward_correction_cross_track_exit_m": 0.35,
+      "forward_correction_heading_exit_rad": 0.17453292519943295,
+      "forward_correction_V1_forward_mps": 1.0,
+      "forward_correction_V1_reverse_mps": -1.0,
+      "forward_correction_station_lookahead_m": 2.0,
+      "enable_forward_correction_adaptive_lookahead": false,
+      "forward_correction_adaptive_lookahead_min_m": 0.5,
+      "forward_correction_adaptive_lookahead_max_m": null,
+      "forward_correction_adaptive_lookahead_curvature_low_abs_1pm": 0.02,
+      "forward_correction_adaptive_lookahead_curvature_high_abs_1pm": 0.15,
+      "forward_correction_adaptive_lookahead_curvature_window_m": 5.0,
+      "forward_correction_target_distance_m": 50.0,
+      "forward_correction_target_reached_tolerance_m": 1.0,
+      "forward_correction_target_pass_radius_m": NaN,
+      "forward_correction_return_to_anchor": true,
+      "forward_correction_anchor_reached_tolerance_m": 1.0,
+      "forward_correction_anchor_pass_radius_m": 2.0,
+      "enable_forward_correction_early_release": true,
+      "forward_correction_early_release_heading_rad": 0.17453292519943295,
+      "forward_correction_early_release_cross_track_m": 0.35,
+      "forward_correction_early_release_target_distance_m": 10.0,
+      "forward_correction_method": "mpc",
+      "forward_correction_tracking_point": "hitch",
+      "forward_correction_forward_path_lookahead_m": 3.0,
+      "harsh_turn_enable": true,
+      "harsh_turn_curvature_trigger_1pm": 0.1,
+      "harsh_turn_cross_track_trigger_m": 2.5,
+      "harsh_turn_gamma_trigger_rad": 1.0471975511965976,
+      "harsh_turn_gamma_exit_rad": 0.6108652381980153,
+      "gamma_reference_source": "controller_generated",
+      "enable_virtual_lookahead": true,
+      "virtual_lookahead_fit_window_m": 4.0,
+      "virtual_lookahead_max_curvature": 1.0
+    },
+    "source_run": "20261112T044131_308987Z/05_baseline_M5",
+    "constructor": {}
+  },
+  "thesis_new_mpc": {
+    "controller_config": {
+      "geom": {
+        "L1": 2.95,
+        "L1c": 0.127,
+        "L2": 10.0
+      },
+      "Llook": 2.7,
+      "gamma_lookahead_mode": "fixed",
+      "adaptive_gamma_curvature_gain": 2.0,
+      "adaptive_gamma_curvature_window_m": null,
+      "adaptive_gamma_lookahead_min_m": null,
+      "adaptive_gamma_lookahead_max_m": null,
+      "adaptive_gamma_lookahead_min_L2_ratio": 0.15,
+      "adaptive_gamma_lookahead_max_L2_ratio": 0.45,
+      "Ts": 0.05,
+      "nx": 4,
+      "nu": 1,
+      "N": 40,
+      "umin": -0.5235987755982988,
+      "umax": 0.5235987755982988,
+      "max_steer_rate_radps": 0.3490658503988659,
+      "Q_fwd": [
+        [
+          400.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          50.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          90.0
+        ]
+      ],
+      "Q_rev": [
+        [
+          200.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          50.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          150.0
+        ]
+      ],
+      "Q_forward_correction_fwd": [
+        [
+          50.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          100.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "R": 15.0,
+      "P": 50.0,
+      "osqp_max_iter": 20000,
+      "osqp_eps_abs": 1e-07,
+      "osqp_eps_rel": 1e-07,
+      "osqp_polish": true,
+      "osqp_warm_start": true,
+      "V1_reference_mps": -1.0,
+      "V1_min_abs_mps": 0.2,
+      "V1_max_abs_mps": 1.0,
+      "V1_rate_max_mps2": 0.5,
+      "enable_adaptive_V1_reference": false,
+      "adaptive_V1_min_scale": 0.35,
+      "adaptive_V1_cte_start_m": 0.2,
+      "adaptive_V1_cte_full_m": 1.0,
+      "adaptive_V1_heading_start_rad": 0.08726646259971647,
+      "adaptive_V1_heading_full_rad": 0.4363323129985824,
+      "adaptive_V1_gamma_start_rad": 0.3490658503988659,
+      "adaptive_V1_gamma_full_rad": 0.6981317007977318,
+      "enable_start_end_V1_profile": false,
+      "V1_profile_start_ramp_m": 6.0,
+      "V1_profile_end_ramp_m": 8.0,
+      "V1_profile_stop_tolerance_mps": 0.05,
+      "enable_geometry_adaptive_V1_ref": false,
+      "geometry_adaptive_V1_min_scale": 0.5,
+      "geometry_adaptive_V1_kappa_start_1pm": 0.1,
+      "geometry_adaptive_V1_kappa_full_1pm": 0.5,
+      "R_v1": [
+        [
+          15.0,
+          0.0
+        ],
+        [
+          0.0,
+          80.0
+        ]
+      ],
+      "P_v1": [
+        [
+          50.0,
+          0.0
+        ],
+        [
+          0.0,
+          50.0
+        ]
+      ],
+      "error_state_slack_mode": "soft_bound",
+      "error_state_slack_lateral_bound_m": 0.25,
+      "error_state_slack_heading_bound_rad": 0.08726646259971647,
+      "error_state_slack_gamma_bound_rad": 0.17453292519943295,
+      "error_state_slack_Ws": [
+        [
+          100000.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          100000.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          100000.0
+        ]
+      ],
+      "error_state_slack_linear_weight": [
+        1000.0,
+        1000.0,
+        1000.0
+      ],
+      "error_state_slack_active_tolerance": 1e-06,
+      "qp_constraint_infinity": 1e+20,
+      "soft_error_band_lateral_m": 0.25,
+      "soft_error_band_heading_rad": 0.1308996938995747,
+      "soft_error_band_gamma_rad": 0.17453292519943295,
+      "soft_error_band_inside_lateral_weight_scale": 0.1,
+      "soft_error_band_inside_heading_weight_scale": 0.1,
+      "soft_error_band_inside_gamma_weight_scale": 0.1,
+      "soft_error_band_slack_lateral_weight": 100000.0,
+      "soft_error_band_slack_heading_weight": 100000.0,
+      "soft_error_band_slack_gamma_weight": 100000.0,
+      "soft_error_band_slack_lateral_linear_weight": 0.0,
+      "soft_error_band_slack_heading_linear_weight": 0.0,
+      "soft_error_band_slack_gamma_linear_weight": 0.0,
+      "supervisor_mode": "off",
+      "supervisor_gamma_trigger_rad": 1.0471975511965976,
+      "supervisor_cross_track_trigger_m": 1.5,
+      "supervisor_curvature_trigger_1pm": 0.1,
+      "supervisor_harsh_turn_gamma_weight_scale": 2.0,
+      "supervisor_harsh_turn_slack_gamma_weight_scale": 2.0,
+      "enable_forward_correction": false,
+      "forward_correction_gamma_trigger_rad": 1.0471975511965976,
+      "forward_correction_cross_track_trigger_m": 1.5,
+      "forward_correction_heading_trigger_rad": 0.2617993877991494,
+      "forward_correction_terminal_heading_threshold_rad": 0.2617993877991494,
+      "forward_correction_solver_failure_trigger_count": 1,
+      "forward_correction_no_progress_trigger_steps": 25,
+      "forward_correction_max_steps": 250,
+      "forward_correction_gamma_exit_rad": 0.6108652381980153,
+      "forward_correction_cross_track_exit_m": 0.35,
+      "forward_correction_heading_exit_rad": 0.17453292519943295,
+      "forward_correction_V1_forward_mps": 1.0,
+      "forward_correction_V1_reverse_mps": -1.0,
+      "forward_correction_station_lookahead_m": 2.0,
+      "enable_forward_correction_adaptive_lookahead": false,
+      "forward_correction_adaptive_lookahead_min_m": 0.5,
+      "forward_correction_adaptive_lookahead_max_m": null,
+      "forward_correction_adaptive_lookahead_curvature_low_abs_1pm": 0.02,
+      "forward_correction_adaptive_lookahead_curvature_high_abs_1pm": 0.15,
+      "forward_correction_adaptive_lookahead_curvature_window_m": 5.0,
+      "forward_correction_target_distance_m": 50.0,
+      "forward_correction_target_reached_tolerance_m": 1.0,
+      "forward_correction_target_pass_radius_m": NaN,
+      "forward_correction_return_to_anchor": true,
+      "forward_correction_anchor_reached_tolerance_m": 1.0,
+      "forward_correction_anchor_pass_radius_m": 2.0,
+      "enable_forward_correction_early_release": true,
+      "forward_correction_early_release_heading_rad": 0.17453292519943295,
+      "forward_correction_early_release_cross_track_m": 0.35,
+      "forward_correction_early_release_target_distance_m": 10.0,
+      "forward_correction_method": "mpc",
+      "forward_correction_tracking_point": "hitch",
+      "forward_correction_forward_path_lookahead_m": 3.0,
+      "harsh_turn_enable": true,
+      "harsh_turn_curvature_trigger_1pm": 0.1,
+      "harsh_turn_cross_track_trigger_m": 2.5,
+      "harsh_turn_gamma_trigger_rad": 1.0471975511965976,
+      "harsh_turn_gamma_exit_rad": 0.6108652381980153,
+      "gamma_reference_source": "rolling_plan",
+      "enable_virtual_lookahead": true,
+      "virtual_lookahead_fit_window_m": 4.0,
+      "virtual_lookahead_max_curvature": 1.0
+    },
+    "source_run": "20261112T044131_308987Z/19_stagewise_M5",
+    "constructor": {
+      "speed_tau": 0.0,
+      "speed_bias": 0.0,
+      "solver_eps_abs": 1e-07,
+      "solver_eps_rel": 1e-07,
+      "solver_rho": 10.0,
+      "solver_row_scaling": true,
+      "terminal_cost": null
+    }
+  }
+}

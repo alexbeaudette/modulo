@@ -155,6 +155,19 @@ Reaching terminal path progress outside the endpoint position tolerance holds
 zero speed and reports `endpoint_deviation`; it does not advance to another
 gear or count as successful pose convergence. A new reference/replan is needed.
 
+## Shared thesis trailer controllers
+
+`thesis_lqr`, `thesis_baseline_mpc` and `thesis_new_mpc` are executable selections
+in the single `thesis_controllers` package. They use the existing paired trailer
+reference, state and command interfaces above, with shared installed thesis
+controller cores. Their robot geometry/limits, measured stop/gear supervision,
+source-identity checks and timing guard are explicit in the
+[thesis controller contract](../src/control/thesis_controllers/README.md).
+The app recorder includes `/control/thesis/configuration` and
+`/control/thesis/diagnostic_data` JSON topics for configuration and per-call
+timing/error evidence. The original four controllers and default selections
+remain available.
+
 ## Truck-only MPC command adapter
 
 `truck_mpc` uses the same inputs as the former truck controller slot, with no

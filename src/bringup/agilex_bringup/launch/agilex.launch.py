@@ -7,7 +7,8 @@
 Arguments (all optional):
     sim           false | true      true: agilex_sim replaces the vehicle, sensors and localization
     trailer       true  | false     trailer attached, including hitch-angle estimator
-    controller    auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr
+    controller    auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr |
+                  thesis_lqr | thesis_baseline_mpc | thesis_new_mpc
                   must match trailer setting; auto retains the MPC defaults
     planner       auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner
                   auto: V5 with trailer, Hybrid A* without trailer
@@ -193,16 +194,19 @@ def _setup(context) -> list:
                             parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)}]))
     if selected("control"):
         controller = arg("controller")
-        expected = ("truck_trailer_mpc", "truck_trailer_lqr") if trailer else ("truck_mpc", "truck_lqr")
+        thesis_controllers = ("thesis_lqr", "thesis_baseline_mpc", "thesis_new_mpc")
+        expected = ("truck_trailer_mpc", "truck_trailer_lqr", *thesis_controllers) if trailer else ("truck_mpc", "truck_lqr")
         if controller == "auto":
             controller = expected[0]
         if controller not in expected:
             raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {' or '.join(expected)}")
         if trailer:
+            package = "thesis_controllers" if controller in thesis_controllers else controller
             actions.append(Node(
-                package=controller, executable=controller,
+                package=package, executable=controller,
                 name=controller, namespace=controller, output="screen",
-                parameters=[_share(controller, "config", f"{controller}.param.yaml")],
+                parameters=[_share(package, "config", "thesis_controllers.param.yaml"
+                                   if controller in thesis_controllers else f"{controller}.param.yaml")],
             ))
         else:
             actions.append(Node(package=controller, executable=controller, name=controller,
@@ -277,7 +281,7 @@ def generate_launch_description() -> LaunchDescription:
         "steer_delay_s": ("", "simulator steering dead time in seconds; empty uses sim.param.yaml"),
         "trailer": ("true", "true: trailer attached; false: truck only"),
         "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner"),
-        "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr (must match trailer setting)"),
+        "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr | thesis_lqr | thesis_baseline_mpc | thesis_new_mpc (must match trailer setting)"),
         "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
         "rviz": ("true", "start RViz"),

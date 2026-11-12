@@ -9,9 +9,9 @@ case "$profile" in
   hardware) packages=(agilex_vehicle) ;;
   localization) packages=(agilex_localization lidar_obstacles) ;;
   planner) packages=(planner planner_core) ;;
-  controller) packages=(truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr) ;;
+  controller) packages=(truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr thesis_controllers) ;;
   sim) packages=(agilex_sim) ;;
-  all) packages=(agilex_vehicle agilex_localization lidar_obstacles planner planner_core truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr agilex_sim) ;;
+  all) packages=(agilex_vehicle agilex_localization lidar_obstacles planner planner_core truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr thesis_controllers agilex_sim) ;;
   --help|-h) echo "Usage: $0 [hardware|localization|planner|controller|sim|all] [pytest options]"; exit 0 ;;
   *) echo "Unknown test profile: $profile" >&2; exit 2 ;;
 esac
@@ -29,4 +29,5 @@ done
 python=${TEST_PYTHON:-python3}
 if [[ -z ${TEST_PYTHON:-} && -x $STACK_ROOT/.venv-mapping/bin/python ]]; then python=$STACK_ROOT/.venv-mapping/bin/python; fi
 cd "$STACK_ROOT"
+mkdir -p .cache/pytest
 exec "$python" -m pytest -q "${paths[@]}" "$@"

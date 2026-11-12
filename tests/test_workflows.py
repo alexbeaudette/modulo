@@ -139,7 +139,8 @@ def test_sim_steering_delay_launch_override(delay, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("trailer,controller", [
     (False, "truck_mpc"), (True, "truck_trailer_mpc"),
-    (False, "truck_lqr"), (True, "truck_trailer_lqr")])
+    (False, "truck_lqr"), (True, "truck_trailer_lqr"),
+    (True, "thesis_lqr"), (True, "thesis_baseline_mpc"), (True, "thesis_new_mpc")])
 def test_controller_selection_starts_exactly_one_compatible_controller(trailer, controller, monkeypatch, tmp_path):
     from launch import LaunchContext
     from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
@@ -155,7 +156,8 @@ def test_controller_selection_starts_exactly_one_compatible_controller(trailer, 
         nodes = [action for action in launch._setup(context) if isinstance(action, Node)]
         assert len(nodes) == 1
         expected = ("truck_trailer_mpc" if trailer else "truck_mpc") if selected == "auto" else controller
-        assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == expected
+        package = "thesis_controllers" if expected.startswith("thesis_") else expected
+        assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == package
         assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_executable)) == expected
     for incompatible in (("truck_mpc", "truck_lqr") if trailer else ("truck_trailer_mpc", "truck_trailer_lqr")):
         context.launch_configurations["controller"] = incompatible

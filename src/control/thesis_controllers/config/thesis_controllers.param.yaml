@@ -1,0 +1,28 @@
+/**:
+  ros__parameters:
+    reference_format: agilex
+    reference_trajectory_topic: /planning/planner/trajectory
+    reference_trailer_path_topic: /planning/planner/trailer_path
+    current_odometry_topic: /localization/kinematic_state
+    current_steering_topic: /vehicle/status/steering_status
+    trailer_state_topic: /vehicle/trailer_state
+    output_control_cmd_topic: /control/command/control_cmd
+    predicted_path_topic: /control/predicted_path
+    control_period_s: 0.05
+    input_timeout_s: 0.5
+    maximum_command_age_s: 0.3
+    # Measured Hunter geometry. In the shared front-hitch equation L1c=-0.28.
+    wheel_base: 0.65
+    hitch_offset_m: 0.28
+    trailer_length_m: 2.75
+    max_speed_mps: 0.5
+    max_steer_rad: 0.4363323129985824
+    max_acceleration_mps2: 0.5
+    max_steer_rate_rad_s: 0.3490658503988659
+    max_articulation_rad: 1.1999138607461013
+    gain_floor_mps: 0.1
+    stop_distance_m: 0.05
+    stopped_speed_mps: 0.03
+    presteer_tolerance_rad: 0.02
+    localization_jump_m: 1.0
+    localization_jump_rad: 0.7

@@ -9,12 +9,12 @@ from .reference import matching_pair, paired_rows
 
 
 class TruckTrailerLqrNode(BaseLqrNode):
-    def __init__(self, **kwargs):
+    def __init__(self, name="truck_trailer_lqr", extra_defaults=None, **kwargs):
         self._pending_trajectory = self._pending_trailer_path = None
         self.trailer_path = self.trailer_state = None
         self._trailer_state_s = None
         super().__init__(
-            "truck_trailer_lqr",
+            name,
             self._backend,
             extra_defaults={
                 "reference_trailer_path_topic": "/planning/planner/trailer_path",
@@ -24,6 +24,7 @@ class TruckTrailerLqrNode(BaseLqrNode):
                 "max_articulation_rad": 1.3962634015954636,
                 "q_diagonal": [1.0, 1.4, 0.18, 2.2],
                 "r_diagonal": [1.0, 4.0],
+                **(extra_defaults or {}),
             },
             **kwargs,
         )

@@ -130,11 +130,14 @@ def test_launch_failure_cleans_up_all_started_components(tmp_path, monkeypatch):
 def test_choices_follow_the_mode_and_trailer():
     assert planner_options("robot", True) == ["v5_planner", "planner"]
     assert planner_options("simulation", False) == ["truck_hybrid_astar", "planner", "straight_line_planner"]
-    assert controller_options(True) == ["truck_trailer_mpc", "truck_trailer_lqr"]
+    assert controller_options(True) == ["truck_trailer_mpc", "truck_trailer_lqr",
+                                        "thesis_lqr", "thesis_baseline_mpc", "thesis_new_mpc"]
     assert controller_options(False) == ["truck_mpc", "truck_lqr"]
 
 
-@pytest.mark.parametrize("trailer,controller", [(False, "truck_lqr"), (True, "truck_trailer_lqr")])
+@pytest.mark.parametrize("trailer,controller", [(False, "truck_lqr"), (True, "truck_trailer_lqr"),
+                                               (True, "thesis_lqr"), (True, "thesis_baseline_mpc"),
+                                               (True, "thesis_new_mpc")])
 def test_lqr_selection_is_retained_until_trailer_setting_changes(trailer, controller):
     config = SessionConfig(trailer=trailer, planner="planner", controller=controller)
     assert f"controller:={controller}" in config.arguments("control")

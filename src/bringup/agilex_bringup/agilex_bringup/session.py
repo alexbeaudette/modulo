@@ -25,6 +25,9 @@ CONTROLLERS = {
     "truck_mpc": ("Truck MPC", False),
     "truck_trailer_lqr": ("Truck-trailer LQR", True),
     "truck_lqr": ("Truck LQR", False),
+    "thesis_lqr": ("Thesis two-input LQR", True),
+    "thesis_baseline_mpc": ("Thesis baseline MPC", True),
+    "thesis_new_mpc": ("Thesis stagewise MPC", True),
 }
 DEFAULT_MAP = "lab_T_map_oct_21"
 # Everything needed to replay and analyse a run; raw LiDAR is left out (~20 MB/s).
@@ -39,6 +42,7 @@ RECORD_TOPICS = (
     "/planning/hybrid_astar/trajectory", "/planning/hybrid_astar/path", "/planning/hybrid_astar/status",
     "/control/command/control_cmd", "/control/predicted_path",
     "/control/truck_trailer_mpc/diagnostic_data",
+    "/control/thesis/diagnostic_data", "/control/thesis/configuration",
     "/agilex/session/status", "/tf", "/tf_static", "/rosout",
 )
 # The robot's sensors, test_hardware.sh name: label

@@ -46,7 +46,8 @@ GRAPH_SETTLE_S = 5.0   # stopped nodes can stay in the ROS graph this long
 PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status")
 # Nodes of a session this manager did not start (another GUI or ./launch_terminals.sh).
 FOREIGN_NODES = {"hunter_can", "agilex_sim", "planner", "localization", "truck_mpc",
-                 "truck_trailer_mpc", "truck_lqr", "truck_trailer_lqr", "agilex_viz"}
+                 "truck_trailer_mpc", "truck_lqr", "truck_trailer_lqr", "thesis_lqr",
+                 "thesis_baseline_mpc", "thesis_new_mpc", "agilex_viz"}
 
 
 class SessionManager(Node):
