@@ -56,7 +56,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `src/control/truck_mpc` | `truck_mpc` | Truck-only steering/acceleration MPC with a signed-velocity ROS adapter (`trailer:=false`), replacing the `truck_controller` placeholder. See its [integration notes](src/control/truck_mpc/README.md). |
 | `src/control/truck_lqr` | `truck_lqr` | Self-contained Python truck-only LQR, signed speed and physical front steering; [integration notes](src/control/truck_lqr/README.md). |
 | `src/control/truck_trailer_lqr` | `truck_trailer_lqr` | Self-contained Python truck-trailer LQR for the Hunter's rearward hitch; [integration notes](src/control/truck_trailer_lqr/README.md). |
-| `src/control/thesis_controllers` | `thesis_controllers` | Thin shared-core adapters: `thesis_lqr`, `thesis_baseline_mpc`, `thesis_new_mpc`; [installation and parity](src/control/thesis_controllers/README.md). |
+| `src/control/thesis_controllers` | `thesis_controllers` | Standalone local LQR and MPC cores for `thesis_lqr`, `thesis_baseline_mpc`, `thesis_new_mpc`; [usage and parity](src/control/thesis_controllers/README.md). |
 | `src/vehicle/agilex_vehicle` | `agilex_vehicle` | `hunter_can`: CAN vehicle interface. `wt905_imu`: IMU driver. |
 | `src/localization/agilex_localization` | `agilex_localization` | `localization`: dead reckoning + lidar scan-to-map matching. `map_cloud_publisher`: map for RViz. |
 | `src/sim/agilex_sim` | `agilex_sim` | Kinematic truck + trailer simulator with the measured steering delay. |
@@ -461,10 +461,11 @@ Only the selected controller launches. For example:
 ```
 
 The trailer menu also offers `thesis_lqr`, `thesis_baseline_mpc` and
-`thesis_new_mpc`. These use the exact shared thesis controller cores, with the
-measured Hunter geometry and explicit robot limits. Install their shared cores
-before selecting them; see [thesis controller setup](src/control/thesis_controllers/README.md).
-The original MPC defaults and independent LQR options remain available.
+`thesis_new_mpc`. Their standalone Python implementations live under
+`src/control/thesis_controllers/thesis_controllers/core/`, following the
+existing MPC's local-core structure. They use the measured Hunter geometry
+and explicit robot limits. The normal controller build includes them.
+See [thesis controller usage](src/control/thesis_controllers/README.md).
 
 The app and RViz controller menus expose the same compatible options. Start
 with the simulation examples above after building; the LQR ROS runtime and

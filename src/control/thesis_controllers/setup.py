@@ -11,11 +11,12 @@ setup(
         ("share/thesis_controllers", ["package.xml"]),
         ("share/thesis_controllers/config", glob("config/*")),
     ],
-    install_requires=["setuptools"],
+    package_data={"thesis_controllers": ["core/ORIGIN.json"]},
+    install_requires=["setuptools", "numpy", "scipy", "osqp"],
     zip_safe=True,
     maintainer="agilex_stack",
     maintainer_email="noreply@example.com",
-    description="AgileX adapters using the exact shared thesis controller cores.",
+    description="Standalone thesis LQR and MPC implementations with AgileX integration.",
     license="Apache-2.0",
     entry_points={
         "console_scripts": [

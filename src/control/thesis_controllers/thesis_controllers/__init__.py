@@ -1,1 +1,1 @@
-"""Thin AgileX adapters for the shared thesis controller implementations."""
+"""Standalone thesis controller implementations and AgileX integration."""

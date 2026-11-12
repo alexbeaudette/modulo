@@ -1,4 +1,4 @@
-"""Existing AgileX paired-reference transport, shared thesis controller cores."""
+"""AgileX ROS transport for the repository-local numerical controllers."""
 
 import json
 import time
@@ -76,7 +76,7 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             String(data=json.dumps(configuration, default=json_value))
         )
         self.get_logger().info(
-            f"{selection}: shared thesis core, robot geometry, command-age watchdog enabled"
+            f"{selection}: local numerical core, robot geometry, command-age watchdog enabled"
         )
 
     def _backend(self, node):

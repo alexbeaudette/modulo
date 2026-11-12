@@ -1,0 +1,202 @@
+{
+  "schema": "agilex_local_thesis_controller_sources/v1",
+  "source_suite": "20261112T044131_308987Z",
+  "scope": "Standalone numerical implementations contained in the AgileX checkout. Source files retain the simulation formulations.",
+  "runtime_dependencies": [
+    "numpy",
+    "scipy",
+    "osqp"
+  ],
+  "files": [
+    {
+      "local_path": "mpc/Error_State_Lateral_MPC.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/Error_State_Lateral_MPC.py",
+      "source_sha256": "6ed22ea01d3248c8b5cb149695afe63a00cac73aca34c8fb60de128d5c269725",
+      "local_sha256": "6ed22ea01d3248c8b5cb149695afe63a00cac73aca34c8fb60de128d5c269725",
+      "changes": "none",
+      "local_lf_sha256": "68ee45c0ba09da2b6f1d0ba0eb9745f77d13325fc4390f8aa74bc3722a6e328e",
+      "source_lf_sha256": "68ee45c0ba09da2b6f1d0ba0eb9745f77d13325fc4390f8aa74bc3722a6e328e"
+    },
+    {
+      "local_path": "mpc/_config_base.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/_config_base.py",
+      "source_sha256": "00a44d56dbd6f91583f1d9b89ba2cb59ecfb0a530b91d3198bc2578141b944d2",
+      "local_sha256": "00a44d56dbd6f91583f1d9b89ba2cb59ecfb0a530b91d3198bc2578141b944d2",
+      "changes": "none",
+      "local_lf_sha256": "32b242702ad8ead6c4b0df9f4feb1939fb7a7ba4452cb1645cd35c405c3987c3",
+      "source_lf_sha256": "32b242702ad8ead6c4b0df9f4feb1939fb7a7ba4452cb1645cd35c405c3987c3"
+    },
+    {
+      "local_path": "mpc/_reference_builder_base.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/_reference_builder_base.py",
+      "source_sha256": "3e796edc1fa999820bb53579d21a1c84a52c218c90dde32ff8bcf5fa1720df52",
+      "local_sha256": "3e796edc1fa999820bb53579d21a1c84a52c218c90dde32ff8bcf5fa1720df52",
+      "changes": "none",
+      "local_lf_sha256": "c0c8c44e551fd0cf7de8b0f0cabd584a30c2176d1600d8aa2af796565aaee204",
+      "source_lf_sha256": "c0c8c44e551fd0cf7de8b0f0cabd584a30c2176d1600d8aa2af796565aaee204"
+    },
+    {
+      "local_path": "mpc/config.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/config.py",
+      "source_sha256": "c225194fb6b37bcb77857c33205f9b722d94f59174be768385583f5b951c5b8e",
+      "local_sha256": "c225194fb6b37bcb77857c33205f9b722d94f59174be768385583f5b951c5b8e",
+      "changes": "none",
+      "local_lf_sha256": "c225194fb6b37bcb77857c33205f9b722d94f59174be768385583f5b951c5b8e",
+      "source_lf_sha256": "c225194fb6b37bcb77857c33205f9b722d94f59174be768385583f5b951c5b8e"
+    },
+    {
+      "local_path": "mpc/error_state_slack_mpc.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/error_state_slack_mpc.py",
+      "source_sha256": "8451392ae42fe3891a58f6e31c8688f77f71263a02be068a8ec33de7a7fa1b29",
+      "local_sha256": "8451392ae42fe3891a58f6e31c8688f77f71263a02be068a8ec33de7a7fa1b29",
+      "changes": "none",
+      "local_lf_sha256": "7860dc510260b9abe06285dc1af4875c4b5a599ee1f478ee0b1168637cf9dc55",
+      "source_lf_sha256": "7860dc510260b9abe06285dc1af4875c4b5a599ee1f478ee0b1168637cf9dc55"
+    },
+    {
+      "local_path": "mpc/error_state_v1_mpc.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/error_state_v1_mpc.py",
+      "source_sha256": "abf5c941c650f0be4d02c1c135ccf2da1248734ebc2f5591d4a4bd64e47429da",
+      "local_sha256": "abf5c941c650f0be4d02c1c135ccf2da1248734ebc2f5591d4a4bd64e47429da",
+      "changes": "none",
+      "local_lf_sha256": "880237ba79d5743796498edd0b475ca23502bda2e3d8657f984d59907ff9f295",
+      "source_lf_sha256": "880237ba79d5743796498edd0b475ca23502bda2e3d8657f984d59907ff9f295"
+    },
+    {
+      "local_path": "mpc/experimental_mpc.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/experimental_mpc.py",
+      "source_sha256": "f92f2b6216e9109497973064ddcfb7687e05090402845a46bcb056bbd2118e47",
+      "local_sha256": "f92f2b6216e9109497973064ddcfb7687e05090402845a46bcb056bbd2118e47",
+      "changes": "none",
+      "local_lf_sha256": "cd07caf1b49e761a23a68780dafc1204982fa7d84306eeaf6ebaed448cd28c77",
+      "source_lf_sha256": "cd07caf1b49e761a23a68780dafc1204982fa7d84306eeaf6ebaed448cd28c77"
+    },
+    {
+      "local_path": "mpc/four_state_mpc.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/four_state_mpc.py",
+      "source_sha256": "68398303e7b2fb4153e9a3313d19a0fab62c610bc0e71761c2ee5dabcfcd0ac9",
+      "local_sha256": "68398303e7b2fb4153e9a3313d19a0fab62c610bc0e71761c2ee5dabcfcd0ac9",
+      "changes": "none",
+      "local_lf_sha256": "b6d10ba22e1ef20d630a500e4019dfae827e86b4f29e6688759b384288cb7481",
+      "source_lf_sha256": "b6d10ba22e1ef20d630a500e4019dfae827e86b4f29e6688759b384288cb7481"
+    },
+    {
+      "local_path": "mpc/geometry.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/geometry.py",
+      "source_sha256": "58cad6c60774fc63cd19062078adaf709eb01455863726b2394d8d8ad8e22bf4",
+      "local_sha256": "58cad6c60774fc63cd19062078adaf709eb01455863726b2394d8d8ad8e22bf4",
+      "changes": "none",
+      "local_lf_sha256": "58cad6c60774fc63cd19062078adaf709eb01455863726b2394d8d8ad8e22bf4",
+      "source_lf_sha256": "58cad6c60774fc63cd19062078adaf709eb01455863726b2394d8d8ad8e22bf4"
+    },
+    {
+      "local_path": "mpc/math_utils.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/math_utils.py",
+      "source_sha256": "11c16558aaebe89aa44cd097ca8babe0e2fb55707b3c425e9923f95d960d23d8",
+      "local_sha256": "11c16558aaebe89aa44cd097ca8babe0e2fb55707b3c425e9923f95d960d23d8",
+      "changes": "none",
+      "local_lf_sha256": "11c16558aaebe89aa44cd097ca8babe0e2fb55707b3c425e9923f95d960d23d8",
+      "source_lf_sha256": "11c16558aaebe89aa44cd097ca8babe0e2fb55707b3c425e9923f95d960d23d8"
+    },
+    {
+      "local_path": "mpc/models.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/models.py",
+      "source_sha256": "85db8e1f4bb00a086bae6e1b9c2de065de849dabb3f8c36a63fb1def6b008ed3",
+      "local_sha256": "85db8e1f4bb00a086bae6e1b9c2de065de849dabb3f8c36a63fb1def6b008ed3",
+      "changes": "none",
+      "local_lf_sha256": "85db8e1f4bb00a086bae6e1b9c2de065de849dabb3f8c36a63fb1def6b008ed3",
+      "source_lf_sha256": "85db8e1f4bb00a086bae6e1b9c2de065de849dabb3f8c36a63fb1def6b008ed3"
+    },
+    {
+      "local_path": "mpc/path_extension.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/path_extension.py",
+      "source_sha256": "a638104bf1e848a3f52e4900a1c38f39eff5f5a557586409b0794407a8244981",
+      "local_sha256": "a638104bf1e848a3f52e4900a1c38f39eff5f5a557586409b0794407a8244981",
+      "changes": "none",
+      "local_lf_sha256": "a638104bf1e848a3f52e4900a1c38f39eff5f5a557586409b0794407a8244981",
+      "source_lf_sha256": "a638104bf1e848a3f52e4900a1c38f39eff5f5a557586409b0794407a8244981"
+    },
+    {
+      "local_path": "mpc/path_reference.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/path_reference.py",
+      "source_sha256": "f10ec5eca064cc027c8110be116552786283fd4b70304e2be515ae1cfb63bcfb",
+      "local_sha256": "f10ec5eca064cc027c8110be116552786283fd4b70304e2be515ae1cfb63bcfb",
+      "changes": "none",
+      "local_lf_sha256": "f10ec5eca064cc027c8110be116552786283fd4b70304e2be515ae1cfb63bcfb",
+      "source_lf_sha256": "f10ec5eca064cc027c8110be116552786283fd4b70304e2be515ae1cfb63bcfb"
+    },
+    {
+      "local_path": "mpc/qp_solver.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/qp_solver.py",
+      "source_sha256": "dad57818e5e5ec825c54bb301c39c1d7c26d8cdbaaaede62c4afe6f2320e560a",
+      "local_sha256": "dad57818e5e5ec825c54bb301c39c1d7c26d8cdbaaaede62c4afe6f2320e560a",
+      "changes": "none",
+      "local_lf_sha256": "5815e5e1b51307df99cf17210c4ac4b22df5a7cebdb1101a23556ac7eb1ccf91",
+      "source_lf_sha256": "5815e5e1b51307df99cf17210c4ac4b22df5a7cebdb1101a23556ac7eb1ccf91"
+    },
+    {
+      "local_path": "mpc/reference_builder.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/reference_builder.py",
+      "source_sha256": "0447f15ff5ea2540622cb9977439645a1e38d7a95f7aaf9fbb2d3504788c247d",
+      "local_sha256": "0447f15ff5ea2540622cb9977439645a1e38d7a95f7aaf9fbb2d3504788c247d",
+      "changes": "none",
+      "local_lf_sha256": "0447f15ff5ea2540622cb9977439645a1e38d7a95f7aaf9fbb2d3504788c247d",
+      "source_lf_sha256": "0447f15ff5ea2540622cb9977439645a1e38d7a95f7aaf9fbb2d3504788c247d"
+    },
+    {
+      "local_path": "mpc/segment_manager.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/segment_manager.py",
+      "source_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672",
+      "local_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672",
+      "changes": "none",
+      "local_lf_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672",
+      "source_lf_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672"
+    },
+    {
+      "local_path": "lqr/__init__.py",
+      "source_workspace_path": "LQR/__init__.py",
+      "source_sha256": "aa496e7f314bb5600d2fef968151b38c023ad837bd6721a7762240decd4a8418",
+      "local_sha256": "aa496e7f314bb5600d2fef968151b38c023ad837bd6721a7762240decd4a8418",
+      "changes": "none",
+      "local_lf_sha256": "aa496e7f314bb5600d2fef968151b38c023ad837bd6721a7762240decd4a8418",
+      "source_lf_sha256": "aa496e7f314bb5600d2fef968151b38c023ad837bd6721a7762240decd4a8418"
+    },
+    {
+      "local_path": "lqr/lqr_controller.py",
+      "source_workspace_path": "LQR/lqr_controller.py",
+      "source_sha256": "85be5e4882912c7a55152ab267f8e5050ac5193b1eba50a18da841a897e2cbb8",
+      "local_sha256": "85be5e4882912c7a55152ab267f8e5050ac5193b1eba50a18da841a897e2cbb8",
+      "changes": "none",
+      "local_lf_sha256": "85be5e4882912c7a55152ab267f8e5050ac5193b1eba50a18da841a897e2cbb8",
+      "source_lf_sha256": "85be5e4882912c7a55152ab267f8e5050ac5193b1eba50a18da841a897e2cbb8"
+    },
+    {
+      "local_path": "lqr/two_input_lqr.py",
+      "source_workspace_path": "LQR/two_input_lqr.py",
+      "source_sha256": "bbe4c7b65070cc59fcedf9a8ceec58bdb644539c22d78ec1be2dc0b56b508a44",
+      "local_sha256": "bbe4c7b65070cc59fcedf9a8ceec58bdb644539c22d78ec1be2dc0b56b508a44",
+      "changes": "none",
+      "local_lf_sha256": "bbe4c7b65070cc59fcedf9a8ceec58bdb644539c22d78ec1be2dc0b56b508a44",
+      "source_lf_sha256": "bbe4c7b65070cc59fcedf9a8ceec58bdb644539c22d78ec1be2dc0b56b508a44"
+    },
+    {
+      "local_path": "lqr/reference_tracking.py",
+      "source_workspace_path": "LQR/reference_tracking.py",
+      "source_sha256": "61a5a566a5cdfd4370d784ac0ef425fdbc807ec3fd05d4797ace8d49a095d69b",
+      "local_sha256": "61a5a566a5cdfd4370d784ac0ef425fdbc807ec3fd05d4797ace8d49a095d69b",
+      "changes": "none",
+      "local_lf_sha256": "61a5a566a5cdfd4370d784ac0ef425fdbc807ec3fd05d4797ace8d49a095d69b",
+      "source_lf_sha256": "61a5a566a5cdfd4370d784ac0ef425fdbc807ec3fd05d4797ace8d49a095d69b"
+    },
+    {
+      "local_path": "mpc/__init__.py",
+      "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/__init__.py",
+      "source_sha256": "86e8e38b5eb5deb80ee339ab4a67a889487326ab4b071508d03c2bc54930e307",
+      "local_sha256": "79705d72d0ed0f7644bdf313a820a41da107f0f5e0c77fe6c43d02982e911b1a",
+      "changes": "Curated local public exports. CarSim/config-loader/unselected controller exports omitted. Numeric implementation files are unchanged.",
+      "local_lf_sha256": "8f932fc4a37f54d0f882642f474cf3b52179bfb55722fa29751127c0128a4f19",
+      "source_lf_sha256": "302f0a9a64109c45483f149de6ed0bca432e12d606b8bb007a47bd19486daa06"
+    }
+  ],
+  "normalized_hash_encoding": "UTF-8 source bytes with CRLF normalized to LF for cross-platform Git checkouts"
+}

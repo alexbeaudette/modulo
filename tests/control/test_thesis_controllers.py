@@ -1,19 +1,13 @@
-"""Exact shared-core parity and robot reference/stop guards, without ROS."""
+"""Local controller conversion and robot reference/stop guards, without ROS."""
 
 from pathlib import Path
 
 import numpy as np
 import pytest
-
-pytest.importorskip("thesis_lqr")
-pytest.importorskip("four_state_mpc.experimental_mpc")
-
 from thesis_controllers.backend import (
     NAMES,
     ThesisBackend,
     require_fresh_command,
-    verify_lqr_identity,
-    verify_mpc_identity,
 )
 from thesis_controllers.execution import ThesisFollower, path_reference, stage_reference
 from truck_lqr.core import Limits
@@ -55,7 +49,7 @@ def straight_rows(direction=1, length=4.0, steering=0.0):
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("direction", [-1, 1])
 @pytest.mark.parametrize("steering", [0.0, 0.04])
-def test_adapter_commands_equal_direct_shared_simulation_core(
+def test_adapter_commands_equal_direct_local_numerical_core(
     name, direction, steering
 ):
     adapted = backend(name)
@@ -74,7 +68,7 @@ def test_adapter_commands_equal_direct_shared_simulation_core(
         result = adapted.evaluate(state, row, previous, speed_limit=0.3, **kwargs)
         q = direct.physical_state(state)
         if name == "thesis_lqr":
-            from thesis_lqr import (
+            from thesis_controllers.core.lqr import (
                 ArticulatedReferenceState,
                 TrailerState,
                 govern_reference,
@@ -167,22 +161,16 @@ def test_measured_stop_dwell_required_before_gear_changes():
     assert abs(steer - 0.12) <= np.deg2rad(20) * 0.05 + 1e-12
 
 
-def test_mpc_identity_mismatch_fails_closed(tmp_path):
-    import json
+@pytest.mark.parametrize("name", NAMES)
+def test_provenance_records_repository_local_numerical_sources(name):
+    from hashlib import sha256
 
-    identity = {"four_state_mpc": {"experimental_mpc.py": "wrong"}}
-    (tmp_path / "core_identity.json").write_text(json.dumps(identity))
-    with pytest.raises(RuntimeError, match="source mismatch"):
-        verify_mpc_identity(tmp_path)
-
-
-def test_lqr_identity_mismatch_fails_closed(tmp_path):
-    import json
-
-    identity = {"thesis_lqr": {"reference_tracking.py": "wrong"}}
-    (tmp_path / "core_identity.json").write_text(json.dumps(identity))
-    with pytest.raises(RuntimeError, match="source mismatch"):
-        verify_lqr_identity(tmp_path)
+    source = backend(name).provenance()["source"]
+    root = Path(source["module_root"])
+    assert root.is_relative_to(CONFIG.parent / "thesis_controllers" / "core")
+    assert source["source_sha256"]
+    for filename, expected in source["source_sha256"].items():
+        assert sha256((root/filename).read_bytes()).hexdigest() == expected
 
 
 def test_articulation_guard_and_explicit_zero_speed_cusp():

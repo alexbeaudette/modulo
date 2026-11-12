@@ -1,6 +1,6 @@
 """ROS reference conversion and measured stop/gear supervision.
 
-The optimization/feedback formulation lives only in the installed shared core.
+The optimization/feedback formulation lives in the local core subpackage.
 ROS poses have spatial samples rather than CarSim timestamps; this adapter
 retains planned articulation, derives steering from signed truck distance and
 builds explicit time previews without mixing gears.
@@ -12,7 +12,7 @@ from truck_lqr.reference import split_path
 
 
 def path_reference(segment):
-    from four_state_mpc import PathReference
+    from .core.mpc import PathReference
 
     row = segment.rows
     theta = np.unwrap(row[:, 5])
@@ -201,7 +201,7 @@ class ThesisFollower:
             state, row, self.previous, speed_limit=abs(row[6]), **kwargs
         )
         if not np.isfinite([result.delta, result.speed]).all():
-            raise ValueError("Nonfinite shared-core command")
+            raise ValueError("Nonfinite numerical controller command")
         if result.speed * segment.direction < -1e-5:
             raise ValueError("Shared core commanded motion against the active gear")
         target_speed = segment.direction * np.clip(
@@ -242,7 +242,7 @@ class ThesisFollower:
         # Independent virtual clock retains longitudinal feedback. Advancement
         # also needs measured motion; a stationary vehicle cannot consume a path.
         if self.backend.name == "thesis_lqr":
-            from thesis_lqr import advance_reference_station
+            from .core.lqr import advance_reference_station
 
             self.reference_station = advance_reference_station(
                 self.reference_station,

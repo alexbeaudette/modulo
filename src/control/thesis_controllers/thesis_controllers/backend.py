@@ -1,4 +1,4 @@
-"""Public shared cores only: no copied LQR/MPC equations or optimizer code."""
+"""Connect the repository-local numerical controllers to AgileX state inputs."""
 
 import json
 from dataclasses import asdict, dataclass
@@ -30,43 +30,25 @@ def config_directory():
     return Path(get_package_share_directory("thesis_controllers")) / "config"
 
 
-def verify_mpc_identity(directory):
-    """Reject another installed MPC version rather than changing experiments."""
-    import four_state_mpc
-
-    base = Path(four_state_mpc.__file__).resolve().parent
-    identity = json.loads((Path(directory) / "core_identity.json").read_text())
-    for relative, expected in identity["four_state_mpc"].items():
-        path = base / relative
-        if not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
-            raise RuntimeError(
-                f"Thesis MPC source mismatch: {relative}. Install the frozen "
-                "deployment wheel described in thesis_controllers/README.md."
-            )
-    return {"module_root": str(base), "identity": identity}
-
-
-def verify_lqr_identity(directory):
-    import thesis_lqr
-
-    base = Path(thesis_lqr.__file__).resolve().parent
-    identity = json.loads((Path(directory) / "core_identity.json").read_text())
-    for relative, expected in identity["thesis_lqr"].items():
-        path = base / relative
-        if not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
-            raise RuntimeError(
-                f"Thesis LQR source mismatch: {relative}. Install the frozen "
-                "deployment wheel described in thesis_controllers/README.md."
-            )
-    return {"module_root": str(base), "identity": identity["thesis_lqr"]}
+def local_core_provenance(package):
+    """Record the numerical source actually used for the experiment."""
+    base = Path(package.__file__).resolve().parent
+    return {
+        "module_root": str(base),
+        "source_sha256": {
+            path.name: sha256(path.read_bytes()).hexdigest()
+            for path in sorted(base.glob("*.py"))
+        },
+    }
 
 
 def mpc_profile(name, limits, geometry, directory=None):
     """Frozen simulation settings with explicit measured-platform overrides."""
-    from four_state_mpc import FourStateMpcConfig
+    from .core import mpc
+    from .core.mpc import FourStateMpcConfig
 
     directory = Path(directory) if directory is not None else config_directory()
-    identity = verify_mpc_identity(directory)
+    identity = local_core_provenance(mpc)
     profile = json.loads((directory / "simulation_profiles.json").read_text())[name]
     data = profile["controller_config"].copy()
     data.update(
@@ -136,7 +118,8 @@ class ThesisBackend:
 
     def _create_controller(self):
         if self.name == "thesis_lqr":
-            from thesis_lqr import (
+            from .core import lqr
+            from .core.lqr import (
                 ArticulatedLQRController,
                 LQRConfig,
                 TrackingGeometry,
@@ -155,16 +138,13 @@ class ThesisBackend:
                 TrackingGeometry(c.wheelbase, -self.hitch_offset, self.trailer_length),
                 TwoInputConfig(q_longitudinal=1.0, r_speed=1.0, lateral=steering),
             )
-            directory = (
-                self.directory if self.directory is not None else config_directory()
-            )
-            self.identity = verify_lqr_identity(directory)
+            self.identity = local_core_provenance(lqr)
             self.profile = {
                 "formulation": "articulated_moving_frame_zoh_dare",
                 "parameters": asdict(self.controller.config),
             }
             return
-        from four_state_mpc import (
+        from .core.mpc import (
             ErrorStateV1MpcController,
             ExperimentalKinematicMpc,
             Geometry,
@@ -238,7 +218,7 @@ class ThesisBackend:
         ):
             raise ValueError("Measured/planned articulation exceeds the physical limit")
         if self.name == "thesis_lqr":
-            from thesis_lqr import (
+            from .core.lqr import (
                 ArticulatedReferenceState,
                 TrailerState,
                 govern_reference,
