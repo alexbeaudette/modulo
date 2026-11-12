@@ -129,9 +129,9 @@
       "local_path": "mpc/qp_solver.py",
       "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/qp_solver.py",
       "source_sha256": "dad57818e5e5ec825c54bb301c39c1d7c26d8cdbaaaede62c4afe6f2320e560a",
-      "local_sha256": "dad57818e5e5ec825c54bb301c39c1d7c26d8cdbaaaede62c4afe6f2320e560a",
-      "changes": "none",
-      "local_lf_sha256": "5815e5e1b51307df99cf17210c4ac4b22df5a7cebdb1101a23556ac7eb1ccf91",
+      "local_sha256": "576c51a5ab881f267fb7cce1edeaf3c823d940dfb66bc53d56b399006ce1d10e",
+      "changes": "Reuse identical matrix powers and input/affine products within each condensed prediction assembly; retain multiplication and summation order.",
+      "local_lf_sha256": "576c51a5ab881f267fb7cce1edeaf3c823d940dfb66bc53d56b399006ce1d10e",
       "source_lf_sha256": "5815e5e1b51307df99cf17210c4ac4b22df5a7cebdb1101a23556ac7eb1ccf91"
     },
     {
@@ -147,9 +147,9 @@
       "local_path": "mpc/segment_manager.py",
       "source_workspace_path": "Truck_Trailer_Planner_Controller/.venv-mpc-experimental-20261111/Lib/site-packages/four_state_mpc/segment_manager.py",
       "source_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672",
-      "local_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672",
-      "changes": "none",
-      "local_lf_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672",
+      "local_sha256": "2e5219d0eb9c98ca3a514c4a1c798f4c07fa3e720f3e460e03f72ae28b51ae3d",
+      "changes": "Vectorize continuous path projection; retain label adjacency, degenerate-pair, first-tie, heading-wrap, and endpoint-index behavior.",
+      "local_lf_sha256": "2e5219d0eb9c98ca3a514c4a1c798f4c07fa3e720f3e460e03f72ae28b51ae3d",
       "source_lf_sha256": "d17babbbe81209e173c99a5403ed73faf0945f5e2ea34af9e17ce5506ee49672"
     },
     {

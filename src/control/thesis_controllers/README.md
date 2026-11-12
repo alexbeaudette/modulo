@@ -111,6 +111,14 @@ endpoint-clock recovery and command-age guards. Target Linux ROS is required
 for colcon launch, app lifecycle and live robot validation. Those checks were
 unavailable on the Windows workstation.
 
+The November 12 recorded baseline runs exposed a computation bottleneck:
+path projection scanned every sample in Python for each horizon stage, and
+condensed prediction assembly repeatedly calculated identical matrix powers.
+These helpers now project samples with NumPy and reuse matrix powers within
+each solve. The controller equations, tuning, gamma-source isolation check,
+and command-age watchdog are retained. `core/ORIGIN.json` records these local
+performance changes separately from the original simulation source hashes.
+
 The numerical controller suite passed 264 tests with 4 ROS-dependent modules
 skipped. Three additional ROS-only modules require `rclpy` and were excluded
 from the numerical run. The local controller package was also built and

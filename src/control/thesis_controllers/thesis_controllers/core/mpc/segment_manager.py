@@ -32,23 +32,35 @@ def closest_point_on_segment(x_point: float, y_point: float, label: float, path:
     best_theta = float(path.theta[int(idx[0])])
     best_idx = int(idx[0])
 
-    for local in range(idx.size - 1):
-        i0 = int(idx[local])
-        i1 = int(idx[local + 1])
-        if i1 != i0 + 1:
-            continue
-        x0 = float(x_values[i0])
-        y0 = float(y_values[i0])
-        dx = float(x_values[i1]) - x0
-        dy = float(y_values[i1]) - y0
+    # Project all adjacent pairs together. This runs for every horizon stage
+    # (and the gamma-source isolation check), so a Python loop over a recorded
+    # path's hundreds of samples can dominate the entire control period.
+    starts = idx[:-1][np.diff(idx) == 1]
+    if starts.size:
+        ends = starts + 1
+        x0, y0 = x_values[starts], y_values[starts]
+        dx, dy = x_values[ends] - x0, y_values[ends] - y0
         length_sq = dx * dx + dy * dy
-        t = 0.0 if length_sq <= np.finfo(float).eps else float(np.clip(((float(x_point) - x0) * dx + (float(y_point) - y0) * dy) / length_sq, 0.0, 1.0))
-        point = np.array([x0 + t * dx, y0 + t * dy], dtype=float)
-        distance = float(np.hypot(point[0] - float(x_point), point[1] - float(y_point)))
-        if distance < best_distance:
-            best_distance = distance
-            best_point = point
-            best_theta = wrap_to_pi_float(float(theta_values[i0] + t * (theta_values[i1] - theta_values[i0])))
-            best_idx = i0 if t < 1.0 else i1
+        t = np.zeros_like(length_sq)
+        np.divide(
+            (float(x_point) - x0) * dx + (float(y_point) - y0) * dy,
+            length_sq,
+            out=t,
+            where=length_sq > np.finfo(float).eps,
+        )
+        t = np.clip(t, 0.0, 1.0)
+        px, py = x0 + t * dx, y0 + t * dy
+        distances = np.hypot(px - float(x_point), py - float(y_point))
+        # The original strict comparison selects the first finite minimum,
+        # including at shared vertices and repeated points.
+        candidates = np.flatnonzero(distances < best_distance)
+        if candidates.size:
+            nearest = int(candidates[np.argmin(distances[candidates])])
+            i0, i1 = int(starts[nearest]), int(ends[nearest])
+            fraction = float(t[nearest])
+            best_distance = float(distances[nearest])
+            best_point = np.array([px[nearest], py[nearest]], dtype=float)
+            best_theta = wrap_to_pi_float(float(theta_values[i0] + fraction * (theta_values[i1] - theta_values[i0])))
+            best_idx = i0 if fraction < 1.0 else i1
 
     return float(best_theta), float(best_distance), best_point, int(best_idx)

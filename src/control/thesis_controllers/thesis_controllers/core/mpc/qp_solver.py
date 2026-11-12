@@ -156,15 +156,19 @@ def build_prediction_matrices(Ad, Bd, Wd, N: int):
     Ax = np.zeros((N * nx, nx))
     Bu = np.zeros((N * nx, N * nu))
     D = np.zeros(N * nx)
+    # Reuse each power without changing matrix_power's multiplication order.
+    # The previous nested loop recomputed the same powers O(N**2) times.
+    powers = [np.linalg.matrix_power(Ad, exponent) for exponent in range(N + 1)]
+    input_terms = [power @ Bd for power in powers[:-1]]
+    affine_terms = [power @ Wd for power in powers[:-1]]
     for i in range(1, N + 1):
         row = slice((i - 1) * nx, i * nx)
-        Ax[row, :] = np.linalg.matrix_power(Ad, i)
+        Ax[row, :] = powers[i]
         current_sum = np.zeros(nx)
         for j in range(1, i + 1):
             col = slice((j - 1) * nu, j * nu)
-            A_power = np.linalg.matrix_power(Ad, i - j)
-            Bu[row, col] = A_power @ Bd
-            current_sum = current_sum + np.linalg.matrix_power(Ad, j - 1) @ Wd
+            Bu[row, col] = input_terms[i - j]
+            current_sum = current_sum + affine_terms[j - 1]
         D[row] = current_sum
     return Ax, Bu, D
 
