@@ -10,10 +10,12 @@ This checks tracking, not the map/LiDAR collision-stop supervision.
 from __future__ import annotations
 
 import argparse
+import csv
 import math
 import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 # Small QPs are much slower with a large BLAS thread pool.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -32,7 +34,7 @@ import yaml
 
 from agilex_sim.model import ModelParams, TruckTrailerModel
 from planner.lanelet2_map import load_lanelet2_map
-from planner.v5_adapter import GoalPose, RobotV5Planner, StartState, robot_from_parameters
+from planner.v5_adapter import GoalPose, ReferenceSample, RobotV5Planner, StartState, robot_from_parameters
 from truck_trailer_mpc.core import TruckTrailerMpcController, load_controller_config
 from truck_trailer_mpc.path_conversion import (
     TrajectoryPoint2D,
@@ -66,14 +68,38 @@ def main(argv=None):
                         metavar=("X", "Y", "YAW_DEG"))
     parser.add_argument("--steer-delay-s", type=float, default=0.09)
     parser.add_argument("--max-segment-seconds", type=float, default=180.0)
+    parser.add_argument("--native-reference", type=Path,
+                        help="replay cpp_v5_plan_offline's real-unit .reference.csv instead of running Python V5")
     args = parser.parse_args(argv)
     params = yaml.safe_load(args.planner_params.read_text())["/**"]["ros__parameters"]
     robot, settings = robot_from_parameters(params)
-    planner = RobotV5Planner(load_lanelet2_map(str(args.map)), robot, settings)
     start = StartState(*args.start[:2], math.radians(args.start[2]), math.radians(args.hitch_deg))
     goal = GoalPose(*args.goal[:2], math.radians(args.goal[2]))
-    plan = planner.plan(start, goal)
-    print(plan.summary(), flush=True)
+    if args.native_reference is None:
+        planner = RobotV5Planner(load_lanelet2_map(str(args.map)), robot, settings)
+        plan = planner.plan(start, goal)
+        print(plan.summary(), flush=True)
+    else:
+        segments = []
+        with args.native_reference.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                index = int(row["segment"])
+                if index == len(segments):
+                    segments.append([])
+                if index != len(segments) - 1:
+                    raise ValueError("native reference segments must be contiguous and ordered")
+                segments[index].append(ReferenceSample(*(float(row[name]) for name in (
+                    "truck_x", "truck_y", "truck_yaw", "trailer_x", "trailer_y", "trailer_yaw", "velocity_mps"))))
+        for segment in segments:
+            if len(segment) < 2 or segment[-1].velocity_mps != 0.0:
+                raise ValueError("native reference must have moving segments with stopped endpoints")
+            if not any(point.velocity_mps for point in segment):
+                raise ValueError("native reference segment has no signed motion")
+            if any(math.hypot(b.trailer_x-a.trailer_x, b.trailer_y-a.trailer_y) <= 1e-6
+                   for a, b in zip(segment, segment[1:])):
+                raise ValueError("native trailer reference station must strictly increase")
+        plan = SimpleNamespace(success=bool(segments), segments=segments)
+        print(f"Replaying native C++ V5 reference: {len(segments)} segment(s)", flush=True)
     if not plan.success:
         return 1
     controller = TruckTrailerMpcController(load_controller_config(args.controller_config))

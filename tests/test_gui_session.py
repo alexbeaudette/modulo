@@ -37,7 +37,8 @@ class FakeSession(Session):
 
 
 @pytest.mark.parametrize("trailer,planner,controller", [
-    (True, "v5_planner", "truck_trailer_mpc"), (False, "planner", "truck_mpc")])
+    (True, "v5_planner", "truck_trailer_mpc"), (True, "cpp_v5_planner", "truck_trailer_mpc"),
+    (False, "planner", "truck_mpc")])
 def test_configuration_switches_controller_and_rejects_incompatible_planner(trailer, planner, controller):
     config = SessionConfig(trailer=trailer, planner=planner)
     assert config.controller == controller
@@ -128,7 +129,7 @@ def test_launch_failure_cleans_up_all_started_components(tmp_path, monkeypatch):
 
 
 def test_choices_follow_the_mode_and_trailer():
-    assert planner_options("robot", True) == ["v5_planner", "planner"]
+    assert planner_options("robot", True) == ["v5_planner", "cpp_v5_planner", "planner"]
     assert planner_options("simulation", False) == ["truck_hybrid_astar", "planner", "straight_line_planner"]
     assert controller_options(True) == ["truck_trailer_mpc", "truck_trailer_lqr",
                                         "thesis_lqr", "thesis_baseline_mpc", "thesis_new_mpc"]

@@ -51,6 +51,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | Path | Package | What it is |
 |---|---|---|
 | `src/planning/truck_trailer_hybrid_astar` | `planner`, `planner_core` | V5 truck-trailer planner: ROS adapters and the vendored planning algorithms together. |
+| `src/planning/cpp_v5_planner` | `cpp_v5_planner` | Native C++ V5 trailer planner, robot/map adapter and ROS node; a separate GUI Planner option. |
 | `src/planning/truck_hybrid_astar` | `truck_hybrid_astar` | Truck-only C++ Hybrid A* planner, native signed-speed trajectory and rear-axle goals. |
 | `src/control/truck_trailer_mpc` | `truck_trailer_mpc` | Truck-trailer MPC (OSQP), with its math in the internal `core` subpackage. |
 | `src/control/truck_mpc` | `truck_mpc` | Truck-only steering/acceleration MPC with a signed-velocity ROS adapter (`trailer:=false`), replacing the `truck_controller` placeholder. See its [integration notes](src/control/truck_mpc/README.md). |

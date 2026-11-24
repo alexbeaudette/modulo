@@ -235,6 +235,32 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     assert bridge.sent[-1][0] == "START"
 
 
+@pytest.mark.parametrize('mode', ['simulation', 'robot'])
+def test_cpp_v5_is_selectable_in_the_trailer_planner_dropdown(app, mode):
+    from agilex_app.panel import Panel
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    bridge.status.set(SimpleNamespace(
+        state=0, ready=False, message='Ready to start.', mode=mode, trailer=True,
+        map='lab', planner='v5_planner', controller='truck_trailer_mpc', can_interface='can0',
+        imu_port='/dev/ttyUSB0', maps=['lab'], planners=['v5_planner', 'cpp_v5_planner', 'planner'],
+        planner_labels=['Trailer parking (V5)', 'Trailer parking (C++ V5)', 'Hold still'],
+        controllers=['truck_trailer_mpc'], controller_labels=['Truck-trailer MPC'],
+        feedback=['Pose', 'Steering', 'Hitch'], feedback_fresh=[False, False, False],
+        recording=False, log_dir='', sensors=[], sensor_states=[], bags=[]))
+    panel.refresh()
+    index = panel.planner_box.findData('cpp_v5_planner')
+    assert index >= 0
+    assert panel.planner_box.itemText(index) == 'Trailer parking (C++ V5)'
+    panel.planner_box.setCurrentIndex(index)
+    panel.planner_box.activated.emit(index)
+    assert panel.planner_box.currentData() == 'cpp_v5_planner'
+    assert bridge.sent[-1][0] == 'CONFIGURE'
+    assert bridge.sent[-1][1]['planner'] == 'cpp_v5_planner'
+    panel.close()
+
+
 def test_collision_stop_switches_publish_the_setting(app):
     from agilex_app.panel import Panel
 

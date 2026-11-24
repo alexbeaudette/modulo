@@ -1,0 +1,8 @@
+{
+  "schema": "v4-parallel-rs-reference/v1",
+  "scope": "geometric signed RS candidates and source prefix fitting only; no articulated mission claim",
+  "python_source_sha256": {
+    "planner_core.hybrid_astar.reeds_shepp": "05d103c44c01fdfcbcaf0021c05ddb87fc4782dd0984805a2811ec9b1726870c",
+    "planner_core.cpp_hybrid_astar_v4.rs_seeds": "4adf4f7131d49e123a9d9c4e4e86a0b088e5071857864bf5fa97b18ea04919d7"
+  }
+}

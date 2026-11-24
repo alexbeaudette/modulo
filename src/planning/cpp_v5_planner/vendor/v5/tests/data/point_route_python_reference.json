@@ -1,0 +1,19 @@
+{
+  "schema": "point-route-reference/v1",
+  "python": "3.14.4",
+  "planner_core_origin": "C:\\Research\\Truck_Trailer_Workspace\\Truck_Trailer_Planner_Controller\\src\\planner_core\\planner_core\\__init__.py",
+  "commit": "0e4718e64d9cb8ff4da0f60cf846febb19d54402",
+  "scope": "default global point guide only; no mission success or latency qualification",
+  "free_cells": 1383,
+  "finite_nodes": 36114,
+  "checked_window_sources": 121,
+  "queries": 84,
+  "python_source_sha256": {
+    "planner_core.common.collision": "35a2df2cc861f754f16ee5bdf55ba813828e6115bb0ce32ef5ea48e91d4e9655",
+    "planner_core.common.geometry": "f780251e1858bc91b46076d56ca6655fc91ac95bfc41726a414ba0a8f68e99b6",
+    "planner_core.v5.circulation": "d81f90b914a062042db50166a1895c7a63ae2508a676db28404777d5d6648da2",
+    "planner_core.v5.articulated_route": "8d66e16c81679ca45969e01b7c98dcd2dc1c29beff454329261288e630c5655c",
+    "planner_core.v5.approach": "ae28962b26f5d8a0a3d4fde5d8ce5812383333516d8be28e732fb1b25b6b8a17",
+    "planner_core.v5.config": "112d5cd22b34169035ca1424c499cda68099e2b2130a6b37ff876026a1e146bb"
+  }
+}

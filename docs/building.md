@@ -35,6 +35,13 @@ Rebuild after pulling the new packages, then run
 `./scripts/test_software.sh controller`. The LQR additions have not been built
 or run under ROS on the Windows development machine.
 
+The simulation build also includes `cpp_v5_planner`, selectable as **Trailer
+parking (C++ V5)** in the GUI with the trailer enabled. Python V5 remains the
+default. Run `./scripts/test_software.sh planner` after building; it includes
+native CTest and isolated forward/reverse ROS contract checks. The new planner
+uses the existing AgileX message types and does not require a Python planning
+process. See [its package documentation](../src/planning/cpp_v5_planner/README.md).
+
 `vehicle` is the smallest build. It doesn't include the ROS launch package:
 run its drivers with `ros2 run` after sourcing the overlay, or use `sensors`
 if you want `test_hardware.sh` / `launch_terminals.sh` to manage them.

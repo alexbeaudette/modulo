@@ -1,0 +1,77 @@
+{
+  "schema": "v5-native-source-snapshot/v1",
+  "upstream": "src/cpp_hybrid_astar_v2/cpp_autoware_planner",
+  "snapshot_date": "2026-11-24",
+  "port_changes": [
+    "Authoritative V5 exact-truck-arc implicit-midpoint articulation replaces RK4",
+    "Shared V5 filled-body sample offsets replace occupied-cell SAT acceptance",
+    "Goal predicates call V5 approach/parking contracts without endpoint reset",
+    "Forward lane moving-steering integral and trailer-reference route guidance"
+  ],
+  "files": [
+    {
+      "path": "include/awtt_planner_c_api.h",
+      "source_sha256": "481466369c32cfe640e92eb19c9e3e1330067b6824f299df7119628f5f71b2db"
+    },
+    {
+      "path": "include/autoware/freespace_planning_algorithms/reeds_shepp.hpp",
+      "source_sha256": "d1670fb35d6c4ade41a67d3b5e7a37ff5b3ad816a098d62849bd088168155ba7"
+    },
+    {
+      "path": "include/autoware/truck_trailer_freespace_planner/hybrid_astar.hpp",
+      "source_sha256": "2989d87a5492a959804a20504819ec2457af4efaf00fc12a8e02e7a0ecced31b"
+    },
+    {
+      "path": "ros2_compat/include/autoware_utils/geometry/geometry.hpp",
+      "source_sha256": "c4df073d502b8c1163fbe47853a117c5d0f5cd9b23ab7fd55e57efcfb1cf6af7"
+    },
+    {
+      "path": "ros2_compat/include/geometry_msgs/msg/pose_stamped.hpp",
+      "source_sha256": "1b54b22a1c4d76cf9c7e1f6b0566e0cc0a57e9e0235716509fd05df662aa9585"
+    },
+    {
+      "path": "ros2_compat/include/geometry_msgs/msg/pose.hpp",
+      "source_sha256": "ae6d4dd65d38051994ff5ff7d4a9d365e517330af48058c66a32e389153ad70c"
+    },
+    {
+      "path": "ros2_compat/include/nav_msgs/msg/occupancy_grid.hpp",
+      "source_sha256": "c266b85b648e0776dd87a4f66a54116def1025ad7770f7034b389f35e068c302"
+    },
+    {
+      "path": "ros2_compat/include/rclcpp/clock.hpp",
+      "source_sha256": "ab4440f8b101b0f6d88f3ff5d102a9e2c50ceca55aa8703d01c56082dad831ef"
+    },
+    {
+      "path": "ros2_compat/include/rclcpp/time.hpp",
+      "source_sha256": "0470870ef49f1a3c5751e52ade12e9843aad65e5a5351f0cdd969c4b21d25d0f"
+    },
+    {
+      "path": "ros2_compat/include/std_msgs/msg/header.hpp",
+      "source_sha256": "9ec09d4ff7d4409ac7bf9e37f0abc49ca3d522995b28420d61b06803b25039f7"
+    },
+    {
+      "path": "ros2_compat/include/tf2/utils.h",
+      "source_sha256": "89fd726ea1da4ce4bb9cc94d0aa1a3df0f28313a78f7e9e9244f77aba7630d97"
+    },
+    {
+      "path": "ros2_compat/include/tf2/LinearMath/Transform.h",
+      "source_sha256": "b60a9107baf2e4b5febcf0092cdf8879f8cc05ed9a3332fb27deb1189f985aef"
+    },
+    {
+      "path": "ros2_compat/include/tf2_geometry_msgs/tf2_geometry_msgs.hpp",
+      "source_sha256": "d63ee3b1346c7eba739029650f0a3854bbbb83f961a421cb48d4bd8e31f3c9a4"
+    },
+    {
+      "path": "src/baseline_endpoint.cpp",
+      "source_sha256": "dee2c5cc2f1feb38c141811cfde84958eafe7307bba4ada7527c60a275d5f1de"
+    },
+    {
+      "path": "src/hybrid_astar.cpp",
+      "source_sha256": "e7dcb13485126694549d6168cbd64ff2120db15fd4f870f29b12a7f8bbb80a07"
+    },
+    {
+      "path": "src/reeds_shepp.cpp",
+      "source_sha256": "fae15cf0541088179c18f197a3905a225dbe692b8385eb8cfdee18ed576bc9d5"
+    }
+  ]
+}

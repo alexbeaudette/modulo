@@ -149,6 +149,14 @@ collects tests that remain inside ROS packages.
 For the lab T parking maneuver, replay the V5 planner, source MPC and simulated
 steering/speed actuators together without ROS:
 
+The C++ V5 option has native and ROS contract tests in the normal `planner`
+profile. Its independent map/replay/reference audits are in
+`tests/test_cpp_v5_planner.py`; `CPP_V5_OFFLINE` selects the built offline
+executable. To exercise the same MPC/actuator diagnostic with native output,
+pass `--native-reference /path/to/plan.reference.csv` to the command below.
+The native solver and publisher remain entirely C++; this Python diagnostic
+is development verification only.
+
 ```bash
 OPENBLAS_NUM_THREADS=1 .venv-mapping/bin/python scripts/check_parking_mpc.py
 ```

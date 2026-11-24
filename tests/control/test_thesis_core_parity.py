@@ -46,10 +46,27 @@ def simulation_package(name):
             or sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
             != record["source_lf_sha256"]
         ):
-            pytest.skip(
-                "Installed comparison package differs from the recorded simulation version"
+            pytest.fail(
+                f"Installed {name} source drift at {path.name}; "
+                "compare against the current simulation and refresh ORIGIN.json"
             )
     return package
+
+
+def test_installed_simulation_source_drift_fails_instead_of_skipping(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    origin = json.loads((CORE / "ORIGIN.json").read_text())
+    for record in origin["files"]:
+        path = Path(record["local_path"])
+        if path.parts[0] == "mpc" and record["changes"] == "none":
+            (tmp_path / path.name).write_bytes((CORE / path).read_bytes())
+    drifted = tmp_path / "experimental_mpc.py"
+    drifted.write_bytes(drifted.read_bytes() + b"\n# Simulated upstream source drift\n")
+    package = SimpleNamespace(__file__=str(tmp_path / "__init__.py"))
+    monkeypatch.setattr(pytest, "importorskip", lambda *args, **kwargs: package)
+    with pytest.raises(pytest.fail.Exception, match="source drift at experimental_mpc.py"):
+        simulation_package("four_state_mpc")
 
 
 def reference(direction, delta, *, count=401, dt=0.05):

@@ -8,10 +8,10 @@ packages=()
 case "$profile" in
   hardware) packages=(agilex_vehicle) ;;
   localization) packages=(agilex_localization lidar_obstacles) ;;
-  planner) packages=(planner planner_core) ;;
+  planner) packages=(planner planner_core cpp_v5_planner) ;;
   controller) packages=(truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr thesis_controllers) ;;
   sim) packages=(agilex_sim) ;;
-  all) packages=(agilex_vehicle agilex_localization lidar_obstacles planner planner_core truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr thesis_controllers agilex_sim) ;;
+  all) packages=(agilex_vehicle agilex_localization lidar_obstacles planner planner_core cpp_v5_planner truck_trailer_mpc truck_mpc truck_lqr truck_trailer_lqr thesis_controllers agilex_sim) ;;
   --help|-h) echo "Usage: $0 [hardware|localization|planner|controller|sim|all] [pytest options]"; exit 0 ;;
   *) echo "Unknown test profile: $profile" >&2; exit 2 ;;
 esac
@@ -26,6 +26,15 @@ for package in "${packages[@]}"; do
     [[ ! -d $directory/test ]] || paths+=("$directory/test")
   done
 done
+if [[ $profile == planner || $profile == all ]]; then
+  # C++ validation is part of the ordinary planner gate, including the real
+  # node/reference contract on an isolated ROS domain without vehicle drivers.
+  colcon --log-base "$STACK_ROOT/log/test_$ROS_DISTRO" test --base-paths "$STACK_ROOT/src" \
+    --build-base "$STACK_ROOT/build/$ROS_DISTRO" --packages-select cpp_v5_planner \
+    --event-handlers console_direct+
+  colcon test-result --test-result-base "$STACK_ROOT/build/$ROS_DISTRO/cpp_v5_planner" --verbose
+  export CPP_V5_OFFLINE=${CPP_V5_OFFLINE:-$(ros2 pkg prefix cpp_v5_planner)/lib/cpp_v5_planner/cpp_v5_plan_offline}
+fi
 python=${TEST_PYTHON:-python3}
 if [[ -z ${TEST_PYTHON:-} && -x $STACK_ROOT/.venv-mapping/bin/python ]]; then python=$STACK_ROOT/.venv-mapping/bin/python; fi
 cd "$STACK_ROOT"

@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<launch>
+  <arg name="param_file" default="$(find-pkg-share cpp_v5_planner)/config/cpp_v5_planner.param.yaml"/>
+  <arg name="lanelet2_map_path" default=""/>
+  <node pkg="cpp_v5_planner" exec="cpp_v5_planner" name="planner" output="screen">
+    <param from="$(var param_file)"/>
+    <param name="lanelet2_map_path" value="$(var lanelet2_map_path)"/>
+  </node>
+</launch>

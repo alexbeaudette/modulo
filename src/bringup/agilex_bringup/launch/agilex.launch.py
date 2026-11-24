@@ -10,7 +10,7 @@ Arguments (all optional):
     controller    auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr |
                   thesis_lqr | thesis_baseline_mpc | thesis_new_mpc
                   must match trailer setting; auto retains the MPC defaults
-    planner       auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner
+    planner       auto | truck_hybrid_astar | v5_planner | cpp_v5_planner | planner | straight_line_planner
                   auto: V5 with trailer, Hybrid A* without trailer
     map           map folder name under maps/, or an absolute path
     localization  scan_matching | dead_reckoning     (real robot only)
@@ -44,7 +44,7 @@ from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
 
-PLANNERS = ("truck_hybrid_astar", "v5_planner", "planner", "straight_line_planner")
+PLANNERS = ("truck_hybrid_astar", "v5_planner", "cpp_v5_planner", "planner", "straight_line_planner")
 
 # Sensor mounting relative to base_link (truck rear-axle centre on the ground),
 # from the Electrans sensor-kit calibration.
@@ -178,20 +178,20 @@ def _setup(context) -> list:
     if planner == "truck_hybrid_astar" and trailer:
         raise RuntimeError("truck_hybrid_astar requires trailer:=false")
     if selected("planning"):
-        if planner == "v5_planner" and not trailer:
-            raise RuntimeError("v5_planner requires trailer:=true; use truck_hybrid_astar or straight_line_planner")
+        if planner in ("v5_planner", "cpp_v5_planner") and not trailer:
+            raise RuntimeError(f"{planner} requires trailer:=true; use truck_hybrid_astar or straight_line_planner")
         osm = map_dir / "lanelet2_map.osm"
-        if planner in ("v5_planner", "truck_hybrid_astar") and not osm.is_file():
+        if planner in ("v5_planner", "cpp_v5_planner", "truck_hybrid_astar") and not osm.is_file():
             raise RuntimeError(f"{planner} needs reviewed drivable geometry: missing {osm}")
         map_specific = map_dir / f"{planner}.param.yaml"
-        package = "truck_hybrid_astar" if planner == "truck_hybrid_astar" else "planner"
+        package = planner if planner in ("truck_hybrid_astar", "cpp_v5_planner") else "planner"
         params = arg("planner_param_file") or (
             str(map_specific) if map_specific.is_file() else _share(package, "config", f"{planner}.param.yaml")
         )
         actions.append(Node(package=package,
-                            executable="truck_hybrid_astar_node" if package != "planner" else planner,
+                            executable="truck_hybrid_astar_node" if planner == "truck_hybrid_astar" else planner,
                             name="planner", output="screen",
-                            parameters=[params, {"map_file" if package != "planner" else "lanelet2_map_path": str(osm)}]))
+                            parameters=[params, {"map_file" if planner == "truck_hybrid_astar" else "lanelet2_map_path": str(osm)}]))
     if selected("control"):
         controller = arg("controller")
         thesis_controllers = ("thesis_lqr", "thesis_baseline_mpc", "thesis_new_mpc")
@@ -280,7 +280,7 @@ def generate_launch_description() -> LaunchDescription:
         "sim": ("false", "true: simulator instead of the robot"),
         "steer_delay_s": ("", "simulator steering dead time in seconds; empty uses sim.param.yaml"),
         "trailer": ("true", "true: trailer attached; false: truck only"),
-        "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner"),
+        "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | cpp_v5_planner | planner | straight_line_planner"),
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr | thesis_lqr | thesis_baseline_mpc | thesis_new_mpc (must match trailer setting)"),
         "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),

@@ -1,0 +1,117 @@
+#include "cpp_v5_planner/adapter.hpp"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+using namespace cpp_v5_planner;
+namespace {
+void check(bool condition,const std::string& message) {if(!condition)throw std::runtime_error(message);}
+void close(double a,double b,const std::string& message,double tolerance=1e-10){check(std::abs(a-b)<=tolerance,message);}
+template<class F>void rejects(F f,const std::string& name){bool threw=false;try{f();}catch(const std::exception&){threw=true;}check(threw,"expected rejection: "+name);}
+YardMap floor() {YardMap map;map.drivable={{{-15,-15},{30,-15},{30,30},{-15,30}}};return map;}
+void geometry_and_contract() {
+  RobotGeometry robot;const auto g=robot.planner_geometry();close(g.hitch_offset,-.28,"rear hitch");
+  RobotPlanner planner(floor());close(planner.scale(),2.75/8.,"scale");
+  const StartState start{10.,10.,.4,.2,.1,true};const GoalPose goal{12.,12.,-.5};
+  const auto real=planner.start_state(start);close(real.psi2,.2,"measured trailer heading");
+  const auto target=planner.goal_state(goal);const auto axle=v5::trailer_axle(target,g);
+  close(axle.first,goal.x,"goal rear axle x");close(axle.second,goal.y,"goal rear axle y");
+  const auto r=planner.request(start,goal);
+  check(!r.config.enable_lane&&r.config.start_recovery=="off","lane and recovery disabled");
+  check(r.config.agilex_direct_policy,"AgileX native policy");close(r.config.direct_longer_seconds,60.,"later tier");
+  check(r.config.direct_clearance_samples==12&&r.config.direct_seed_steering_deg==std::vector<double>({25.,15.}),"sample and seed settings");
+  close(r.config.direct_residual_step,.35/planner.scale(),"coarse residual in scaled units");
+  close(r.limits.steering,v5::radians(25),"25 degree cap");check(r.start_direction==-1,"measured gear");
+  check(r.goal.arrival_direction==0&&r.goal.nominal_orientation&&!r.goal.either_yaw,"any gear preserves facing");
+  check(v5::goal_contains({target.x1/planner.scale(),target.y1/planner.scale(),target.psi1,target.psi2},0,1,r.geometry,r.goal),"forward goal contained");
+  check(v5::goal_contains({target.x1/planner.scale(),target.y1/planner.scale(),target.psi1,target.psi2},0,-1,r.geometry,r.goal),"reverse goal contained");
+  Settings disabled;disabled.maximum_lateral_acceleration_mps2=0.;RobotPlanner no_lateral(floor(),{},disabled);
+  check(no_lateral.request(start,goal).timing.lateral_acceleration==0.,"disable lateral cap");
+  rejects([]{Settings s;s.direct_rollout_step_m=0;s.validate();},"invalid rollout");
+  rejects([]{Settings s;s.direct_section_steering="typo";s.validate();},"invalid steering policy");
+  rejects([]{RobotGeometry g;g.hitch_behind_rear_axle=0;g.planner_geometry();},"zero robot hitch");
+  // Independent rigid-body integration: the hitch lies behind the truck rear
+  // axle, so its yaw contribution has the opposite sign to a front hitch.
+  const double steering=v5::radians(20),curvature=std::tan(steering)/g.truck_wheelbase;
+  v5::State actual{0,0,0,v5::radians(-10)},truth=actual;
+  auto derivative=[&](const v5::State& q){const double gamma=q.psi1-q.psi2;return v5::State{std::cos(q.psi1),std::sin(q.psi1),curvature,
+      (std::sin(gamma)-robot.hitch_behind_rear_axle*curvature*std::cos(gamma))/g.trailer_wheelbase};};
+  auto advance=[](v5::State q,const v5::State& k,double ds){q.x1+=ds*k.x1;q.y1+=ds*k.y1;q.psi1+=ds*k.psi1;q.psi2+=ds*k.psi2;return q;};
+  for(int i=0;i<150;++i)actual=v5::propagate(actual,steering,.01,g);
+  for(int i=0;i<1500;++i) {
+    const auto a=derivative(truth),b=derivative(advance(truth,a,.0005));
+    const auto c=derivative(advance(truth,b,.0005)),d=derivative(advance(truth,c,.001));
+    truth.x1+=.001*(a.x1+2*b.x1+2*c.x1+d.x1)/6.;truth.y1+=.001*(a.y1+2*b.y1+2*c.y1+d.y1)/6.;
+    truth.psi1+=.001*(a.psi1+2*b.psi1+2*c.psi1+d.psi1)/6.;truth.psi2+=.001*(a.psi2+2*b.psi2+2*c.psi2+d.psi2)/6.;
+  }
+  close(actual.x1,truth.x1,"rigid body truck x",1e-6);close(actual.y1,truth.y1,"rigid body truck y",1e-6);
+  close(actual.psi2,truth.psi2,"rear-hitch rigid body trailer yaw",1e-6);
+}
+void maps() {
+  const std::string xml=R"(<?xml version='1.0'?><osm><!-- floor -->
+    <node id='1'><tag k='local_x' v='0'/><tag k='local_y' v='0'/></node>
+    <node id='2'><tag k='local_x' v='10'/><tag k='local_y' v='0'/></node>
+    <node id='3'><tag k='local_x' v='10'/><tag k='local_y' v='10'/></node>
+    <node id='4'><tag k='local_x' v='0'/><tag k='local_y' v='10'/></node>
+    <node id='5'><tag k='local_x' v='4'/><tag k='local_y' v='10'/></node>
+    <node id='6'><tag k='local_x' v='4'/><tag k='local_y' v='14'/></node>
+    <way id='100'><nd ref='1'/><nd ref='2'/><nd ref='3'/><nd ref='4'/><nd ref='1'/><tag k='type' v='parking_lot'/></way>
+    <way id='101'><nd ref='5'/><nd ref='6'/><tag k='type' v='parking_space'/><tag k='width' v='2'/><tag k='parking_type' v='parallel'/><tag k='arrival_direction' v='forward'/></way>
+    </osm>)";
+  const auto map=parse_lanelet2_osm(xml);check(map.drivable.size()==1&&map.parking_spaces.size()==1,"OSM primitives");
+  const auto& bay=map.parking_spaces[0];check(bay.arrival_direction==1&&bay.parking_type=="parallel","bay semantics");
+  close(bay.polygon[0].first,3.,"centreline width left");
+  const auto grid=rasterize(map,.05);
+  check(!grid.occupied(5.,5.,50)&&!grid.occupied(4.,12.,50)&&grid.occupied(1.,12.,50),"floor and empty bay");
+  const auto blocked=rasterize(map,.05,1.,{"101"});check(blocked.occupied(4.,12.,50),"explicit occupied bay");
+  rejects([&]{rasterize(map,.05,1.,{"unknown"});},"unknown bay");
+  rejects([]{parse_lanelet2_osm("<osm><node id='1' lat='0' lon='0'/></osm>");},"missing local coordinates");
+  rejects([]{parse_lanelet2_osm("<osm><way id='1'><nd ref='99'/></way></osm>");},"missing node");
+  rejects([]{parse_lanelet2_osm("<osm><node></osm>");},"mismatched XML");
+  rejects([]{parse_lanelet2_osm("<!DOCTYPE osm SYSTEM 'file:///etc/passwd'><osm/>");},"external XML entity");
+  YardMap fractional;fractional.drivable={{{-.93,-.92},{-.78,-.92},{-.78,.23},{-.93,.23}}};
+  const auto fractional_grid=rasterize(fractional,.05,1.);
+  check(fractional_grid.width==44&&fractional_grid.height==63,"fractional bounds preserve Python ceil operation order");
+}
+void references_and_guards() {
+  const auto g=RobotGeometry().planner_geometry();
+  std::vector<v5::State> states{{10,10,0,0},{10,10,0,0},{11,10,0,0},{12,10,0,0},{11,10,0,0},{10,10,0,0}};
+  const auto segments=build_segments(states,{1,1,1,1,-1,-1},{0,0,.2,0,-.2,0},g,.1,.3);
+  check(segments.size()==2&&segments[0].size()==3&&segments[1].size()==3,"split and stationary merge");
+  close(segments[0].front().velocity_mps,.1,"forward speed floor");close(segments[1].front().velocity_mps,-.1,"reverse speed floor");
+  close(segments[0].back().velocity_mps,0.,"cusp stop");close(segments[1].back().velocity_mps,0.,"final stop");
+  const auto& end=segments[0].back();const auto progress=segment_progress(segments[0],end.trailer_x+.2,end.trailer_y+.6);
+  check(progress.at_end(.3),"past end tangential arrival");
+  check(stopped_action(progress,false,.3,false,false)=="segment_missed","lateral endpoint miss");
+  check(stopped_action(segment_progress(segments[0],end.trailer_x,end.trailer_y),true,.3,false,true)=="goal_reached","stopped final acceptance");
+  close(path_deviation(segments[0],end.trailer_x,end.trailer_y+.4),.4,"trailer path deviation");
+  const auto stop=stop_reference(segments[0],end.trailer_x,end.trailer_y);close(stop.back().velocity_mps,0.,"stop reference");
+  const auto prediction=predicted_states({10,10,0,0},0.,.1,g);check(prediction.size()==3,"prediction resolution");
+  const std::vector<Point> points{{10,10},{10.1,10},{10.2,10}};
+  const auto hits=collisions_ahead(prediction,g,nullptr,&points);check(hits.count("lidar")&&hits.at("lidar").body=="truck","lidar body hit");
+  auto map=rasterize(floor(),.05);const auto map_hits=collisions_ahead({{-14.95,0,0,0}},g,&map);
+  check(map_hits.count("map"),"map bounds hit");
+  check(collisions_ahead({{10,10,0,v5::radians(100)}},g,&map).empty(),"collision supervisor does not impose a separate articulation cap");
+  const auto error=goal_error({0,0,v5::radians(179)},0,0,v5::radians(-179));close(error.second,v5::radians(2),"wrapped trailer goal heading");
+}
+void bounded_native() {
+  Settings settings;settings.total_seconds=3.;settings.direct_time_budget_s=2.;settings.direct_three_gear_s=0.;settings.direct_evaluations=800;
+  RobotPlanner planner(floor(),{},settings);
+  for(int gear:{1,-1}) {
+    const StartState start{10,10,0,0,.02,gear<0};
+    const auto axle=v5::trailer_axle(planner.start_state(start),planner.real_geometry());
+    const GoalPose goal{axle.first+gear*1.,axle.second,0.};
+    const auto result=planner.plan(start,goal);
+    check(result.success,"native straight goal: "+result.failure_reason);
+    check(!result.segments.empty()&&result.native_result.replay.valid,"native accepted replay and segments");
+    check(result.segments.front().front().velocity_mps*gear>0,"native gear signed reference");
+  }
+  const auto cancel=planner.plan({10,10,0,0,0,false},{15,10,0},[]{return true;});
+  check(!cancel.success&&cancel.failure_reason=="planning_cancelled","cancel before search");
+  const auto current=v5::trailer_axle({10,10,0,0},planner.real_geometry());
+  const auto parked=planner.plan({10,10,0,0,0,false},{current.first,current.second,0});
+  check(parked.success&&parked.already_at_goal&&parked.segments.empty(),"inside goal preflight");
+}
+}
+int main(){try{geometry_and_contract();maps();references_and_guards();bounded_native();std::cout<<"AgileX C++ adapter checks passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

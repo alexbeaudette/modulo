@@ -1,0 +1,152 @@
+/**:
+  ros__parameters:
+    # --- PlannerNode plumbing (see planner.param.yaml) -----------------------
+    trajectory_topic: "/planning/planner/trajectory"
+    trailer_path_topic: "/planning/planner/trailer_path"
+    odometry_topic: "/localization/kinematic_state"
+    trailer_state_topic: "/vehicle/trailer_state"
+    goal_topic: "/planning/mission_planning/goal"
+    steering_topic: "/vehicle/status/steering_status"
+    frame_id: "map"
+    plan_rate_hz: 10.0
+
+    # --- Map ------------------------------------------------------------------
+    # The AgileX lanelet2 map. The launch files fill this in from map_path +
+    # lanelet2_map_file, so the planner reads the same map AgileX loads.
+    # Free space = lanelets + parking_lot polygons + parking_space bays;
+    # everything else is an obstacle (see src/planning/truck_trailer_hybrid_astar/planner/README.md, "V5 planner").
+    lanelet2_map_path: ""
+    grid_resolution_m: 0.05
+    # Bays (parking_space way ids) holding a parked trailer: hard obstacles.
+    # Same effect as tagging the way occupied=yes in the map. [""] = none.
+    occupied_parking_spaces: [""]
+
+    # --- Vehicle (must match config/core/vehicle.yaml) -------------
+    l1: 0.65     # truck wheelbase [m]
+    l1c: 0.28    # truck rear axle -> hitch, positive REARWARD [m]
+    l2: 2.75     # hitch -> trailer rear axle [m]
+    # Body outline used for collision checking [m]. Same values as the lidar
+    # hitch estimator / trailer self-filter configs.
+    truck_width: 0.74
+    truck_front_overhang: 0.30   # front axle -> front of truck
+    truck_rear_overhang: 0.15    # rear axle -> rear of truck
+    trailer_width: 0.62
+    trailer_front_overhang: 0.395 # hitch -> front of trailer
+    trailer_rear_overhang: 0.51  # trailer rear axle -> rear of trailer
+    collision_margin: 0.10       # added around both bodies
+    body_sample_resolution_m: 0.05
+
+    # --- Physical limits --------------------------------------------------------
+    # Steering: the MPC's umax (0.436332 rad). Planning beyond it gives paths
+    # the controller cannot steer.
+    maximum_steering_deg: 25.0
+    # V5's default hard articulation limit (trailer physical limit is 80 deg).
+    maximum_articulation_deg: 68.75
+    # Reference speed. Keep within the MPC V1 bound / canbridge cap (0.5 m/s).
+    maximum_forward_speed_mps: 0.3
+    maximum_reverse_speed_mps: 0.3
+    maximum_acceleration_mps2: 0.25
+    maximum_deceleration_mps2: 0.25
+    maximum_lateral_acceleration_mps2: 0.35   # <= 0 disables
+    # Published speed floor (except each segment's final stop): the MPC does
+    # not pull away from a reference that is 0 at the vehicle.
+    minimum_reference_speed_mps: 0.1
+
+    # --- Goal -----------------------------------------------------------------
+    # The goal pose (RViz/Foxglove "2D Goal Pose" on goal_topic) is the PARKED
+    # TRAILER REAR-AXLE pose, heading = trailer heading. The bay containing it
+    # is the target bay. Final gear: "any" (V5 plans both and keeps the
+    # better), "forward" or "reverse"; a bay's arrival_direction tag wins.
+    arrival_direction: "any"
+    goal_front_margin_m: 0.15
+    goal_rear_margin_m: 0.15
+    goal_left_margin_m: 0.10
+    goal_right_margin_m: 0.10
+    goal_maximum_trailer_yaw_error_deg: 3.0
+    goal_maximum_articulation_deg: 8.0
+
+    # --- V5 -------------------------------------------------------------------
+    total_seconds: 90.0          # V5 planning budget
+    random_seed: 0
+    # "stop" (V5 default: steer in place between connector sections) or "ramp".
+    direct_section_steering: "stop"
+    # V5's metre-valued tuning is for an 8 m trailer wheelbase; it plans in a
+    # copy of the world scaled by l2 / this value (see v5_adapter.py).
+    reference_trailer_wheelbase_m: 8.0
+
+    # --- V5 search (tuned on the lab T junction, maps/lab_T_map_oct_21) --------
+    # V5's lane stage drives forward along yard aisles to a bay before parking,
+    # and starts that cannot drive off forward first spent 20 s in a recovery
+    # search. Off, every plan starts with the direct connector, which plans
+    # R, FR, F and RF manoeuvres from the vehicle pose (either start gear).
+    lane_stage: false
+    # The direct connector shoots 1-3 gear manoeuvres with a least-squares
+    # optimiser; the Hybrid A* fallback gets what is left of total_seconds.
+    direct_time_budget_s: 80.0
+    # The last part of it is kept for R-F-R / F-R-F, tried only when no 1-2
+    # gear manoeuvre was found (e.g. reversing out of the bottom of the T into
+    # an arm, or driving forward into the bottom). 0 = no three-gear manoeuvres.
+    direct_three_gear_s: 60.0
+    # Optimiser evaluations per stage; the times above normally stop it first.
+    direct_evaluations: 20000
+    # Wall-clearance samples per manoeuvre section. With V5's 4 the optimiser
+    # cut corners between samples and its plans failed the collision check.
+    direct_clearance_samples: 12
+    # Step of the optimiser's rollout [m] (V5: 0.17). Every plan is rebuilt and
+    # checked at the replay resolution before it is used.
+    direct_rollout_step_m: 0.35
+    # Steering of the turns in the seed manoeuvres [deg]: full lock, and a
+    # gentler one that swings the trailer less across the inside corner.
+    direct_seed_steering_deg: [25.0, 15.0]
+
+    # --- Segment hand-over --------------------------------------------------------
+    # The next single-gear segment is published once the vehicle has been
+    # stopped (|v| < stopped_speed_mps for stopped_hold_s) with its trailer
+    # rear axle within segment_arrival_tolerance_m of the current segment end.
+    stopped_speed_mps: 0.02
+    stopped_hold_s: 1.0
+    segment_arrival_tolerance_m: 0.3
+
+    # --- Goal check and replanning ----------------------------------------------
+    # The controller stops at the end of each segment by itself
+    # (stop_at_path_end in truck_trailer_mpc.param.yaml). Once stopped at the end
+    # of the LAST segment, the trailer rear axle is compared with the goal pose.
+    # 0.20 m is just above V5's own goal box (goal_*_margin_m: +-0.15 m along,
+    # +-0.10 m across, up to 0.18 m off-centre): a tighter value asks more than
+    # the planner plans for, and replans then chase it.
+    goal_position_tolerance_m: 0.20
+    goal_yaw_tolerance_deg: 5.0
+    # Toggle. true: plan the same goal again from where the vehicle stands when
+    #   - the goal check fails,
+    #   - the vehicle stops level with a segment end but more than
+    #     segment_arrival_tolerance_m beside it, or
+    #   - it has been stopped short of a segment end for stall_replan_s
+    #     (<= 0 disables this case),
+    # at most max_replans times per goal. false: it stays stopped and
+    # ~/status says why (send a new goal to try again).
+    replan_on_goal_miss: true
+    max_replans: 3
+    stall_replan_s: 10.0
+    # Leaving the plan: while driving, when the trailer rear axle has been more
+    # than replan_deviation_m from its planned path for 0.5 s, the vehicle is
+    # stopped where it is and the goal replanned from there (same toggle and
+    # replan limit as above; with replanning off it stays stopped). <= 0
+    # disables it. The 2026-10-19 lab runs tracked within 0.43 m; the
+    # controller warns at 0.5 m.
+    replan_deviation_m: 0.5
+
+    # --- Collision stop --------------------------------------------------------
+    # While driving, the truck and trailer outlines are predicted 1 s ahead at
+    # the measured speed and steering (at least 0.1 m). The vehicle is stopped
+    # where it is, and the plan dropped (send the goal again to continue), when
+    # one would come within collision_margin of
+    #   - a mapped wall (collision_stop_map), or
+    #   - LiDAR obstacle points from lidar_obstacles on two scans in a row
+    #     (collision_stop_lidar; robot only, the simulator has no LiDAR).
+    # These are the defaults; the app's "Map stop" and "LiDAR stop" switches
+    # override them while it runs (/safety/collision_stop/{map,lidar}). With a
+    # source off, the log still says when it would have stopped. The hitch
+    # angle is not limited here.
+    collision_stop_map: true
+    collision_stop_lidar: true
+    obstacle_points_topic: /perception/obstacle_points

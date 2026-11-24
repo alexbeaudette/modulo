@@ -15,6 +15,7 @@ MODES = ("simulation", "robot")
 # id: (label, required trailer setting or None for either, simulation only)
 PLANNERS = {
     "v5_planner": ("Trailer parking (V5)", True, False),
+    "cpp_v5_planner": ("Trailer parking (C++ V5)", True, False),
     "truck_hybrid_astar": ("Truck parking (Hybrid A*)", False, False),
     "planner": ("Hold still (empty planner slot)", None, False),
     "straight_line_planner": ("Straight-line smoke test", None, True),

@@ -199,7 +199,7 @@ def steering_increment_terminal_value(state, steering, physical_speed, config, q
 
 
 class ExperimentalKinematicMpc:
-    """One sparse LTV QP per tick, with optional identified speed response.
+    """Sparse LTV MPC with bounded nonlinear feasibility correction.
 
     Reference: positions[N+1,4], controls[N,2], optional direction (+/-1),
     speed_transition[N] (allows slowing below configured minimum), and
@@ -211,14 +211,19 @@ class ExperimentalKinematicMpc:
     R_v1 is control-reference cost and P_v1 is command-increment cost. There is
     no special terminal weight. longitudinal_weight is explicit and defaults
     zero. Optional maximum_articulation adds a hard linearized prediction bound;
-    nonlinear rollout is checked against it as well, with no slack or clipping.
+    nonlinear rollout is checked strictly, independently of QP residual tolerance.
+    An unsafe candidate permits at most three relinearizations with the original
+    reference objective, followed by rejection if physical feasibility is absent.
+    Optional applied_first_step(state4, control2, dt)->state4 certifies the caller's
+    actual first integration step. No state/command clipping or slack is used.
     """
     def __init__(self, config: FourStateMpcConfig | None = None, *, speed_tau=0.0, speed_bias=None,
                  maximum_articulation=None, longitudinal_weight=0.0,
                  constraint_tolerance=2e-6, residual_model=None,
                  solver_eps_abs=1e-8, solver_eps_rel=1e-8, cold_retry_on_solver_failure=True, qp_observer=None,
                  solver_rho=None, cold_retry_rho=10.0, cold_retry_polish=True,
-                 solver_row_scaling=False, cold_retry_row_scaling=True, terminal_cost=None):
+                 solver_row_scaling=False, cold_retry_row_scaling=True, terminal_cost=None,
+                 applied_first_step=None):
         self.config = config or FourStateMpcConfig()
         if terminal_cost not in (None, "dare_steering_increment"):
             raise ValueError("unknown terminal_cost")
@@ -230,6 +235,9 @@ class ExperimentalKinematicMpc:
         self.maximum_articulation = maximum_articulation
         self.longitudinal_weight = float(longitudinal_weight)
         self.constraint_tolerance = float(constraint_tolerance)
+        if applied_first_step is not None and not callable(applied_first_step):
+            raise ValueError("applied_first_step must be callable or None")
+        self.applied_first_step = applied_first_step
         # Optional frozen learned dynamics hook. The provider owns documented
         # bounds/support checks and returns zeros outside coverage. Exceptions
         # abort the solve; they are never silently converted to nominal motion.
@@ -257,6 +265,7 @@ class ExperimentalKinematicMpc:
         self.solver_config = replace(self.config, osqp_eps_abs=float(solver_eps_abs),
                                      osqp_eps_rel=float(solver_eps_rel))
         self.solver = QpSolver.from_config(self.solver_config, rho=solver_rho, row_scaling=solver_row_scaling)
+        self._primary_solver_fresh = True
         self.solver_row_scaling = self.solver.row_scaling
         self.cold_retry_row_scaling = bool(cold_retry_row_scaling)
         self.solver_rho = self.solver.rho
@@ -440,45 +449,222 @@ class ExperimentalKinematicMpc:
                 reference_controls=ur.copy(), direction=direction))
         assembled = time.perf_counter()
         solver_attempts, cold_retry_seconds, warm_solver_failure = 1, 0.0, None
+        conditioned_retry, conditioned_retry_seconds, cold_solver_failure = False, 0.0, None
+        conditioned_retry_origin, cold_retry_used = None, False
+        conditioned_retry_rho, conditioned_retry_attempts = None, []
+        primary_was_cold = self._primary_solver_fresh
         can_retry = (self.cold_retry_on_solver_failure and self._warm_history_ready
                      and self.solver.warm_start)
         self._warm_history_ready = False
+
+        def conditioned_solve(origin):
+            nonlocal conditioned_retry, conditioned_retry_seconds, conditioned_retry_origin
+            nonlocal conditioned_retry_rho, solver_attempts
+            conditioned_retry, conditioned_retry_origin = True, origin
+            # Fixed numerical initializations, not a change of QP/objective or
+            # convergence tolerances. A non-iteration-limit failure is final.
+            for index, rho in enumerate((100.0, 1000.0)):
+                if index:
+                    solver_attempts += 1
+                conditioned_retry_rho = rho
+                conditioned_solver = QpSolver.from_config(
+                    replace(self.solver_config, osqp_warm_start=False, osqp_polish=self.cold_retry_polish),
+                    rho=rho, row_scaling=self.cold_retry_row_scaling)
+                if self.qp_observer is not None:
+                    self.qp_observer("conditioned_retry", dict(sequence_index=sequence_index,
+                        rho=rho, maximum_iterations=self.solver_config.osqp_max_iter,
+                        identical_problem=True, origin=origin, warm_solver_failure=warm_solver_failure,
+                        cold_solver_failure=cold_solver_failure))
+                conditioned_started = time.perf_counter()
+                attempt = dict(rho=rho, maximum_iterations=self.solver_config.osqp_max_iter)
+                try:
+                    value = conditioned_solver.solve(problem)
+                except RuntimeError as error:
+                    elapsed = time.perf_counter() - conditioned_started
+                    conditioned_retry_seconds += elapsed
+                    attempt.update(seconds=elapsed, error=str(error), solver_returned=False)
+                    conditioned_retry_attempts.append(attempt)
+                    if self.qp_observer is not None:
+                        self.qp_observer("conditioned_retry_result", dict(sequence_index=sequence_index, **attempt))
+                    if str(error) != "OSQP failed: maximum iterations reached" or index == 1:
+                        raise
+                else:
+                    elapsed = time.perf_counter() - conditioned_started
+                    conditioned_retry_seconds += elapsed
+                    attempt.update(seconds=elapsed, error=None, solver_returned=True,
+                        status=value.status, iterations=value.iterations)
+                    conditioned_retry_attempts.append(attempt)
+                    if self.qp_observer is not None:
+                        self.qp_observer("conditioned_retry_result", dict(sequence_index=sequence_index, **attempt))
+                    return value
+
         try:
             solution = self.solver.solve(problem)
+            self._primary_solver_fresh = not self.solver.warm_start
         except RuntimeError as warm_error:
-            if not can_retry:
-                raise
-            solver_attempts = 2
             warm_solver_failure = str(warm_error)
-            # Both solvers use the same immutable QP, tolerances and iteration
-            # cap. Only the explicit retry algorithm settings can differ.
-            # The retry has no cached vector. A separate fresh instance for the
-            # next tick also prevents reuse of the suspect history after retry,
-            # including when the cold solve or subsequent validation fails.
-            cold_solver = QpSolver.from_config(
-                replace(self.solver_config, osqp_warm_start=False, osqp_polish=self.cold_retry_polish),
-                rho=self.cold_retry_rho, row_scaling=self.cold_retry_row_scaling)
-            self.solver = QpSolver.from_config(self.solver_config, rho=self.solver_rho,
-                                                    row_scaling=self.solver_row_scaling)
-            cold_started = time.perf_counter()
-            solution = cold_solver.solve(problem)
-            cold_retry_seconds = time.perf_counter() - cold_started
-        solved = time.perf_counter()
-        az = a @ solution.U
-        violation = float(max(0.0, np.max(lo - az), np.max(az - hi)))
-        if not np.all(np.isfinite(solution.U)) or violation > self.constraint_tolerance:
-            raise RuntimeError(f"experimental MPC postsolve bound/equality residual {violation:.6g}")
-        controls = (solution.U[state_count:] + href).reshape(nstage, 2)
-        predicted = solution.U[:state_count].reshape(nstage + 1, nx) + xr
-        rollout = [x.copy()]
-        for k, command in enumerate(controls):
-            next_x, _, _, _ = linearized_rk4(rollout[-1], command, cfg, speed_tau=self.speed_tau, speed_bias=self.speed_bias, residual_model=self.residual_model,
-                physical_speed=None if physical_profile is None else float(physical_profile[k]))
-            rollout.append(next_x)
-        rollout = np.asarray(rollout)
-        if (self.maximum_articulation is not None
-                and np.max(np.abs(rollout[:, 3])) > self.maximum_articulation + self.constraint_tolerance):
-            raise RuntimeError("experimental MPC nonlinear rollout exceeds articulation bound")
+            iteration_limit = "OSQP failed: maximum iterations reached"
+            known_cold_retry = (primary_was_cold and self.solver.warm_start
+                and self.cold_retry_on_solver_failure and self.solver_rho == 10.0
+                and self.cold_retry_rho == 10.0 and warm_solver_failure == iteration_limit
+                and self.solver.polish == self.cold_retry_polish
+                and self.solver.row_scaling == self.cold_retry_row_scaling)
+            if known_cold_retry:
+                # The primary is already a cold rho=10 solve (including the
+                # fresh primary retained after an accepted cold failover).
+                # Do not repeat that identical initialization before rho=100.
+                solver_attempts = 2
+                solution = conditioned_solve("known_cold_primary")
+            else:
+                if not can_retry:
+                    raise
+                solver_attempts, cold_retry_used = 2, True
+                # Discard suspect warm history, independently of retry
+                # eligibility on the following validated control tick.
+                cold_solver = QpSolver.from_config(
+                    replace(self.solver_config, osqp_warm_start=False, osqp_polish=self.cold_retry_polish),
+                    rho=self.cold_retry_rho, row_scaling=self.cold_retry_row_scaling)
+                self.solver = QpSolver.from_config(self.solver_config, rho=self.solver_rho,
+                                                        row_scaling=self.solver_row_scaling)
+                self._primary_solver_fresh = True
+                cold_started = time.perf_counter()
+                try:
+                    solution = cold_solver.solve(problem)
+                except RuntimeError as cold_error:
+                    cold_retry_seconds = time.perf_counter() - cold_started
+                    cold_solver_failure = str(cold_error)
+                    if (warm_solver_failure != iteration_limit or cold_solver_failure != iteration_limit
+                            or self.cold_retry_rho != 10.0):
+                        raise
+                    solver_attempts = 3
+                    solution = conditioned_solve("warm_and_cold_exhausted")
+                else:
+                    cold_retry_seconds = time.perf_counter() - cold_started
+        solver_seconds = time.perf_counter() - assembled
+        # A solved linearized QP is a candidate, not a physical certificate.
+        # Keep the original objective/error coordinates throughout correction;
+        # only the dynamics linearization and numerical interior change.
+        base_a, base_lo, base_hi = a, lo.copy(), hi.copy()
+        equation_count = (nstage + 1) * nx
+        gamma_start = equation_count + 2 * input_count
+        corrections, candidates, inward = 0, [], 0.0
+        maximum_corrections = 3
+        linearization_offsets, linearization_defects = affine_offsets, defects
+
+        def applied(command):
+            value = np.asarray(self.applied_first_step(x[:4].copy(), command.copy(), cfg.Ts), dtype=float)
+            if value.shape != (4,) or not np.all(np.isfinite(value)):
+                raise ValueError("applied_first_step must return finite state[4]")
+            return value.copy()
+
+        while True:
+            az = a @ solution.U
+            violation = float(max(0.0, np.max(lo - az), np.max(az - hi)))
+            if not np.all(np.isfinite(solution.U)) or violation > self.constraint_tolerance:
+                if self.qp_observer is not None:
+                    self.qp_observer("rejected", dict(sequence_index=sequence_index,
+                        correction_index=corrections, reason="postsolve_residual", residual=violation))
+                raise RuntimeError(f"experimental MPC postsolve bound/equality residual {violation:.6g}")
+            controls = (solution.U[state_count:] + href).reshape(nstage, 2)
+            predicted = solution.U[:state_count].reshape(nstage + 1, nx) + xr
+            rollout = [x.copy()]
+            for k, command in enumerate(controls):
+                next_x, _, _, _ = linearized_rk4(rollout[-1], command, cfg,
+                    speed_tau=self.speed_tau, speed_bias=self.speed_bias, residual_model=self.residual_model,
+                    physical_speed=None if physical_profile is None else float(physical_profile[k]))
+                rollout.append(next_x)
+            rollout = np.asarray(rollout)
+            if not np.all(np.isfinite(rollout)):
+                raise RuntimeError("experimental MPC nonlinear rollout is nonfinite")
+            applied_state = applied(controls[0]) if self.applied_first_step is not None else None
+            nonlinear_max = float(np.max(np.abs(rollout[:, 3])))
+            applied_max = 0.0 if applied_state is None else abs(float(applied_state[3]))
+            unsafe = (self.maximum_articulation is not None
+                and max(nonlinear_max, applied_max) > self.maximum_articulation)
+            candidate = dict(correction_index=corrections, max_constraint_residual=violation,
+                maximum_nonlinear_articulation=nonlinear_max, applied_first_step_articulation=(
+                    None if applied_state is None else float(applied_state[3])),
+                numerical_inward_allowance=inward, accepted=not unsafe)
+            candidates.append(candidate)
+            if self.qp_observer is not None:
+                self.qp_observer("candidate", dict(sequence_index=sequence_index, **candidate,
+                    solution=replace(solution, U=solution.U.copy()),
+                    controls=controls.copy(), predicted_states=predicted.copy(),
+                    nonlinear_rollout=rollout.copy(), applied_first_step=(
+                        None if applied_state is None else applied_state.copy())))
+            if not unsafe:
+                break
+            if corrections == maximum_corrections or abs(x[3]) > self.maximum_articulation:
+                if self.qp_observer is not None:
+                    self.qp_observer("rejected", dict(sequence_index=sequence_index,
+                        reason="nonlinear_articulation", candidates=[dict(item) for item in candidates]))
+                raise RuntimeError("experimental MPC nonlinear rollout/applied first step exceeds articulation bound; "
+                    "bounded feasibility correction exhausted")
+            # Numerical headroom is derived from the existing residual contract
+            # and observed nonlinear excess, never added to the physical limit.
+            roundoff = 64 * np.finfo(float).eps * max(1.0, self.maximum_articulation)
+            inward = max(inward, self.constraint_tolerance, violation, roundoff)
+            if corrections:
+                inward += max(nonlinear_max, applied_max) - self.maximum_articulation
+            eq = sp.lil_matrix((equation_count, size))
+            rhs = np.zeros(equation_count)
+            eq[:nx, :nx] = np.eye(nx)
+            rhs[:nx] = x - xr[0]
+            linearization_offsets, linearization_defects = [], []
+            for k in range(nstage):
+                _, ad, bd, offset = linearized_rk4(rollout[k], controls[k], cfg,
+                    speed_tau=self.speed_tau, speed_bias=self.speed_bias, residual_model=self.residual_model,
+                    physical_speed=None if physical_profile is None else float(physical_profile[k]))
+                row = slice((k + 1) * nx, (k + 2) * nx)
+                eq[row, k * nx:(k + 1) * nx] = -ad
+                eq[row, (k + 1) * nx:(k + 2) * nx] = np.eye(nx)
+                eq[row, state_count + 2 * k:state_count + 2 * k + 2] = -bd
+                rhs[row] = ad @ xr[k] + bd @ ur[k] + offset - xr[k + 1]
+                linearization_offsets.append(offset)
+                linearization_defects.append(rhs[row].copy())
+            a = sp.vstack([eq.tocsc(), base_a[equation_count:]], format="csc")
+            lo = np.r_[rhs, base_lo[equation_count:]]
+            hi = np.r_[rhs, base_hi[equation_count:]]
+            # The measured stage zero is fixed, and may be exactly on the bound.
+            lo[gamma_start + 1:gamma_start + nstage + 1] += inward
+            hi[gamma_start + 1:gamma_start + nstage + 1] -= inward
+            if self.applied_first_step is not None:
+                gradient = np.empty(2)
+                for index in range(2):
+                    perturb = np.zeros(2)
+                    perturb[index] = np.cbrt(np.finfo(float).eps) * max(1.0, abs(controls[0, index]))
+                    gradient[index] = (applied(controls[0] + perturb)[3]
+                        - applied(controls[0] - perturb)[3]) / (2 * perturb[index])
+                row = sp.lil_matrix((1, size))
+                row[0, state_count:state_count + 2] = gradient
+                offset = float(applied_state[3] + gradient @ (ur[0] - controls[0]))
+                a = sp.vstack([a, row.tocsc()], format="csc")
+                lo = np.r_[lo, -self.maximum_articulation + inward - offset]
+                hi = np.r_[hi, self.maximum_articulation - inward - offset]
+            problem = replace(problem, A=a, lower=lo, upper=hi)
+            corrections += 1
+            if self.qp_observer is not None:
+                snapshot = replace(problem, H=problem.H.copy(), f=problem.f.copy(), A=a.copy(),
+                    lower=lo.copy(), upper=hi.copy(), rate_operator=t.copy(), rate_offset=prev_offset.copy())
+                self.qp_observer("correction", dict(sequence_index=sequence_index,
+                    correction_index=corrections, numerical_inward_allowance=inward,
+                    problem=snapshot, linearization_states=rollout.copy(),
+                    linearization_controls=controls.copy(), reference_positions=xr.copy(),
+                    reference_controls=ur.copy()))
+            # This is the same controller/solver and unchanged objective, not a
+            # fallback controller. A failed correction yields no command.
+            correction_started = time.perf_counter()
+            try:
+                solution = self.solver.solve(problem)
+                self._primary_solver_fresh = not self.solver.warm_start
+            except RuntimeError as error:
+                if self.qp_observer is not None:
+                    self.qp_observer("rejected", dict(sequence_index=sequence_index,
+                        reason="correction_solver_failure", correction_index=corrections,
+                        error=str(error), candidates=[dict(item) for item in candidates]))
+                raise
+            solver_seconds += time.perf_counter() - correction_started
+            solver_attempts += 1
         validator = stage_reference.get("nonlinear_state_validator")
         if validator is not None:
             if not callable(validator):
@@ -489,7 +675,15 @@ class ExperimentalKinematicMpc:
                  "solver_objective": solution.objective, "u_plan": controls.T,
                  "predicted_states": predicted, "nonlinear_rollout": rollout,
                  "affine_offsets": np.asarray(affine_offsets), "reference_defects": np.asarray(defects),
+                 "initial_reference_affine_offsets": np.asarray(affine_offsets),
+                 "initial_reference_defects": np.asarray(defects),
+                 "linearization_affine_offsets": np.asarray(linearization_offsets),
+                 "linearization_reference_defects": np.asarray(linearization_defects),
+                 "prediction_linearization": "candidate_rollout" if corrections else "original_reference",
                  "max_constraint_residual": violation, "weight_mode": mode,
+                 "feasibility_corrections": corrections, "feasibility_candidates": candidates,
+                 "maximum_feasibility_corrections": maximum_corrections,
+                 "applied_first_step": applied_state,
                  "speed_tau": self.speed_tau, "speed_bias": self.speed_bias,
                  "terminal_cost": terminal_debug,
                  "physical_speed_profile": None if physical_profile is None else physical_profile.copy(),
@@ -504,14 +698,24 @@ class ExperimentalKinematicMpc:
                  "solver_eps_rel": self.solver_config.osqp_eps_rel,
                  "solver_rho": self.solver_rho,
                  "solver_row_scaling": self.solver_row_scaling,
-                 "cold_retry_row_scaling": self.cold_retry_row_scaling if solver_attempts == 2 else None,
+                 "cold_retry_row_scaling": self.cold_retry_row_scaling if cold_retry_used else None,
                  "solver_polish": self.solver_config.osqp_polish,
-                 "cold_retry_rho": self.cold_retry_rho if solver_attempts == 2 else None,
-                 "cold_retry_polish": self.cold_retry_polish if solver_attempts == 2 else None,
+                 "cold_retry_rho": self.cold_retry_rho if cold_retry_used else None,
+                 "cold_retry_polish": self.cold_retry_polish if cold_retry_used else None,
                  "residual_model_active": self.residual_model is not None,
-                 "assembly_seconds": assembled - started, "solver_call_seconds": solved - assembled,
-                 "solver_attempts": solver_attempts, "cold_retry": solver_attempts == 2,
+                 "assembly_seconds": assembled - started, "solver_call_seconds": solver_seconds,
+                 "solver_attempts": solver_attempts, "cold_retry": cold_retry_used,
                  "warm_solver_failure": warm_solver_failure, "cold_retry_seconds": cold_retry_seconds,
+                 "conditioned_retry": conditioned_retry,
+                 "conditioned_retry_origin": conditioned_retry_origin,
+                 "primary_solver_was_cold": primary_was_cold,
+                 "conditioned_retry_rho": conditioned_retry_rho,
+                 "conditioned_retry_attempts": conditioned_retry_attempts,
+                 "maximum_conditioned_retry_attempts": 2,
+                 "maximum_solver_attempts": 7,  # primary+cold+two conditioned+three corrections
+                 "conditioned_retry_maximum_iterations": self.solver_config.osqp_max_iter if conditioned_retry else None,
+                 "conditioned_retry_seconds": conditioned_retry_seconds,
+                 "cold_solver_failure": cold_solver_failure,
                  "controller_seconds": time.perf_counter() - started,
                  "formulation": ("braking_speed_preview_lateral_mpc" if physical_profile is not None and physical_speed_kind == "braking_interval_average" else
                      "learned_speed_preview_lateral_mpc" if physical_profile is not None else
@@ -519,6 +723,6 @@ class ExperimentalKinematicMpc:
         if self.qp_observer is not None:
             self.qp_observer("solved", dict(sequence_index=sequence_index,
                 solution=replace(solution, U=solution.U.copy()),
-                solver_attempts=solver_attempts, cold_retry=solver_attempts == 2))
+                solver_attempts=solver_attempts, cold_retry=cold_retry_used))
         return ControllerOutput(ControllerCommand(float(controls[0, 0]), float(controls[0, 1])),
                                 debug, int(stage_reference.get("search_start_idx", 0)))

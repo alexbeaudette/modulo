@@ -9,7 +9,7 @@ subpackage and stack integration in `node.py`.
 |---|---|---|
 | `thesis_lqr` | `core.lqr.ArticulatedLQRController` | Two-input moving-frame ZOH/DARE LQR, planned articulation and physical steering, tracking-dependent reference governor |
 | `thesis_baseline_mpc` | `core.mpc.ErrorStateV1MpcController` | Original weights, controller-generated articulation reference, adaptive speed |
-| `thesis_new_mpc` | `core.mpc.ExperimentalKinematicMpc` | Nominal stagewise RK4 MPC, planned articulation, lateral multiplier 2, adaptive speed disabled |
+| `thesis_new_mpc` | `core.mpc.ExperimentalKinematicMpc` | Stagewise RK4 MPC with bounded nonlinear feasibility correction, planned articulation, lateral multiplier 2, adaptive speed disabled |
 
 The local cores use NumPy, SciPy and OSQP. They can be imported and
 called directly from Python independently of ROS. Their source provenance is
@@ -125,3 +125,34 @@ from the numerical run. The local controller package was also built and
 installed in a separate environment, where all three cores computed commands
 with ROS and external thesis-controller imports blocked. Source records retain
 raw hashes and LF-normalized hashes for Windows/Linux checkout consistency.
+
+## Current simulator synchronization, 24 November 2026
+
+All three controller cores were compared against the packages actually imported
+by the simulator's preferred `.venv-mpc-feasibility-20261123` environment.
+LQR and original MPC already matched. Stagewise MPC was refreshed from
+`FourStateMPC_Experimental_20261111/src/four_state_mpc/experimental_mpc.py`.
+It now checks the nonlinear articulation bound strictly, permits at most three
+feasibility corrections with the original objective, and uses bounded
+conditioned OSQP retries on iteration-limit failures. Updated source paths and
+hashes are recorded in `core/ORIGIN.json`; both package version strings remain
+`0.1.0`, so source hashes establish the implementation version.
+
+The earlier campaign profiles and the robot's measured geometry, tuning,
+actuator limits, articulation guard and stop/gear policy remain in force.
+The documented projection and condensed-matrix performance changes remain local
+variants, covered by numerical parity checks. When comparison packages are
+installed, source drift now fails the parity gate instead of skipping it.
+
+The core also exposes the current optional `applied_first_step` callback. The
+simulator supplies its own Euler plant adapter; the robot adapter does not
+supply that simulator-specific callback. Robot execution therefore checks the
+core's RK4 prediction, without claiming certification of measured actuator
+response or the follower's subsequent command limiting.
+
+The synchronization gate passed 62 tests with no skips: local source integrity,
+cross-package QP/command and LQR parity, adapter/stop/history checks, standalone
+operation, strict near-limit feasibility and bounded retry regressions. Tests
+used an isolated Python environment with source-identical simulation comparison
+packages. OSQP emitted existing deprecation warnings. Linux ROS launch, physical
+robot execution and hardware computation deadlines were not validated here.
