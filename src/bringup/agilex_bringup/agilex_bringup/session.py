@@ -38,6 +38,8 @@ RECORD_TOPICS = (
     "/vehicle/status/control_mode", "/vehicle/trailer_state", "/sensing/imu/imu_data",
     "/sensing/lidar/timing", "/hitch/calibration_status", "/hitch_angle_raw", "/hitch_angle_kalman",
     "/perception/obstacle_points", "/safety/collision_stop/map", "/safety/collision_stop/lidar",
+    "/safety/pedestrian/decision", "/safety/pedestrian/planner", "/safety/pedestrian/planner_status",
+    "/safety/pedestrian/observations", "/safety/pedestrian/configuration",
     "/initialpose", "/planning/mission_planning/goal",
     "/planning/planner/trajectory", "/planning/planner/trailer_path", "/planner/status",
     "/planning/hybrid_astar/trajectory", "/planning/hybrid_astar/path", "/planning/hybrid_astar/status",

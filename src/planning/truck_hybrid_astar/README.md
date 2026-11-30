@@ -59,6 +59,42 @@ angle = atan(wheelbase * curvature)), `velocity` (**signed**, negative = reverse
   the node replans from where the truck stands (at most `max_replans` per goal), also
   when it has been stopped short of a segment end for `stall_replan_s`.
 
+### Optional pedestrian supervisor
+
+Coordinated bringup can set `pedestrian_safety_enabled: true`. The planner then
+requires `/safety/pedestrian/planner` (`std_msgs/Float64MultiArray`, reliable,
+volatile), with a receipt heartbeat no older than 0.3 s on its steady clock.
+The packet is `[1, hold, generation, xmin, ymin, xmax, ymax, ...]`: version 1,
+Boolean hold encoded as 0/1, an exact nonnegative integer generation, then
+conservative map-frame obstacle boxes. Every packet is a complete obstacle
+snapshot supplied by the supervisor, including any unresolved retained bounds.
+Malformed/stale packets hold execution transitions rather than refreshing health.
+
+A hold retains the goal and reference, suppresses stall/goal-miss recovery and
+segment handoffs, and resets the stall timer on release. Fresh held packets
+still allow initial planning so the supervisor can assess the candidate route.
+Advancing the generation while held requests one detour after fresh odometry
+confirms measured rest. The static map is copied, all touched obstacle cells are
+added, and parking-space semantics remain intact. Planning still targets the
+original rear-axle goal. A detour must additionally pass dense replay with the
+configured full collision margin. Failed detours retain the previous reference
+and hold; repeated packets cannot start another attempt at the same generation.
+The supervisor owns bounded retry delays and the motion envelope.
+
+`/safety/pedestrian/planner_status` (`std_msgs/String`, latched) reports JSON
+with schema `agilex.pedestrian_planner.v1`, `generation`, `state` (`accepted` or
+`failed`) and `reason`. Acceptance follows reference publication and never
+releases the hold. The supervisor must check the replacement against current
+observations before permitting movement. This planner input does not directly
+stop a controller or chassis; use the coordinated controller/command guards.
+
+The ROS-free `truck_pedestrian_gate_test` is built under `BUILD_TESTING` and run
+by CTest. It checks malformed/stale packets, occupancy union and an actual
+detour with full-margin replay. Without ROS, compile its source with
+`src/core/grid_map.cpp`, `src/core/reeds_shepp.cpp` and `src/core/planner.cpp`.
+Set `TRUCK_PEDESTRIAN_TEST_BINARY` to that executable to run
+`tests/test_truck_pedestrian_planner.py` from the stack root.
+
 **What the controller should do:** track the rear-axle path with the signed speed,
 stop at the end of each message, and **turn the wheels to the next segment's first
 `steering` before moving off**. The plan's arcs switch curvature instantly. In the
@@ -74,7 +110,8 @@ closed-loop tests, pre-steering at stops brought the worst tracking error from
 - **map_server `.yaml` + `.pgm`**: free below `free_thresh`, everything else (incl.
   unknown) occupied.
 - **`nav_msgs/OccupancyGrid`** on `map_topic`: occupied at or above
-  `occupied_threshold`; unknown follows `unknown_is_occupied`.
+  `occupied_threshold`; unknown follows `unknown_is_occupied`. Rotated origins
+  are rejected, since this planner's grid is axis aligned.
 
 ## How it plans (short version)
 
@@ -116,6 +153,8 @@ wheelbase and 1.10 x 0.74 m truck body (0.15 m rear overhang).
   in a planner parameter override to disable the reduced-margin tier.
 - Not run on the robot. Tested offline and in ROS with `agilex_sim`
   (`tests/control/truck_mpc/test_ros_chain.py` runs planner -> `truck_mpc` -> sim).
-- Static maps only: no replanning around moving obstacles.
+- The optional supervisor supplies conservative live boxes for stopped detours;
+  motion prediction, clearance qualification and release remain its responsibility.
+  The live ROS/robot pedestrian chain requires target-machine qualification.
 - Built and tested on ROS 2 Humble (Jetson); written against APIs that are unchanged
   in Lyrical (modern CMake targets, `rosidl_get_typesupport_target`, rclcpp parameters/QoS).

@@ -1,5 +1,14 @@
 # Live obstacles and pedestrian yielding
 
+**Runtime update, 30 November 2026:** the first opt-in Truck Hybrid A* + Truck
+MPC integration is now implemented, including onboard-cloud person extents,
+stopped detours and explicit operator clearance. See
+[current setup, behavior and validation limits](PEDESTRIAN_RUNTIME.md).
+The foundation description and original handoff below record the source
+contracts and requirements that motivated it; statements below saying it is
+offline/not connected describe the earlier foundation stage. Trailer runtime,
+qualified automatic clearance and target ROS/hardware validation remain open.
+
 The `main` branch contains a sensor-independent Python foundation for live
 occupancy and pedestrian yielding in `agilex_bringup`. It can be exercised
 offline while the external sensor interface is being prepared. It is not

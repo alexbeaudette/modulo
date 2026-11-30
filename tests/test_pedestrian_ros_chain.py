@@ -1,0 +1,240 @@
+"""Target ROS gate: local HTTP -> supervisor -> native planner/MPC -> simulator.
+
+No CAN, sensor driver, session process or physical robot is started. The policy
+numbers below are synthetic test settings, not a qualified Hunter profile.
+"""
+# Optional ROS dependencies must be checked before their imports.
+# ruff: noqa: E402
+from contextlib import contextmanager
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import numpy as np
+import pytest
+
+rclpy = pytest.importorskip("rclpy", reason="target ROS installation is required")
+pytest.importorskip("truck_hybrid_astar.msg", reason="build the local ROS interfaces first")
+
+from ament_index_python.packages import get_package_prefix
+from agilex_msgs.msg import Control
+from agilex_bringup.pedestrian_node import create_node_class
+from agilex_sim.sim_node import SimNode
+from geometry_msgs.msg import PoseStamped
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool, String
+from std_srvs.srv import Trigger
+from truck_mpc.node import TruckMpcNode
+
+
+@contextmanager
+def lab_source():
+    """The existing nonce/session/sequence node 3 protocol on localhost only."""
+    state = {"people": [], "sequence": 0, "connected": True}
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            nonce = parse_qs(urlsplit(self.path).query)["request_id"][0]
+            with lock:
+                state["sequence"] += 1
+                people = list(state["people"])
+                connected, sequence = state["connected"], state["sequence"]
+            if not connected:
+                self.send_error(503, "synthetic source disconnect")
+                return
+            body = json.dumps(dict(schema="agilex.human_presence.v1", request_id=nonce,
+                source="node3", session_id="ros-test-session", sequence=sequence,
+                scope="full_scene", frame_id="ground_aligned_3", human_present=bool(people),
+                pedestrians=[dict(x=x, y=y) for x, y in people], pedestrian_count=len(people),
+                batch_age_s=0., source_age_s=0., source_stamp_s=time.monotonic(),
+                acquisition_age_s=None, coverage_verified=False)).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=lambda: server.serve_forever(poll_interval=.01), daemon=True)
+    worker.start()
+
+    def update(**values):
+        with lock:
+            state.update(values)
+
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/human-presence", update
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=1.)
+
+
+def experiment_files(tmp_path, source_url):
+    # The native planner and runtime hash the same synthetic map, in map metres.
+    map_file = tmp_path / "lanelet2_map.osm"
+    nodes = "".join(f'<node id="{i}"><tag k="local_x" v="{x}"/>'
+                    f'<tag k="local_y" v="{y}"/></node>'
+                    for i, (x, y) in enumerate(((-6, -4), (6, -4), (6, 4), (-6, 4)), 1))
+    map_file.write_text('<osm version="0.6">'+nodes+
+        '<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/>'
+        '<nd ref="1"/><tag k="type" v="parking_lot"/></way></osm>')
+    alignment = tmp_path / "alignment.json"
+    alignment.write_text(json.dumps(dict(schema="agilex.pedestrian_alignment.v1",
+        target_frame="map", map_name="synthetic_ros", source_frame="ground_aligned_3",
+        x=0., y=0., yaw=0., rmse_m=0., max_error_m=.01,
+        physical_validation="verified")))  # synthetic registration, never hardware provenance
+    configuration = tmp_path / "pedestrian.json"
+    configuration.write_text(json.dumps(dict(schema="agilex.pedestrian_runtime.v1",
+        map_id="synthetic_ros", deployment="simulation",
+        map_sha256=hashlib.sha256(map_file.read_bytes()).hexdigest(),
+        alignment_path=str(alignment), alignment_sha256=hashlib.sha256(alignment.read_bytes()).hexdigest(),
+        source_url=source_url,
+        policy=dict(max_deceleration_mps2=.5, reaction_time_s=.1, stopping_margin_m=.15,
+            clear_hold_s=.15, stopped_speed_mps=.02, forecast_horizon_s=2.,
+            tracking_margin_m=.03, fallback_radius_m=.2, position_uncertainty_m=.02,
+            person_speed_bound_mps=.1, acquisition_age_bound_s=.1, approach_fraction=.5,
+            replan_delay_s=2., replan_cooldown_s=2., replan_timeout_s=5., max_replans=0),
+        cloud=dict(association_radius_m=.6, padding_m=.05, minimum_points=2,
+                   min_z_m=.2, max_z_m=2., max_age_s=.3))))
+    return map_file, configuration
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction):
+    """A held path survives a stall interval and an empty, unqualified source."""
+    executable = Path(get_package_prefix("truck_hybrid_astar")) / "lib/truck_hybrid_astar/truck_hybrid_astar_node"
+    if not executable.is_file():
+        pytest.skip("build the native truck planner before running the ROS gate")
+    with lab_source() as (source_url, update_source):
+        map_file, configuration = experiment_files(tmp_path, source_url)
+        rclpy.init(args=["--ros-args", "-p", "agilex_sim:trailer_enabled:=false",
+            "-p", f"pedestrian_supervisor:configuration_file:={configuration}",
+            "-p", "pedestrian_supervisor:map_id:=synthetic_ros",
+            "-p", f"pedestrian_supervisor:map_file:={map_file}"])
+        executor = SingleThreadedExecutor()
+        nodes = []
+        supervisor = process = None
+        with (tmp_path / "native_planner.log").open("w+") as planner_log:
+            try:
+                process = subprocess.Popen([str(executable), "--ros-args", "-p", f"map_file:={map_file}",
+                    "-p", "pedestrian_safety_enabled:=true", "-p", "stall_replan_s:=0.6"],
+                    stdout=planner_log, stderr=subprocess.STDOUT)
+                model = SimNode()
+                nodes.append(model)
+                controller = TruckMpcNode(parameter_overrides=[
+                    Parameter("reference_format", value="hybrid_astar"),
+                    Parameter("reference_trajectory_topic", value="/planning/hybrid_astar/trajectory"),
+                    Parameter("pedestrian_safety_enabled", value=True)])
+                nodes.append(controller)
+                supervisor = create_node_class()()
+                nodes.append(supervisor)
+                harness = Node("synthetic_session_for_pedestrian_test")
+                nodes.append(harness)
+                for node in nodes:
+                    executor.add_node(node)
+                latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+                inhibit_pub = harness.create_publisher(Bool, "/vehicle/auto_inhibit", latched)
+                harness.create_timer(.05, lambda: inhibit_pub.publish(Bool(data=False)))
+                goal_pub = harness.create_publisher(PoseStamped, "/planning/mission_planning/goal", 1)
+                release_client = harness.create_client(Trigger, "/safety/pedestrian/release")
+                commands, statuses = [], []
+                harness.create_subscription(Control, "/control/command/control_cmd",
+                    lambda msg: commands.append(float(msg.longitudinal.velocity)), 10)
+                harness.create_subscription(String, "/planning/hybrid_astar/status",
+                    lambda msg: statuses.append(msg.data), latched)
+
+                def spin_until(predicate, timeout=5.):
+                    deadline = time.monotonic()+timeout
+                    while not predicate() and time.monotonic() < deadline:
+                        executor.spin_once(timeout_sec=.01)
+                        assert process.poll() is None, "native planner exited; inspect native_planner.log"
+                    assert predicate(), f"timed out; last decision={supervisor.last_report}; status={statuses[-3:]}"
+
+                def spin_for(seconds):
+                    deadline = time.monotonic()+seconds
+                    while time.monotonic() < deadline:
+                        executor.spin_once(timeout_sec=.01)
+                        assert process.poll() is None
+
+                def release():
+                    spin_until(lambda: release_client.service_is_ready())
+                    future = release_client.call_async(Trigger.Request())
+                    spin_until(future.done)
+                    assert future.result().success, future.result().message
+
+                spin_until(lambda: goal_pub.get_subscription_count() >= 2)
+                goal = PoseStamped()
+                goal.header.frame_id = "map"
+                goal.header.stamp = harness.get_clock().now().to_msg()
+                goal.pose.position.x = direction*3.
+                goal.pose.orientation.w = 1.
+                goal_pub.publish(goal)
+                spin_until(lambda: bool(supervisor.runtime.route) and supervisor.source.snapshot().fresh,
+                           timeout=8.)
+                assert model.model._speed_target == 0.  # startup operator gate reaches the actuator model
+                release()
+                spin_until(lambda: direction*model.model.state.x > .2 and
+                           direction*model.model.state.velocity > .08, timeout=8.)
+                retained_reference = controller.follower.path.copy()
+                update_source(people=[(model.model.state.x+direction*1.4, 0.)])
+                spin_until(lambda: supervisor.last_report is not None and
+                           supervisor.last_report["stop_requested"] and
+                           abs(model.model.state.velocity) <= .02 and model.model._speed_target == 0.,
+                           timeout=9.)
+                held_x, held_station = model.model.state.x, controller.follower.station
+                command_start = len(commands)
+                spin_for(1.5)  # exceeds native stall_replan_s=0.6 while intentionally yielded
+                assert commands[command_start:] and all(v == 0. for v in commands[command_start:])
+                assert model.model.state.x == pytest.approx(held_x, abs=.01)
+                assert controller.follower.station == held_station
+                assert not any("stalled" in status for status in statuses)
+                assert supervisor.runtime.generation == 0
+                np.testing.assert_array_equal(controller.follower.path, retained_reference)
+
+                update_source(people=[])
+                spin_until(lambda: supervisor.source.snapshot().fresh and not supervisor.source.snapshot().xy)
+                spin_for(.7)
+                assert model.model._speed_target == 0.
+                assert model.model.state.x == pytest.approx(held_x, abs=.01)
+                assert supervisor.last_report["operator_release_required"]
+                release()
+                spin_until(lambda: direction*(model.model.state.x-held_x) > .1 and
+                           direction*model.model.state.velocity > .08, timeout=6.)
+                np.testing.assert_array_equal(controller.follower.path, retained_reference)
+                assert not any("stalled" in status for status in statuses)
+
+                # Losing the actual HTTP source stops the applied simulated target.
+                update_source(connected=False)
+                spin_until(lambda: not supervisor.source.snapshot().fresh and
+                           abs(model.model.state.velocity) <= .02 and model.model._speed_target == 0.)
+                update_source(connected=True)
+                spin_until(lambda: supervisor.source.snapshot().fresh)
+                spin_for(.5)
+                assert model.model._speed_target == 0., "source recovery must not restart motion"
+                assert supervisor.last_report["operator_release_required"]
+            finally:
+                if supervisor is not None:
+                    supervisor.source.close()
+                executor.shutdown()
+                for node in nodes:
+                    node.destroy_node()
+                if process is not None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5.)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=2.)
+                rclpy.shutdown()

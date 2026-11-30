@@ -47,7 +47,7 @@ PLANNER_STATUS = ("/planner/status", "/planning/hybrid_astar/status")
 # Nodes of a session this manager did not start (another GUI or ./launch_terminals.sh).
 FOREIGN_NODES = {"hunter_can", "agilex_sim", "planner", "localization", "truck_mpc",
                  "truck_trailer_mpc", "truck_lqr", "truck_trailer_lqr", "thesis_lqr",
-                 "thesis_baseline_mpc", "thesis_new_mpc", "agilex_viz"}
+                 "thesis_baseline_mpc", "thesis_new_mpc", "agilex_viz", "pedestrian_supervisor"}
 
 
 class SessionManager(Node):

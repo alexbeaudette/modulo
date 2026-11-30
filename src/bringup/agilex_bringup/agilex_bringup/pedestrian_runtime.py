@@ -1,0 +1,354 @@
+"""Truck pedestrian execution policy, independent of ROS and the GUI.
+
+The current lab source cannot certify clear space. An operator must explicitly
+release each stop. Empty arrays never erase retained obstacle enclosures.
+Geometry comes from the active planner; no thesis/CarSim dimensions live here.
+"""
+from dataclasses import asdict, dataclass, replace
+import math
+
+from .obstacle_layer import Bounds, finite
+from .yield_supervisor import YieldConfig, YieldSupervisor
+
+
+@dataclass(frozen=True)
+class PedestrianConfig:
+    max_deceleration_mps2: float
+    reaction_time_s: float
+    stopping_margin_m: float
+    clear_hold_s: float
+    stopped_speed_mps: float
+    forecast_horizon_s: float
+    tracking_margin_m: float
+    fallback_radius_m: float
+    position_uncertainty_m: float
+    person_speed_bound_mps: float
+    acquisition_age_bound_s: float
+    approach_fraction: float
+    replan_delay_s: float
+    replan_cooldown_s: float
+    replan_timeout_s: float
+    max_replans: int
+
+    def __post_init__(self):
+        for name, value in asdict(self).items():
+            finite(name, value, minimum=0)
+        for name in ('max_deceleration_mps2', 'clear_hold_s', 'forecast_horizon_s',
+                     'fallback_radius_m', 'acquisition_age_bound_s',
+                     'replan_cooldown_s', 'replan_timeout_s'):
+            if getattr(self, name) <= 0:
+                raise ValueError(f'{name} must be positive')
+        if not 0 < self.approach_fraction < 1:
+            raise ValueError('approach_fraction must be between zero and one')
+        if type(self.max_replans) is not int or self.max_replans < 0:
+            raise ValueError('max_replans must be a nonnegative integer')
+
+    def yield_config(self):
+        return YieldConfig(**{name: getattr(self, name) for name in YieldConfig.__dataclass_fields__})
+
+
+@dataclass(frozen=True)
+class TruckBody:
+    length: float
+    width: float
+    rear_overhang: float
+
+    def __post_init__(self):
+        for name, value in asdict(self).items():
+            finite(name, value, minimum=0)
+        if min(self.length, self.width) <= 0 or self.rear_overhang >= self.length:
+            raise ValueError('invalid active truck body')
+
+    def bounds(self, pose):
+        # Exact enclosure of the truck_hybrid_astar CollisionChecker rectangle:
+        # rear-axle origin, front=length-rear_overhang, rear=-rear_overhang,
+        # lateral=+/-width/2. This is body geometry, not vehicle propagation.
+        x, y, yaw = pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        corners = tuple((x+c*longitudinal-s*lateral, y+s*longitudinal+c*lateral)
+                        for longitudinal in (-self.rear_overhang, self.length-self.rear_overhang)
+                        for lateral in (-self.width/2, self.width/2))
+        return Bounds(min(p[0] for p in corners), min(p[1] for p in corners),
+                      max(p[0] for p in corners), max(p[1] for p in corners))
+
+    @property
+    def radius(self):
+        return math.hypot(max(self.rear_overhang, self.length-self.rear_overhang), self.width/2)
+
+
+@dataclass(frozen=True)
+class RoutePoint:
+    x: float
+    y: float
+    yaw: float
+    speed: float
+    direction: int
+
+    def __post_init__(self):
+        for name in ('x', 'y', 'yaw', 'speed'):
+            finite(name, getattr(self, name))
+        if self.direction not in (-1, 1) or self.speed*self.direction < -1e-9:
+            raise ValueError('route must carry consistent explicit signed direction')
+
+    @property
+    def pose(self):
+        return self.x, self.y, self.yaw
+
+
+def route_from_measured(route, pose, previous_index=0, *, maximum_station=math.inf):
+    """Project only forward on the retained segment; never advance a gear here."""
+    if not route:
+        return (), previous_index
+    # Project onto segments, so sparse references never point backwards to an
+    # old waypoint. Bound forward station by measured physical travel as well
+    # as the local window: nearby geometric crossings cannot skip a loop.
+    station = 0.0
+    candidates = []
+    for index, (a, b) in enumerate(zip(route, route[1:])):
+        dx, dy = b.x-a.x, b.y-a.y
+        length = math.hypot(dx, dy)
+        if previous_index <= index < previous_index+81:
+            fraction = (max(0., min(1., ((pose[0]-a.x)*dx+(pose[1]-a.y)*dy)/(length*length)))
+                        if length else 0.)
+            if station+fraction*length <= maximum_station+1e-9:
+                x, y = a.x+fraction*dx, a.y+fraction*dy
+                dyaw = math.atan2(math.sin(b.yaw-a.yaw), math.cos(b.yaw-a.yaw))
+                projected = replace(a, x=x, y=y, yaw=a.yaw+fraction*dyaw)
+                candidates.append((math.hypot(pose[0]-x, pose[1]-y), index, projected))
+        station += length
+    if candidates:
+        _, index, projected = min(candidates, key=lambda entry: (entry[0], entry[1]))
+        suffix = (projected, *route[index+1:])
+    else:
+        index, suffix = previous_index, route[previous_index:]
+    first = replace(route[index], x=pose[0], y=pose[1], yaw=pose[2])
+    return (first, *suffix), index
+
+
+def route_sweeps(route, body, margin):
+    """Reference swept enclosures with a positive allowance between samples.
+
+    Each endpoint body is expanded by translation plus radius times rotation.
+    This encloses every body under continuous linear pose interpolation, unlike
+    uninflated point footprints. Tracking error is a separately declared bound.
+    This checks a reference corridor; it does not certify physical tracking.
+    """
+    distance = 0.0
+    for a, b in zip(route, route[1:]):
+        ds = math.hypot(b.x-a.x, b.y-a.y)
+        dyaw = abs(math.atan2(math.sin(b.yaw-a.yaw), math.cos(b.yaw-a.yaw)))
+        yield distance, ds, body.bounds(a.pose).union(body.bounds(b.pose)).expanded(
+            margin+ds+body.radius*dyaw)
+        distance += ds
+    if route:
+        yield distance, 0.0, body.bounds(route[-1].pose).expanded(margin)
+
+
+def obstruction_distance(sweeps, boxes):
+    for distance, _, bounds in sweeps:
+        if any(bounds.intersects(box) for box in boxes):
+            return distance
+    return None
+
+
+def forecast_conflict(sweeps, boxes, *, measured_speed, cap, config, horizon):
+    """Check all travel reachable during reaction, slowing and cruise.
+
+    Positions have no reliable velocities. Inflate each obstacle isotropically
+    by the explicitly configured person motion bound over the whole horizon.
+    Treat all possible arrival times as occupied, including changed slow timing.
+    """
+    v = abs(measured_speed)
+    reaction = min(horizon, config.reaction_time_s)
+    elapsed = horizon-reaction
+    braking_time = max(0.0, (v-cap)/config.max_deceleration_mps2)
+    slowing = min(elapsed, braking_time)
+    reach = max(v, cap)*reaction + v*slowing - .5*config.max_deceleration_mps2*slowing**2
+    reach += max(v-config.max_deceleration_mps2*slowing, cap)*(elapsed-slowing)
+    predicted = tuple(b.expanded(config.person_speed_bound_mps*horizon) for b in boxes)
+    for distance, _, bounds in sweeps:
+        if distance > reach:
+            break
+        if any(bounds.intersects(b) for b in predicted):
+            return True
+    return False
+
+
+class PedestrianRuntime:
+    """Retains the mission, requires explicit unqualified-clear release, retries bounded detours."""
+
+    def __init__(self, config, body):
+        self.config, self.body = config, body
+        self.policy = YieldSupervisor(config.yield_config())
+        self.route = ()
+        self.index = 0
+        self.retained = ()
+        self.authorized = False
+        self.generation = 0
+        self.replans = 0
+        self.pending_since = None
+        self.last_replan = -math.inf
+        self.blocked_since = None
+        self.replan_state = 'idle'
+        self._last_now = None
+        self._last_fresh = False
+        self._last_stop_requested = True
+        self._projection_pose = None
+        self._distance_travelled = 0.0
+
+    def set_route(self, route, *, reset_authorization=True):
+        route = tuple(route)
+        if not all(isinstance(p, RoutePoint) for p in route):
+            raise ValueError('expected validated route points')
+        # A republish is not a new path and must not consume/reset progress.
+        if route != self.route:
+            self.route, self.index = route, 0
+            self._projection_pose, self._distance_travelled = None, 0.0
+            # Only the owner can identify a legitimate same-mission gear leg.
+            # Pending/failed/stale stops never inherit a preceding permission.
+            if (reset_authorization or not route or self._last_stop_requested or
+                    not self._last_fresh or self.pending_since is not None):
+                self.authorized = False
+
+    def new_goal(self):
+        self.replans = 0
+        self.pending_since = None
+        self.blocked_since = None
+        self.replan_state = 'idle'
+        self.authorized = False
+
+    def planner_result(self, generation, state):
+        if generation == self.generation and self.pending_since is not None:
+            self.pending_since = None
+            self.replan_state = state
+            self.authorized = False  # a planner return never releases a stop
+
+    def release(self, *, fresh, measured_speed, current_boxes):
+        """Explicit operator assertion of observed clear space, at measured rest.
+
+        Erases only unresolved historical detections. Present observations stay.
+        A source restart requires source.reset() separately and fresh recovery.
+        """
+        finite('release measured speed', measured_speed)
+        current_boxes = tuple(current_boxes)
+        if not all(isinstance(box, Bounds) for box in current_boxes):
+            raise ValueError('expected conservative map bounds')
+        if not fresh or abs(measured_speed) > self.config.stopped_speed_mps:
+            return False, 'fresh source and measured rest are required'
+        if self.pending_since is not None or not self.route:
+            return False, 'wait for a retained/replacement route and planning completion'
+        self.retained = current_boxes
+        self.authorized = True
+        return True, 'operator clearance accepted; route checks and clear dwell still apply'
+
+    def step(self, now, pose, measured_speed, *, fresh, boxes, enabled=True):
+        finite('clock', now, minimum=0)
+        if self._last_now is not None and now < self._last_now:
+            raise ValueError('execution clock reversed')
+        elapsed = 0.0 if self._last_now is None else now-self._last_now
+        for value in (*pose, measured_speed):
+            finite('measured state', value)
+        boxes = tuple(boxes)
+        if not all(isinstance(box, Bounds) for box in boxes):
+            raise ValueError('expected conservative map bounds')
+        self._last_now = now
+        self._last_fresh = bool(fresh)
+        c = self.config
+        # No tracking identities or qualified visibility: a missing historical
+        # person can move throughout the elapsed interval, indefinitely until
+        # an explicit operator clearance discards that unresolved occupancy.
+        self.retained = tuple(box.expanded(c.person_speed_bound_mps*elapsed) for box in self.retained)
+        if not fresh or not enabled:
+            self.authorized = False
+        if fresh:
+            # No identities/coverage: conservatively retain every observed space.
+            # Coalesce intersecting enclosures to bound memory without erasing space.
+            retained = list(self.retained)
+            for box in boxes:
+                keep = []
+                for old in retained:
+                    if box.intersects(old):
+                        box = box.union(old)
+                    else:
+                        keep.append(old)
+                retained = [*keep, box]
+            self.retained = tuple(retained)
+        if self._projection_pose is not None:
+            self._distance_travelled += math.hypot(pose[0]-self._projection_pose[0], pose[1]-self._projection_pose[1])
+        self._projection_pose = tuple(pose)
+        route, index = route_from_measured(self.route, pose, self.index,
+            maximum_station=self._distance_travelled+c.tracking_margin_m)
+        if abs(measured_speed) > c.stopped_speed_mps:
+            self.index = index
+        sweeps = tuple(route_sweeps(route, self.body, c.tracking_margin_m))
+        distance = obstruction_distance(sweeps, self.retained)
+        speed = max((abs(p.speed) for p in route), default=0.0)
+        horizon = max(c.forecast_horizon_s, c.reaction_time_s+abs(measured_speed)/c.max_deceleration_mps2)
+        nominal = forecast_conflict(sweeps, self.retained, measured_speed=measured_speed,
+                                    cap=speed, config=c, horizon=horizon)
+        # Full_sim's slowdown is allowed only after checking reduced arrival times.
+        candidate = speed*c.approach_fraction
+        slowed_conflict = forecast_conflict(sweeps, self.retained, measured_speed=measured_speed,
+                                            cap=candidate, config=c, horizon=horizon)
+        available = bool(fresh and route and self.authorized and self.pending_since is None)
+        decision = self.policy.step(now, measured_speed, speed, available=available,
+                                    obstacle_distance_m=distance,
+                                    predicted_conflict=nominal and slowed_conflict, enabled=enabled)
+        if nominal and not slowed_conflict and not decision.stop_requested:
+            decision = replace(decision, state='SLOWING', speed_limit_mps=min(candidate, decision.speed_limit_mps),
+                               reason='checked_reduced_speed_forecast')
+        # Check the actual distance-derived cap too, not only the approach cap.
+        if (not decision.stop_requested and decision.speed_limit_mps < speed
+                and forecast_conflict(sweeps, self.retained, measured_speed=measured_speed,
+                                      cap=decision.speed_limit_mps, config=c, horizon=horizon)):
+            decision = self.policy.step(now, measured_speed, speed, available=available,
+                                        obstacle_distance_m=distance, predicted_conflict=True, enabled=enabled)
+        if decision.stop_requested and (distance is not None or nominal):
+            self.authorized = False
+        blocked = fresh and bool(route) and (distance is not None or nominal)
+        if enabled and blocked and abs(measured_speed) <= c.stopped_speed_mps:
+            if self.blocked_since is None:
+                self.blocked_since = now
+        else:
+            self.blocked_since = None
+        if self.pending_since is not None and now-self.pending_since >= c.replan_timeout_s:
+            self.pending_since = None
+            self.replan_state = 'timeout'
+        if (enabled and blocked and self.blocked_since is not None
+                and now-self.blocked_since >= c.replan_delay_s
+                and now-self.last_replan >= c.replan_cooldown_s
+                and self.pending_since is None and self.replans < c.max_replans):
+            self.generation += 1
+            self.replans += 1
+            self.last_replan = self.pending_since = now
+            self.replan_state = 'requested'
+            self.authorized = False
+            decision = replace(decision, state='HOLD', speed_limit_mps=0, stop_requested=True,
+                               reason='persistent_obstacle_replan')
+        reason = decision.reason
+        if not fresh:
+            reason = 'source_unavailable'
+        elif not route:
+            reason = 'waiting_for_route'
+        elif not self.authorized and self.pending_since is None:
+            reason = 'operator_clearance_required'
+        report = dict(schema='agilex.pedestrian_decision.v1', **asdict(decision))
+        report.update(reason=reason, enabled=enabled, source_fresh=bool(fresh),
+                      qualified_clear=False, operator_release_required=not self.authorized,
+                      obstacle_distance_m=distance, nominal_conflict=nominal,
+                      slowed_conflict=slowed_conflict, forecast_horizon_s=horizon,
+                      requested_speed_mps=speed,
+                      forecast_sweeps=[dict(distance_m=distance, length_m=length,
+                          body='truck', bounds=asdict(bounds)) for distance, length, bounds in sweeps],
+                      replan_generation=self.generation, replan_state=self.replan_state,
+                      replan_attempts=self.replans, route_index=self.index,
+                      retained_boxes=[asdict(b) for b in self.retained])
+        # Suppress planner stalls and handoffs throughout slowing/clearing too.
+        hold = decision.stop_requested or decision.speed_limit_mps < speed
+        overlay = [1.0, float(hold), float(self.generation)]
+        for b in self.retained:
+            # Same conservative uncertainty/motion enclosure as execution.
+            b = b.expanded(c.person_speed_bound_mps*horizon)
+            overlay.extend((b.xmin, b.ymin, b.xmax, b.ymax))
+        self._last_stop_requested = decision.stop_requested
+        return report, overlay

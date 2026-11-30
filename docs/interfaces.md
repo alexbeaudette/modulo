@@ -172,6 +172,21 @@ remain available.
 
 ## Truck-only MPC command adapter
 
+Opt-in pedestrian control uses volatile heartbeat topics:
+`/safety/pedestrian/decision` (`std_msgs/String` JSON,
+`agilex.pedestrian_decision.v1`) and `/safety/pedestrian/planner`
+(`std_msgs/Float64MultiArray`, `[1, hold, generation, xmin, ymin, xmax, ymax, ...]`,
+map metres). Missing/malformed/stale input forces a hold in enabled consumers;
+freshness is 0.3 s on receipt, with 0.3 s DDS publisher lifespan. Planner
+generation increases request one stopped same-goal detour. String JSON
+`/safety/pedestrian/planner_status` reports generation acceptance/failure;
+neither event authorizes motion. `/safety/pedestrian/observations` and latched
+`/safety/pedestrian/configuration` retain source/geometry/configuration evidence.
+`/safety/pedestrian/release` and `/safety/pedestrian/reset_source` are Trigger
+services. The former is an explicit operator-clear assertion at fresh measured
+rest; the latter resets source continuity while retaining the hold. See
+[setup and constraints](PEDESTRIAN_RUNTIME.md).
+
 `truck_mpc` uses the same inputs as the former truck controller slot, with no
 trailer-state input. Its four-state bicycle MPC optimizes front steering and
 signed acceleration. The ROS adapter sends signed velocity and tire steering,

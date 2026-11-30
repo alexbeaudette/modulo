@@ -674,3 +674,32 @@ def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
     panel.refresh()
     assert not panel.sim_delay_row.isVisible()
     panel.close()
+
+
+def test_live_pedestrian_controls_require_fresh_runtime_and_explicit_release(app):
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    bridge.pedestrian_decision = Latest()
+    bridge.pedestrian_reply = None
+    requested = []
+    bridge.pedestrian_action = lambda **kwargs: requested.append(kwargs)
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    assert not panel.pedestrian_release.isEnabled()
+    assert "do not slow or stop" in panel.pedestrian_runtime.text()
+    bridge.pedestrian_decision.set(dict(enabled=True, state="HOLD", speed_limit_mps=0.,
+        stop_requested=True, operator_release_required=True, source_fresh=True,
+        reason="person_on_route", replan_state="idle"))
+    panel._show_presence()
+    assert "HOLD" in panel.pedestrian_runtime.text()
+    assert panel.pedestrian_release.isEnabled()
+    panel.pedestrian_release.click()
+    assert requested == [dict(reset_source=False)]
+    assert not bridge.sent and not bridge.poses
+    bridge.pedestrian_decision.at -= 1.
+    panel._show_presence()
+    assert not panel.pedestrian_release.isEnabled()
+    assert "unavailable" in panel.pedestrian_runtime_detail.text()
+    panel.close()
+    view.close()

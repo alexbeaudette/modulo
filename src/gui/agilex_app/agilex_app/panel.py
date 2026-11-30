@@ -558,6 +558,62 @@ class Panel(QtWidgets.QScrollArea):
         set_tone(note, "warn")
         note.setWordWrap(True)
         card.addWidget(note)
+        self.pedestrian_runtime = note
+        self.pedestrian_runtime_detail = QtWidgets.QLabel()
+        self.pedestrian_runtime_detail.setObjectName("muted")
+        self.pedestrian_runtime_detail.setWordWrap(True)
+        card.addWidget(self.pedestrian_runtime_detail)
+        self.pedestrian_release = QtWidgets.QPushButton("Confirm route clear / release hold")
+        self.pedestrian_release.setEnabled(False)
+        self.pedestrian_release.setToolTip(
+            "Check the entire continuing route and surroundings before confirming. "
+            "The supervisor checks fresh detections and measured rest before accepting.")
+        self.pedestrian_release.clicked.connect(lambda: self._pedestrian_action(False))
+        card.addWidget(self.pedestrian_release)
+        self.pedestrian_reset = QtWidgets.QPushButton("Reset pedestrian source")
+        self.pedestrian_reset.setEnabled(False)
+        self.pedestrian_reset.setToolTip(
+            "Acknowledge a restarted or reordered source. This does not release the vehicle hold.")
+        self.pedestrian_reset.clicked.connect(lambda: self._pedestrian_action(True))
+        card.addWidget(self.pedestrian_reset)
+
+    def _pedestrian_action(self, reset_source):
+        action = getattr(self.bridge, "pedestrian_action", None)
+        if action is not None:
+            action(reset_source=reset_source)
+        self._show_pedestrian_runtime()
+
+    def _show_pedestrian_runtime(self):
+        latest = getattr(self.bridge, "pedestrian_decision", None)
+        data = latest.value if latest is not None and latest.fresh(.3) else None
+        current = getattr(self.bridge, "status", None)
+        session = current.value if current is not None and self.bridge.connected() else None
+        mismatch = bool(data and session and (
+            (data.get("map_id") and data["map_id"] != session.map)
+            or ("trailer" in data and data["trailer"] != session.trailer)))
+        enabled = bool(data and data["enabled"] and not mismatch)
+        self.pedestrian_release.setEnabled(bool(enabled and data["stop_requested"]
+                                               and data["operator_release_required"]))
+        self.pedestrian_reset.setEnabled(bool(enabled and not data["source_fresh"]))
+        if enabled:
+            label = f"Pedestrian control: {data['state']} · limit {data['speed_limit_mps']:.2f} m/s"
+            detail = (f"Source {'fresh' if data['source_fresh'] else 'unavailable'} · {data['reason']}"
+                      + (f" · {data['source_reason']}" if data.get("source_reason") else "")
+                      + (f" · replan {data['replan_state']}" if data.get("replan_state") else ""))
+            if data["operator_release_required"]:
+                detail += " · operator route check required"
+            tone = "warn" if data["stop_requested"] or not data["source_fresh"] else "good"
+        else:
+            label = "Lab detections do not slow or stop the robot"
+            detail = ("Pedestrian supervisor configuration does not match this session" if mismatch else
+                      "Pedestrian supervisor disabled" if data else "Pedestrian supervisor unavailable")
+            tone = "warn"
+        self.pedestrian_runtime.setText(label)
+        set_tone(self.pedestrian_runtime, tone)
+        reply = getattr(self.bridge, "pedestrian_reply", None)
+        if reply:
+            detail += " · " + reply[1]
+        self.pedestrian_runtime_detail.setText(detail)
 
     def _load_presence_alignment(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load pedestrian map alignment", "", "JSON (*.json)")
@@ -626,6 +682,7 @@ class Panel(QtWidgets.QScrollArea):
         self.presence_connect.setText(label)
 
     def _show_presence(self):
+        self._show_pedestrian_runtime()
         self._restore_presence_alignment()
         status = self.presence_client.status()
         self.view.presence = status

@@ -10,13 +10,33 @@ import threading
 import time
 
 import numpy as np
-import rclpy
-from rclpy.executors import SingleThreadedExecutor
-from rclpy.node import Node
 
 FEEDBACK_TIMEOUT = 0.5   # [s]
 MANAGER_TIMEOUT = 2.0    # [s] status arrives at 4 Hz
 MAX_LIDAR_POINTS = 6000
+PEDESTRIAN_TIMEOUT = 0.3  # supervisor heartbeat, independent of the display-only HTTP client
+
+
+def parse_pedestrian_decision(raw):
+    """Validate runtime status before showing connected controls or release."""
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get('schema') != 'agilex.pedestrian_decision.v1':
+        raise ValueError("Expected pedestrian supervisor object")
+    for name in ("enabled", "stop_requested", "operator_release_required", "source_fresh"):
+        if type(data.get(name)) is not bool:
+            raise ValueError(f"Invalid pedestrian {name}")
+    for name in ("state", "reason"):
+        if not isinstance(data.get(name), str) or not data[name]:
+            raise ValueError(f"Invalid pedestrian {name}")
+    speed = data.get("speed_limit_mps")
+    if type(speed) not in (int, float) or not math.isfinite(speed) or speed < 0:
+        raise ValueError("Invalid pedestrian speed limit")
+    for name in ("source_reason", "replan_state", "map_id"):
+        if name in data and not isinstance(data[name], str):
+            raise ValueError(f"Invalid pedestrian {name}")
+    if "trailer" in data and type(data["trailer"]) is not bool:
+        raise ValueError("Invalid pedestrian vehicle mode")
+    return data
 
 
 class Latest:
@@ -54,6 +74,8 @@ def path_points(msg):
 
 class RosBridge:
     def __init__(self):
+        from rclpy.executors import SingleThreadedExecutor
+        from rclpy.node import Node
         from agilex_msgs.msg import Control, ControlModeReport, SessionStatus, SteeringReport, TrailerState
         from agilex_msgs.srv import SessionCommand
         from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
@@ -77,6 +99,8 @@ class RosBridge:
         self.hitch_calibration = Latest()
         self.hitch_points = Latest()
         self.hitch_reply = None
+        self.pedestrian_decision = Latest()
+        self.pedestrian_reply = None
         self.control_mode = Latest()
         self.command = Latest()        # (speed, steering)
         self.planner_status = {}       # planner id -> latest status text
@@ -110,6 +134,7 @@ class RosBridge:
         sub(PointCloud2, "/hitch/selected_points", self._hitch_points, qos_profile_sensor_data)
         sub(PointCloud2, "/perception/obstacle_points", self._obstacles, qos_profile_sensor_data)
         sub(String, "/hitch/calibration_status", self._hitch_calibration, 1)
+        sub(String, "/safety/pedestrian/decision", self._pedestrian_decision, 1)
         sub(MarkerArray, "/hitch_visualization", lambda m: self._markers("/hitch_visualization", m), 1)
         sub(Path, "/viz/truck_reference", lambda m: self.paths["planned"].set(path_points(m)), latched)
         sub(Path, "/planning/planner/trailer_path", lambda m: self.paths["trailer"].set(path_points(m)), latched)
@@ -125,6 +150,8 @@ class RosBridge:
         self._client = node.create_client(SessionCommand, "/agilex/session/command")
         self._zero_client = node.create_client(Trigger, "/hitch/calibrate_zero")
         self._clear_goal_client = node.create_client(Trigger, "/agilex/session/clear_goal")
+        self._pedestrian_release_client = node.create_client(Trigger, "/safety/pedestrian/release")
+        self._pedestrian_reset_client = node.create_client(Trigger, "/safety/pedestrian/reset_source")
         self._hitch_parameters = node.create_client(SetParametersAtomically, "/hitch_angle_estimator/set_parameters_atomically")
         self._goal_pub = node.create_publisher(PoseStamped, "/planning/mission_planning/goal", 1)
         self._initial_pub = node.create_publisher(PoseWithCovarianceStamped, "/initialpose", 1)
@@ -145,6 +172,7 @@ class RosBridge:
         self._thread.start()
 
     def _spin(self):
+        import rclpy
         while self._running and rclpy.ok():
             self._executor.spin_once(timeout_sec=0.1)
 
@@ -197,6 +225,12 @@ class RosBridge:
         except (ValueError, TypeError):
             pass
 
+    def _pedestrian_decision(self, msg):
+        try:
+            self.pedestrian_decision.set(parse_pedestrian_decision(msg.data))
+        except (ValueError, TypeError):
+            self.pedestrian_decision.set(None)
+
     def _markers(self, topic, msg):
         markers = dict(self.markers)
         for marker in msg.markers:
@@ -215,12 +249,40 @@ class RosBridge:
 
     def transform(self, target, source):
         """Latest target <- source transform as a 4x4 matrix, or None."""
+        import rclpy
         try:
             return matrix(self.tf.lookup_transform(target, source, rclpy.time.Time()).transform)
         except Exception:
             return None
 
     # ------------------------------------------------------------ commands
+
+    def pedestrian_action(self, *, reset_source=False):
+        """Request explicit operator action; never publish a motion command."""
+        latest = self.pedestrian_decision
+        data = latest.value
+        if not (latest.fresh(PEDESTRIAN_TIMEOUT) and data and data["enabled"]):
+            self.pedestrian_reply = (False, "Pedestrian supervisor is unavailable.")
+            return
+        if not reset_source and not (data["stop_requested"] and data["operator_release_required"]):
+            self.pedestrian_reply = (False, "Supervisor is not requesting operator release.")
+            return
+        client = self._pedestrian_reset_client if reset_source else self._pedestrian_release_client
+        if not client.service_is_ready():
+            self.pedestrian_reply = (False, "Pedestrian supervisor service is unavailable.")
+            return
+        from std_srvs.srv import Trigger
+
+        self.pedestrian_reply = (True, "Requesting source reset…" if reset_source else "Requesting hold release…")
+
+        def done(future):
+            try:
+                result = future.result()
+                self.pedestrian_reply = (bool(result.success), result.message)
+            except Exception as error:
+                self.pedestrian_reply = (False, str(error))
+
+        client.call_async(Trigger.Request()).add_done_callback(done)
 
     def clear_map(self):
         self._clear_overlays()

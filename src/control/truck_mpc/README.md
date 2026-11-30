@@ -54,6 +54,23 @@ measured steering and acceleration estimated from successive speed samples
 to the next solve, rather than assuming instantaneous actuator response.
 It does not send an independent acceleration request to the robot.
 
+## Pedestrian supervisor input
+
+`pedestrian_safety_enabled` defaults to `false`. When enabled, the controller
+requires fresh `std_msgs/String` decisions on `/safety/pedestrian/decision`:
+`{"schema":"agilex.pedestrian_decision.v1","state":"SLOWING","speed_limit_mps":0.15,"stop_requested":false}`.
+The speed limit is an unsigned magnitude for either driving direction. The
+watchdog uses monotonic receipt time, with a default timeout of 0.3 s. Missing,
+malformed or stale decisions command zero velocity and measured steering.
+
+The speed cap retimes the MPC reference before solving and limits optimizer
+speeds, retaining the actual initial measured speed when braking from above
+the cap. The final velocity command also obeys the cap after speed-loop
+compensation. A stop resets the solver while retaining the path, projection
+and current gear segment; cusp advancement and presteering wait for release.
+The supervisor owns obstacle checking and replanning. This adapter does not
+infer clearance or resume from expired decisions.
+
 ## Limits and failure handling
 
 `config/truck_mpc.param.yaml` sets a 0.65 m wheelbase, ±0.5 m/s speed,

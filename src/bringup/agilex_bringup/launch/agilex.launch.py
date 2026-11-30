@@ -150,6 +150,28 @@ def _supervise(actions):
     return handlers + actions
 
 
+def _pedestrian_truck_body(parameter_file):
+    """Resolve the planner node's body settings, including wildcard overrides."""
+    import yaml
+    data = yaml.safe_load(Path(parameter_file).read_text())
+    if not isinstance(data, dict) or not set(data).issubset({'/**', 'planner', '/planner'}):
+        raise RuntimeError('pedestrian geometry requires /** or /planner parameter sections')
+    body = {'length': 1.10, 'width': .74, 'rear_overhang': .15}
+    found = False
+    for key in ('/**', 'planner', '/planner'):
+        if key not in data:
+            continue
+        values = data[key]['ros__parameters']
+        found = True
+        for name in body:
+            body[name] = values.get('vehicle.'+name, values.get('vehicle', {}).get(name, body[name]))
+    if not found:
+        raise RuntimeError('cannot resolve active planner geometry for pedestrian forecasts')
+    from agilex_bringup.pedestrian_runtime import TruckBody
+    TruckBody(**body)  # validate before starting any motion process
+    return {'truck_'+name: value for name, value in body.items()}
+
+
 def _setup(context) -> list:
     arg = lambda name: LaunchConfiguration(name).perform(context)
     flag = lambda name: arg(name).lower() in ("true", "1", "yes")
@@ -160,7 +182,9 @@ def _setup(context) -> list:
     selected = lambda name: component in ("all", name)
     actions = []
     map_dir = None
-    if component in ("all", "localization", "planning", "visualization"):
+    pedestrian_config = LaunchConfiguration("pedestrian_config", default=os.environ.get("AGILEX_PEDESTRIAN_CONFIG", "")).perform(context)
+    pedestrian_enabled = bool(pedestrian_config) and component in ("all", "planning", "control")
+    if component in ("all", "localization", "planning", "visualization") or pedestrian_enabled:
         map_dir = _resolve_map(arg("map"))
     if selected("tf"):
         for child, (x, y, z, roll, pitch, yaw) in STATIC_TRANSFORMS.items():
@@ -177,6 +201,15 @@ def _setup(context) -> list:
         raise RuntimeError(f"unknown planner {planner}")
     if planner == "truck_hybrid_astar" and trailer:
         raise RuntimeError("truck_hybrid_astar requires trailer:=false")
+    if pedestrian_enabled:
+        from agilex_bringup.pedestrian_node import load_runtime_config
+        controller_choice = arg("controller")
+        if trailer or planner != "truck_hybrid_astar" or controller_choice not in ("auto", "truck_mpc"):
+            raise RuntimeError("pedestrian control currently requires trailer:=false, truck_hybrid_astar and truck_mpc")
+        settings, _ = load_runtime_config(pedestrian_config, map_id=arg("map"),
+                                          map_file=map_dir / "lanelet2_map.osm")
+        if settings.get("deployment") != ("simulation" if sim else "robot_experiment"):
+            raise RuntimeError("pedestrian configuration deployment must match simulation or robot_experiment")
     if selected("planning"):
         if planner in ("v5_planner", "cpp_v5_planner") and not trailer:
             raise RuntimeError(f"{planner} requires trailer:=true; use truck_hybrid_astar or straight_line_planner")
@@ -191,7 +224,8 @@ def _setup(context) -> list:
         actions.append(Node(package=package,
                             executable="truck_hybrid_astar_node" if planner == "truck_hybrid_astar" else planner,
                             name="planner", output="screen",
-                            parameters=[params, {"map_file" if planner == "truck_hybrid_astar" else "lanelet2_map_path": str(osm)}]))
+                            parameters=[params, {"map_file" if planner == "truck_hybrid_astar" else "lanelet2_map_path": str(osm)},
+                                        *([{"pedestrian_safety_enabled": True}] if pedestrian_enabled else [])]))
     if selected("control"):
         controller = arg("controller")
         thesis_controllers = ("thesis_lqr", "thesis_baseline_mpc", "thesis_new_mpc")
@@ -209,10 +243,21 @@ def _setup(context) -> list:
                                    if controller in thesis_controllers else f"{controller}.param.yaml")],
             ))
         else:
+            if pedestrian_enabled:
+                planner_params = arg("planner_param_file") or str(map_dir / "truck_hybrid_astar.param.yaml")
+                if not Path(planner_params).is_file():
+                    planner_params = _share("truck_hybrid_astar", "config", "truck_hybrid_astar.param.yaml")
+                body = _pedestrian_truck_body(planner_params)
+                actions.append(Node(package="agilex_bringup", executable="pedestrian_supervisor",
+                                    name="pedestrian_supervisor", output="screen",
+                                    parameters=[{"configuration_file": str(Path(pedestrian_config).resolve()),
+                                                 "map_id": arg("map"), "map_file": str(map_dir / "lanelet2_map.osm"),
+                                                 **body}]))
             actions.append(Node(package=controller, executable=controller, name=controller,
                                 output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
                                     {"reference_format": "hybrid_astar" if planner == "truck_hybrid_astar" else "agilex",
-                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory"}]))
+                                     "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory",
+                                     **({"pedestrian_safety_enabled": True} if pedestrian_enabled else {})}]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
@@ -290,6 +335,7 @@ def generate_launch_description() -> LaunchDescription:
         "can_interface": ("can0", "SocketCAN interface of the PCAN-USB adapter"),
         "imu_port": ("/dev/ttyUSB0", "WT905 serial port"),
         "planner_param_file": ("", "override the planner parameter file"),
+        "pedestrian_config": (os.environ.get("AGILEX_PEDESTRIAN_CONFIG", ""), "explicit map-bound pedestrian JSON; empty disables integration"),
         "use_sim_time": ("false", "true when replaying a bag with --clock"),
     }
     blas = [SetEnvironmentVariable(name, "1") for name in

@@ -29,6 +29,8 @@
     replan_on_goal_miss: true     # replan from where the truck stopped when the goal is missed or it stalls
     max_replans: 3                # per goal
     stall_replan_s: 10.0          # [s] stopped short of a segment end this long -> replan (<= 0: off)
+    # Enabled by coordinated bringup only; requires a fresh supervisor heartbeat.
+    pedestrian_safety_enabled: false
 
     # --- Vehicle (Hunter 2.0; rear axle = base_link)
     vehicle:

@@ -16,6 +16,7 @@ from rclpy.node import Node
 
 from .controller import MPCConfig
 from .follower import PathFollower
+from .pedestrian_decision import PedestrianDecisionInput
 
 
 def yaw_from_quaternion(q) -> float:
@@ -49,6 +50,9 @@ class TruckMpcNode(Node):
             "localization_jump_m": 1.0,
             "localization_jump_rad": 0.7,
             "speed_time_constant_s": 0.1,
+            "pedestrian_safety_enabled": False,
+            "pedestrian_decision_topic": "/safety/pedestrian/decision",
+            "pedestrian_decision_timeout_s": 0.3,
         }
         for name, value in defaults.items():
             self.declare_parameter(name, value)
@@ -64,6 +68,8 @@ class TruckMpcNode(Node):
         self.control_period_s = float(p("control_period_s"))
         self.jump_m = float(p("localization_jump_m"))
         self.jump_rad = float(p("localization_jump_rad"))
+        self.pedestrian_safety_enabled = bool(p("pedestrian_safety_enabled"))
+        self._pedestrian_decision = PedestrianDecisionInput(float(p("pedestrian_decision_timeout_s")))
         self.follower = PathFollower(MPCConfig(
             wheelbase=self.wheel_base, dt=self.control_period_s, horizon=int(p("horizon")),
             min_speed=-self.max_speed_mps, max_speed=self.max_speed_mps,
@@ -104,6 +110,10 @@ class TruckMpcNode(Node):
         self.create_subscription(
             SteeringReport, str(p("current_steering_topic")), self._on_steering, 1
         )
+        if self.pedestrian_safety_enabled:
+            from std_msgs.msg import String
+            self.create_subscription(String, str(p("pedestrian_decision_topic")),
+                                     self._on_pedestrian_decision, 1)
         self._control_pub = self.create_publisher(Control, str(p("output_control_cmd_topic")), 1)
         self._path_type = Path
         self._prediction_pub = self.create_publisher(Path, str(p("predicted_path_topic")), 1)
@@ -116,8 +126,11 @@ class TruckMpcNode(Node):
             self._localization_jumped = False
             return None
         state = (*self.current_pose(), float(self.odometry.twist.twist.linear.x))
+        decision = self._pedestrian_decision.current() if self.pedestrian_safety_enabled else None
         return self.follower.step(state, float(self.steering.steering_tire_angle),
-                                  self._measured_acceleration)
+                                  self._measured_acceleration,
+                                  speed_limit_mps=None if decision is None else decision.speed_limit_mps,
+                                  stop_requested=False if decision is None else decision.stop_requested)
 
     # -------------------------------------------------------------- helpers
 
@@ -177,6 +190,9 @@ class TruckMpcNode(Node):
     def _on_steering(self, msg) -> None:
         self.steering = msg
         self._steering_s = self._now_s()
+
+    def _on_pedestrian_decision(self, msg) -> None:
+        self._pedestrian_decision.receive(msg.data)
 
     def _missing_input(self) -> str | None:
         now = self._now_s()
@@ -242,6 +258,13 @@ class TruckMpcNode(Node):
                 measured if np.isfinite(measured) else 0.0, -self.max_steer_rad, self.max_steer_rad))
         else:
             velocity, steering = command
+            if self.pedestrian_safety_enabled:
+                decision = self._pedestrian_decision.current()
+                velocity = float(np.clip(velocity, -decision.speed_limit_mps, decision.speed_limit_mps))
+                if decision.stop_requested or decision.speed_limit_mps == 0:
+                    velocity = 0.0
+                    steering = float(self.steering.steering_tire_angle) if self.steering is not None else 0.0
+                    steering = steering if np.isfinite(steering) else 0.0
             msg.longitudinal.velocity = float(np.clip(velocity, -self.max_speed_mps, self.max_speed_mps))
             msg.lateral.steering_tire_angle = float(
                 np.clip(steering, -self.max_steer_rad, self.max_steer_rad)

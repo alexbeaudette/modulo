@@ -72,10 +72,14 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `maps/` | | `lab_T_map_oct_21` (default: the lab T junction, recorded 2026-10-21). `scripts/map.sh` writes new maps to `maps/generated/`. |
 | `docs/interfaces.md` | | Every topic, frame and convention. Read this before swapping in your own nodes. |
 
-Sensor-independent live occupancy and yield logic is available for offline
-checks in `agilex_bringup`. It is not connected to the live command path yet;
-see [obstacle observations and yielding](docs/obstacle_yield.md) for the sensor
-contract, replay commands and remaining integration work.
+An opt-in pedestrian runtime now connects the lab HTTP positions to **Truck
+Hybrid A* + Truck MPC**: checked slowdown, committed stop, retained mission,
+bounded obstacle detours and explicit clearance release. Onboard obstacle-cloud
+points can enlarge person footprints. It requires a map-bound configuration and
+verified alignment; ordinary launches retain their existing behaviour. See
+[pedestrian runtime setup](docs/PEDESTRIAN_RUNTIME.md). Trailer/controller variants
+are rejected when this option is selected. Linux/ROS and physical qualification
+remain separate from the offline checks.
 
 ## Bring-up order
 

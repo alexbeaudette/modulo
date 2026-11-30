@@ -91,7 +91,7 @@ def split_path(points, max_speed, braking):
     return segments
 
 
-def timed_reference(segment, station, measured_speed, config):
+def timed_reference(segment, station, measured_speed, config, speed_limit_mps=None):
     """Roll a speed ramp along the path at config.dt, ending in a fixed stop."""
     result = []
     speed = max(0.0, measured_speed * segment.direction)
@@ -105,6 +105,8 @@ def timed_reference(segment, station, measured_speed, config):
         # Keep an endpoint zero from tapering an entire two-point path to zero.
         if len(segment.points) == 2:
             desired = min(segment.speeds[0], np.sqrt(2 * braking * remaining))
+        if speed_limit_mps is not None:
+            desired = min(desired, speed_limit_mps)
         next_speed = float(np.clip(desired, max(0.0, speed - braking * config.dt),
                                    speed + acceleration * config.dt))
         station = min(segment.station[-1], station + (speed + next_speed) * 0.5 * config.dt)

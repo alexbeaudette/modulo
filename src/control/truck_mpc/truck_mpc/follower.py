@@ -1,4 +1,6 @@
 """ROS-independent path follower around the supplied, unmodified truck MPC."""
+from dataclasses import replace
+
 import numpy as np
 
 from .controller import TruckMPC
@@ -49,7 +51,8 @@ class PathFollower:
         self.segments = split_path(points, self.config.max_speed, braking)
         self.path = points.copy()
 
-    def step(self, state, measured_steering, measured_acceleration=0.0):
+    def step(self, state, measured_steering, measured_acceleration=0.0, *,
+             speed_limit_mps=None, stop_requested=False):
         state = np.asarray(state, dtype=float)
         if state.shape != (4,) or not np.isfinite(state).all():
             raise ValueError("invalid measured state")
@@ -60,6 +63,14 @@ class PathFollower:
         if abs(measured_steering) > self.config.max_steering + 1e-6:
             raise ValueError("measured steering exceeds configured limits")
         self.prediction = None
+        if speed_limit_mps is not None and (isinstance(speed_limit_mps, bool) or
+                not np.isfinite(speed_limit_mps) or speed_limit_mps < 0):
+            raise ValueError("speed limit must be finite and nonnegative")
+        if stop_requested or speed_limit_mps == 0:
+            # A safety hold does not advance projection, change gear, presteer,
+            # or forget route progress. Actuator feedback remains authoritative.
+            self.controller.reset()
+            return 0.0, measured_steering
         if self.finished or not self.segments:
             return 0.0, measured_steering
         segment = self.segments[self.index]
@@ -85,10 +96,20 @@ class PathFollower:
             if abs(measured_steering - target) > self.presteer_tolerance:
                 return 0.0, target
             self._presteer = False
-        reference = timed_reference(segment, self.station, state[3], self.config)
+        reference = timed_reference(segment, self.station, state[3], self.config, speed_limit_mps)
         previous = [np.clip(measured_steering, -self.config.max_steering, self.config.max_steering),
                     np.clip(measured_acceleration, self.config.min_acceleration, self.config.max_acceleration)]
-        result = self.controller.step(state, reference, previous)
+        # A newly reduced cap must include the measured initial speed: reducing
+        # that equality would make the QP infeasible before braking can occur.
+        # Once below the cap, all optimized stages obey it. The reference rolls
+        # toward the cap with the existing acceleration/deceleration limits.
+        self.controller.config = (self.config if speed_limit_mps is None else replace(
+            self.config, min_speed=max(self.config.min_speed, min(-speed_limit_mps, state[3])),
+            max_speed=min(self.config.max_speed, max(speed_limit_mps, state[3]))))
+        try:
+            result = self.controller.step(state, reference, previous)
+        finally:
+            self.controller.config = self.config
         if not result.success:
             self.reset()
             raise RuntimeError(f"MPC solve failed: {result.status}")
@@ -100,4 +121,6 @@ class PathFollower:
         target = state[3] + (result.speed - state[3]) / self.speed_response
         speed = segment.direction * max(0.0, target * segment.direction)
         speed = float(np.clip(speed, self.config.min_speed, self.config.max_speed))
+        if speed_limit_mps is not None:
+            speed = float(np.clip(speed, -speed_limit_mps, speed_limit_mps))
         return speed, result.steering

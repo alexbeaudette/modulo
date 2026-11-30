@@ -23,11 +23,13 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "truck_hybrid_astar/msg/trajectory.hpp"
 #include "truck_hybrid_astar/planner.hpp"
+#include "truck_hybrid_astar/pedestrian_gate.hpp"
 #include "truck_hybrid_astar/trajectory.hpp"
 
 namespace tha = truck_hybrid_astar;
@@ -74,6 +76,7 @@ public:
     replan_on_goal_miss_ = declare_parameter<bool>("replan_on_goal_miss", true);
     max_replans_ = declare_parameter<int>("max_replans", 3);
     stall_replan_s_ = declare_parameter<double>("stall_replan_s", 10.0);
+    pedestrian_safety_enabled_ = declare_parameter<bool>("pedestrian_safety_enabled", false);
 
     tha::VehicleParams & v = vehicle_;
     v.wheelbase = declare_parameter<double>("vehicle.wheelbase", v.wheelbase);
@@ -133,6 +136,17 @@ public:
       declare_parameter<std::string>("marker_topic", "/planning/hybrid_astar/markers"), latched);
     status_pub_ = create_publisher<std_msgs::msg::String>(
       declare_parameter<std::string>("status_topic", "/planning/hybrid_astar/status"), latched);
+    if (pedestrian_safety_enabled_) {
+      pedestrian_status_pub_ = create_publisher<std_msgs::msg::String>(
+        "/safety/pedestrian/planner_status", latched);
+      pedestrian_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
+        "/safety/pedestrian/planner", rclcpp::QoS(1).reliable(),
+        [this](std_msgs::msg::Float64MultiArray::ConstSharedPtr msg) {
+          if (!pedestrian_gate_.ingest(msg->data, steadySeconds())) {
+            setStatus("pedestrian hold: invalid supervisor packet");
+          }
+        });
+    }
 
     // Best effort accepts both reliable and best-effort odometry publishers.
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
@@ -175,6 +189,14 @@ private:
 
   void onOdometry(const nav_msgs::msg::Odometry & msg)
   {
+    if (msg.header.frame_id != frame_id_ ||
+      !std::isfinite(msg.pose.pose.position.x) || !std::isfinite(msg.pose.pose.position.y) ||
+      !std::isfinite(yawOf(msg.pose.pose.orientation)) || !std::isfinite(msg.twist.twist.linear.x))
+    {
+      have_odom_ = false;
+      stopped_since_.reset();
+      return;
+    }
     pose_ = {msg.pose.pose.position.x, msg.pose.pose.position.y, yawOf(msg.pose.pose.orientation)};
     speed_now_ = msg.twist.twist.linear.x;
     odom_time_ = now();
@@ -194,7 +216,14 @@ private:
         frame_id_.c_str());
       return;
     }
+    if (!std::isfinite(msg.pose.position.x) || !std::isfinite(msg.pose.position.y) ||
+      !std::isfinite(yawOf(msg.pose.orientation)))
+    {
+      RCLCPP_WARN(get_logger(), "nonfinite goal ignored");
+      return;
+    }
     goal_ = {msg.pose.position.x, msg.pose.position.y, yawOf(msg.pose.orientation)};
+    have_goal_ = true;
     replans_ = 0;
     clearPlan();  // stop before planning the new goal
     state_ = State::kPlan;
@@ -208,8 +237,20 @@ private:
         frame_id_.c_str());
       return;
     }
-    if (std::fabs(yawOf(msg.info.origin.orientation)) > 1e-6) {
-      RCLCPP_WARN(get_logger(), "rotated OccupancyGrid origins are not supported; ignoring the rotation");
+    if (!std::isfinite(yawOf(msg.info.origin.orientation)) ||
+      std::fabs(yawOf(msg.info.origin.orientation)) > 1e-6) {
+      RCLCPP_WARN(get_logger(), "rotated OccupancyGrid origins are not supported; rejecting map");
+      return;
+    }
+    if (msg.info.width == 0 || msg.info.height == 0 ||
+      msg.info.width >= static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+      msg.info.height >= static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+      !std::isfinite(msg.info.resolution) || msg.info.resolution <= 0 ||
+      !std::isfinite(msg.info.origin.position.x) || !std::isfinite(msg.info.origin.position.y) ||
+      msg.data.size() != static_cast<size_t>(msg.info.width) * msg.info.height)
+    {
+      RCLCPP_WARN(get_logger(), "invalid OccupancyGrid dimensions/data; rejecting map");
+      return;
     }
     auto map = std::make_shared<tha::MapData>();
     map->grid = tha::GridMap(static_cast<int>(msg.info.width), static_cast<int>(msg.info.height),
@@ -228,13 +269,45 @@ private:
   {
     RCLCPP_INFO(get_logger(), "map %s: %dx%d cells at %.3f m, %zu parking bays", map->source.c_str(),
       map->grid.width(), map->grid.height(), map->grid.resolution(), map->spaces.size());
-    planner_->setMap(std::move(map));
+    static_map_ = std::move(map);
+    planner_->setMap(static_map_);
   }
 
   // ---------------------------------------------------------- behaviour
 
   void onTimer()
   {
+    if (pedestrian_safety_enabled_) {
+      const double tick = steadySeconds();
+      if (!pedestrian_gate_.fresh(tick)) {
+        pedestrian_was_holding_ = true;
+        setStatus("pedestrian hold: supervisor missing, invalid or stale");
+        return;
+      }
+      const bool holding = pedestrian_gate_.holding(tick);
+      if (pedestrian_gate_.generation() > pedestrian_generation_done_ && have_goal_ && holding) {
+        if (!freshOdometry() || !stoppedFor(stopped_time_)) {
+          setStatus("pedestrian replan: waiting for fresh odometry and measured rest");
+          return;
+        }
+        pedestrian_generation_done_ = pedestrian_gate_.generation();
+        tryPlan(true);
+        pedestrian_was_holding_ = true;
+        return;
+      }
+      // Initial/new-goal planning must remain possible under hold so the
+      // supervisor can assess the route. A hold never authorizes execution.
+      if (holding && state_ != State::kPlan) {
+        pedestrian_was_holding_ = true;
+        setStatus("pedestrian hold: retaining goal and current reference");
+        return;
+      }
+      if (!holding && pedestrian_was_holding_) {
+        // Time intentionally spent yielding is not a controller stall.
+        if (std::fabs(speed_now_) <= stopped_speed_) {stopped_since_ = now();}
+        pedestrian_was_holding_ = false;
+      }
+    }
     if (state_ == State::kPlan) {
       tryPlan();
     } else if (state_ == State::kExecuting) {
@@ -247,20 +320,40 @@ private:
     return stopped_since_ && (now() - *stopped_since_).seconds() >= seconds;
   }
 
-  void tryPlan()
+  bool freshOdometry() const
+  {
+    const double age = (now() - odom_time_).seconds();
+    return have_odom_ && age >= 0.0 && age <= odom_timeout_;
+  }
+
+  void tryPlan(bool pedestrian_replan = false)
   {
     if (!planner_->hasMap()) {return setStatus("waiting for a map");}
-    if (!have_odom_ || (now() - odom_time_).seconds() > odom_timeout_) {
+    if (!freshOdometry()) {
       return setStatus("waiting for odometry");
     }
     if (!stoppedFor(stopped_time_)) {return setStatus("waiting for the truck to stop before planning");}
 
+    if (pedestrian_safety_enabled_) {
+      if (!pedestrian_gate_.fresh(steadySeconds())) {return;}
+      planner_->setMap(std::make_shared<tha::MapData>(
+          tha::pedestrianOverlay(*static_map_, pedestrian_gate_.boxes())));
+    }
     const tha::PlanResult r = planner_->plan(pose_, goal_);
-    if (!r.success) {
-      state_ = State::kIdle;
-      clearPlan();
-      setStatus("planning failed: " + r.message);
-      RCLCPP_WARN(get_logger(), "planning failed after %.0f ms: %s", r.stats.time_ms, r.message.c_str());
+    // The ordinary planner's fallback may reduce margin. A pedestrian detour
+    // must independently retain the configured full collision margin.
+    const std::string audit = r.success && pedestrian_replan ?
+      (planner_->poseCollides(r.path.start, params_.collision_margin) ? "start pose lacks full margin" :
+      planner_->validate(r.path, params_.collision_margin)) : "";
+    if (!r.success || !audit.empty()) {
+      if (!pedestrian_replan) {
+        state_ = State::kIdle;
+        clearPlan();
+      }
+      const std::string reason = audit.empty() ? r.message : "full-margin replay: " + audit;
+      setStatus("planning failed: " + reason);
+      pedestrianStatus("failed", reason);
+      RCLCPP_WARN(get_logger(), "planning failed after %.0f ms: %s", r.stats.time_ms, reason.c_str());
       return;
     }
     traj_ = tha::buildTrajectory(r.path, vehicle_, speed_, [this](const tha::Pose2D & q) {
@@ -268,7 +361,9 @@ private:
         });
     if (traj_.empty()) {
       state_ = State::kIdle;
+      clearPlan();
       setStatus("goal reached (" + r.message + ")");
+      pedestrianStatus("accepted", "already at goal");
       return;
     }
     segments_ = publish_full_ ? std::vector<std::pair<size_t, size_t>>{{0, traj_.size() - 1}} :
@@ -282,10 +377,13 @@ private:
     publishMarkers();
     publishSegment();
     state_ = State::kExecuting;
+    pedestrianStatus("accepted", pedestrian_replan ? "replacement published; hold remains supervisor-owned" :
+      "initial reference published; hold remains supervisor-owned");
   }
 
   void monitor()
   {
+    if (!freshOdometry()) {return setStatus("waiting for fresh odometry");}
     if (traj_.empty()) {
       state_ = State::kIdle;
       return;
@@ -476,6 +574,26 @@ private:
     RCLCPP_INFO(get_logger(), "%s", text.c_str());
   }
 
+  static double steadySeconds()
+  {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
+
+  void pedestrianStatus(const std::string & state, const std::string & reason)
+  {
+    if (!pedestrian_status_pub_) {return;}
+    std::string escaped;
+    for (const char ch : reason) {
+      if (ch == '"' || ch == '\\') {escaped.push_back('\\');}
+      if (static_cast<unsigned char>(ch) >= 0x20) {escaped.push_back(ch);}
+    }
+    std_msgs::msg::String msg;
+    msg.data = "{\"schema\":\"agilex.pedestrian_planner.v1\",\"generation\":" +
+      std::to_string(pedestrian_generation_done_) + ",\"state\":\"" + state +
+      "\",\"reason\":\"" + escaped + "\"}";
+    pedestrian_status_pub_->publish(msg);
+  }
+
   static std::string fmt(double v)
   {
     char buf[32];
@@ -495,9 +613,14 @@ private:
   tha::VehicleParams vehicle_;
   tha::PlannerParams params_;
   tha::SpeedParams speed_;
+  bool pedestrian_safety_enabled_{false};
 
   // state
   std::unique_ptr<tha::Planner> planner_;
+  std::shared_ptr<const tha::MapData> static_map_;
+  tha::PedestrianGate pedestrian_gate_;
+  uint64_t pedestrian_generation_done_{0};
+  bool pedestrian_was_holding_{false}, have_goal_{false};
   State state_{State::kIdle};
   tha::Pose2D pose_, goal_;
   double speed_now_{0.0};
@@ -516,6 +639,8 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pedestrian_status_pub_;
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr pedestrian_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr goal_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;

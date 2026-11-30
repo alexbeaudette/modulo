@@ -12,7 +12,7 @@ setup(
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
         (f"share/{package_name}/launch", glob("launch/*.py")),
-        (f"share/{package_name}/config", glob("config/*.yaml")),
+        (f"share/{package_name}/config", glob("config/*.yaml") + glob("config/*.json")),
         (f"share/{package_name}/rviz", glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
@@ -24,6 +24,7 @@ setup(
     entry_points={
         "console_scripts": [
             "viz = agilex_bringup.viz_node:main",
+            "pedestrian_supervisor = agilex_bringup.pedestrian_node:main",
         ],
     },
 )

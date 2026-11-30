@@ -47,5 +47,12 @@ target_link_libraries(${PROJECT_NAME}_node
 install(TARGETS ${PROJECT_NAME}_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
+if(BUILD_TESTING)
+  enable_testing()
+  add_executable(truck_pedestrian_gate_test test/pedestrian_gate_test.cpp)
+  target_link_libraries(truck_pedestrian_gate_test ${PROJECT_NAME}_core)
+  add_test(NAME truck_pedestrian_gate_test COMMAND truck_pedestrian_gate_test)
+endif()
+
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()
