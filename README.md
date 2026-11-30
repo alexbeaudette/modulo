@@ -347,7 +347,7 @@ Hardware, all into the laptop:
 | Device | Connection | Notes |
 |---|---|---|
 | PCAN-USB adapter → Hunter CAN | USB | Shows up as `can0`. Bring it up with `./scripts/can_up.sh can0` (sudo, once per boot). |
-| RoboSense Helios | Ethernet | Give the laptop's wired interface a static IP on the lidar's subnet. The old setup used host `192.168.1.102` for the lidar at `192.168.1.200`; ports 6699/7788. Check with `ros2 topic hz /rslidar_points`. |
+| RoboSense Helios | Ethernet | Configure the Jetson's wired interface as `192.168.51.100/24` for the Hunter LiDAR at `192.168.51.50`. The driver listens on UDP `2371` (scan) and `8311` (configuration). Check with `ros2 topic hz /rslidar_points`. |
 | WT905 IMU (CH340 USB-serial) | USB | Usually `/dev/ttyUSB0`; pass `imu_port:=...` otherwise. It must already be in continuous-output mode at 115200 baud. |
 
 ```bash

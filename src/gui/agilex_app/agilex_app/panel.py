@@ -519,6 +519,7 @@ class Panel(QtWidgets.QScrollArea):
     def _presence(self, layout):
         card = self._card(layout, "LAB PEDESTRIANS")
         self.presence_client = PresenceClient()
+        self._presence_endpoint = ""
         self._presence_error = ""
         self._presence_settings = QtCore.QSettings("agilex_stack", "app")
         self.lab_address = QtWidgets.QLineEdit()
@@ -528,6 +529,7 @@ class Panel(QtWidgets.QScrollArea):
         card.addWidget(self.lab_address)
         self.presence_connect = QtWidgets.QPushButton("Connect")
         self.presence_connect.clicked.connect(self._connect_presence)
+        self.lab_address.textChanged.connect(self._update_presence_button)
         card.addWidget(self.presence_connect)
         self.presence_status = self._chip()
         self.presence_status.setText("Data unavailable")
@@ -543,18 +545,25 @@ class Panel(QtWidgets.QScrollArea):
 
     def _connect_presence(self):
         self._presence_error = ""
-        if self.presence_client.connected:
+        address = self.lab_address.text().strip()
+        if self.presence_client.connected and address == self._presence_endpoint:
             self.presence_client.close()
         else:
             try:
-                endpoint = self.presence_client.connect(self.lab_address.text())
+                endpoint = self.presence_client.connect(address)
+                self._presence_endpoint = endpoint
                 self.lab_address.setText(endpoint)
                 self._presence_settings.setValue("lab_presence_url", endpoint)
             except ValueError as error:
                 self._presence_error = str(error)
-        self.presence_connect.setText("Disconnect" if self.presence_client.connected else "Connect")
-        self.lab_address.setEnabled(not self.presence_client.connected)
+        self._update_presence_button()
         self._show_presence()
+
+    def _update_presence_button(self):
+        label = "Connect"
+        if self.presence_client.connected:
+            label = "Disconnect" if self.lab_address.text().strip() == self._presence_endpoint else "Reconnect"
+        self.presence_connect.setText(label)
 
     def _show_presence(self):
         label, tone, detail = self.presence_client.status().display()

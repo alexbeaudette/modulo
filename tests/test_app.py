@@ -305,7 +305,7 @@ def test_lab_presence_card_works_without_a_robot_and_sends_no_commands(app):
 
 
 def test_lab_presence_connect_disconnect_and_bad_address(app):
-    from agilex_app.human_presence import Presence
+    from agilex_app.human_presence import Presence, endpoint_url
     from agilex_app.panel import Panel
 
     bridge = FakeBridge()
@@ -320,17 +320,22 @@ def test_lab_presence_connect_disconnect_and_bad_address(app):
     client = SimpleNamespace(connected=False, status=lambda: Presence())
 
     def connect(address):
-        assert address == "192.168.50.84"
+        endpoint = endpoint_url(address)
         client.connected = True
-        return "http://192.168.50.84:8765/human-presence"
+        return endpoint
 
     client.connect = connect
     client.close = lambda: setattr(client, "connected", False)
     panel.presence_client = client
     panel.lab_address.setText("192.168.50.84")
     panel.presence_connect.click()
-    assert panel.presence_connect.text() == "Disconnect" and not panel.lab_address.isEnabled()
+    assert panel.presence_connect.text() == "Disconnect" and panel.lab_address.isEnabled()
     assert saved[-1] == ("lab_presence_url", "http://192.168.50.84:8765/human-presence")
+    panel.lab_address.setText("192.168.50.85")
+    assert panel.presence_connect.text() == "Reconnect"
+    panel.presence_connect.click()
+    assert client.connected and panel.presence_connect.text() == "Disconnect"
+    assert saved[-1] == ("lab_presence_url", "http://192.168.50.85:8765/human-presence")
     panel.presence_connect.click()
     assert panel.presence_connect.text() == "Connect" and panel.lab_address.isEnabled()
     assert panel.presence_status.text() == "Data unavailable"

@@ -1,8 +1,6 @@
 # rslidar_sdk configuration for the RoboSense Helios on the Hunter.
-# The lidar sends to this computer's wired interface. Set that interface to a
-# static IP on the lidar's network (the old Jetson setup used host
-# 192.168.1.102 for the Helios at 192.168.1.200); the ports below must match the
-# lidar's destination ports (RoboSense defaults 6699 / 7788).
+# The Helios at 192.168.51.50 sends to the Jetson's wired IP 192.168.51.100/24.
+# These ports must match the lidar's configured UDP destination ports.
 common:
   msg_source: 1                  # 1: packets from an online lidar
   send_packet_ros: false
@@ -10,8 +8,8 @@ common:
 lidar:
   - driver:
       lidar_type: RSHELIOS       # 32-beam Helios. RSHELIOS_16P for the 16-beam variant.
-      msop_port: 6699
-      difop_port: 7788
+      msop_port: 2371
+      difop_port: 8311
       imu_port: 0
       user_layer_bytes: 0
       tail_layer_bytes: 0

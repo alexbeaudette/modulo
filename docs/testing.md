@@ -80,7 +80,8 @@ Each check starts only its requested drivers, waits for a ROS sample, writes
 the driver log and sample under `log/runtime_...`, reports PASS/FAIL, then
 stops its processes. Missing/down CAN and inaccessible IMU ports fail with
 setup instructions. No LiDAR message within 40 s fails the LiDAR check;
-inspect its log, Ethernet address, and UDP ports 6699/7788. Set
+inspect its log, Ethernet address, and UDP ports configured in
+`rslidar_helios.yaml` (2371/8311 for the Hunter LiDAR). Set
 `SENSOR_TIMEOUT=60` to change the wait. A check refuses an already-running
 driver with the expected name, so it cannot pass using that driver's sample.
 
