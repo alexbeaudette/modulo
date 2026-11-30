@@ -43,7 +43,7 @@ class DetectionState:
             # can also be inspected, but direct node 3 input is the default.
             objects = ([item.object for item in msg.feature_objects]
                        if hasattr(msg, "feature_objects") else msg.objects)
-            count = 0
+            pedestrians = []
             for obj in objects:
                 if obj.semantic.type != 6:
                     continue
@@ -52,13 +52,13 @@ class DetectionState:
                     raise ValueError("Nonfinite pedestrian position")
                 if self.roi is None or (self.roi[0] <= pos.x <= self.roi[2]
                                         and self.roi[1] <= pos.y <= self.roi[3]):
-                    count += 1
+                    pedestrians.append(dict(x=float(pos.x), y=float(pos.y)))
             with self.lock:
                 if stamp <= self.last_stamp:
                     raise ValueError("Duplicate/reversed detection timestamp")
                 self.last_stamp = stamp
                 self.sequence += 1
-                self.latest = (received_at, age, stamp, count)
+                self.latest = (received_at, age, stamp, pedestrians)
             return True
         except (AttributeError, TypeError, ValueError, OverflowError):
             self.invalidate()
@@ -75,8 +75,9 @@ class DetectionState:
                     session_id=self.session_id, sequence=sequence,
                     frame_id=self.frame_id, scope="roi" if self.roi is not None else "full_scene",
                     roi=list(self.roi) if self.roi is not None else None,
-                    human_present=(latest[3] > 0) if fresh else None,
-                    pedestrian_count=latest[3] if fresh else None,
+                    human_present=bool(latest[3]) if fresh else None,
+                    pedestrian_count=len(latest[3]) if fresh else None,
+                    pedestrians=latest[3] if fresh else None,
                     batch_age_s=batch_age, source_age_s=source_age,
                     source_stamp_s=latest[2] if latest is not None else None,
                     acquisition_age_s=None, coverage_verified=False)

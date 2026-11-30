@@ -110,6 +110,44 @@ def test_endpoint_and_disconnected_status():
     assert Presence().display()[0] == "Data unavailable"
 
 
+def test_positions_keep_source_frame_roi_and_expire_with_status():
+    state = sender.DetectionState("ground_aligned_3", (0., 0., 3., 3.))
+    state.observe(batch(people=((1., 2.), (2., 3.), (10., 2.))), 10.05, 100.)
+    status = decode(state)
+    assert status.frame_id == "ground_aligned_3"
+    assert status.positions(200.1) == ((1., 2.), (2., 3.))
+    assert status.positions(200.36) is None
+    assert state.snapshot("nonce", 101.)["pedestrians"] is None
+    state.observe(batch(10.1, ()), 10.15, 100.1)
+    assert decode(state, 100.2).positions(200.1) == ()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("pedestrians", None), ("pedestrians", [{"x": True, "y": 1}]),
+    ("pedestrians", [{"x": 1, "y": float("inf")}]),
+    ("pedestrians", [{}]), ("pedestrians", [1]),
+    ("pedestrian_count", 2), ("pedestrian_count", True),
+    ("human_present", False), ("frame_id", ""), ("frame_id", []),
+])
+def test_malformed_spatial_payload_is_rejected(field, value):
+    state = sender.DetectionState("ground_aligned_3")
+    state.observe(batch(), 10.05, 100.)
+    payload = state.snapshot("nonce", 100.1)
+    payload[field] = value
+    with pytest.raises(ValueError):
+        decode_response(json.dumps(payload).encode(), "nonce", 200.)
+
+
+def test_old_boolean_helper_remains_compatible_without_inventing_positions():
+    state = sender.DetectionState("ground_aligned_3")
+    state.observe(batch(), 10.05, 100.)
+    payload = state.snapshot("nonce", 100.1)
+    del payload["pedestrians"]
+    status = decode_response(json.dumps(payload).encode(), "nonce", 200.)
+    assert status.display(200.1)[0] == "Person detected"
+    assert status.positions(200.1) is None
+
+
 def test_real_http_round_trip_and_detection_dropout():
     import threading
     import time
@@ -122,7 +160,9 @@ def test_real_http_round_trip_and_detection_dropout():
     thread.start()
     endpoint = f"http://127.0.0.1:{server.server_port}/human-presence"
     try:
-        assert fetch_status(endpoint).display()[0] == "Person detected"
+        status = fetch_status(endpoint)
+        assert status.display()[0] == "Person detected"
+        assert status.positions() == ((1., 2.),)
         state.invalidate()
         assert fetch_status(endpoint).display()[0] == "Data unavailable"
         state.observe(batch(10.1, ()), 10.11, time.monotonic())

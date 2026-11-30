@@ -12,10 +12,11 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from . import theme
+from .human_presence import Presence
 from .model import VehicleModel
 from .qt import QtCore, QtGui, QtWidgets, Signal, event_position
 
-LAYERS = ("Map", "LiDAR", "Vehicle", "Goal", "Paths", "MPC", "Debug")
+LAYERS = ("Map", "LiDAR", "Vehicle", "Goal", "Paths", "MPC", "Debug", "People")
 RASTER = 0.05            # [m] map cloud cell
 FRAME_WIDTH = 14.0       # [m] across the view when framing the vehicle
 SCAN_WIDTH = 30.0        # [m] across the live scan while recording
@@ -134,11 +135,14 @@ class MapView(QtWidgets.QWidget):
         self.show_vehicle = True
         self.show_goal = False
         self.hitch_calibration = False
+        self.presence = Presence()
+        self.pedestrian_alignment = None
         self.frame = "map"               # base_link while recording: the scan around the vehicle, no map yet
         self.layers = dict.fromkeys(LAYERS, True)
         self.tool = ""
         self._anchor = self._cursor = None
         self._pan = None
+        self._mouse_position = None
         self._models = {}                # role -> (urdf, VehicleModel)
         self._map_version = -1
         self._map_image = self._map_rect = None
@@ -287,8 +291,40 @@ class MapView(QtWidgets.QWidget):
             self._hitch_detection(painter)
         self._tool_arrow(painter)
         painter.resetTransform()
+        self._people(painter)
         self._overlay(painter)
         painter.end()
+
+    def pedestrian_points(self, now=None):
+        """Only fresh positions with a registration for this map and exact input frame."""
+        alignment = self.pedestrian_alignment
+        points = self.presence.positions(now)
+        if (self.frame != "map" or not self.layers["People"] or alignment is None
+                or not alignment.matches(self._lanelet_name, self.presence.frame_id)
+                or points is None or not points):
+            return np.empty((0, 2))
+        return alignment.apply(points)
+
+    def _people(self, painter):
+        # Fixed pixel size keeps both the silhouette and its tag readable at any zoom.
+        for x, y in self.pedestrian_points():
+            position = self.world_transform().map(QtCore.QPointF(x, y))
+            painter.save()
+            painter.translate(position)
+            painter.setPen(pen(theme.WARN, 2.5))
+            painter.setBrush(theme.color(theme.WINDOW))
+            painter.drawEllipse(QtCore.QPointF(0, 0), 13, 13)
+            painter.setBrush(theme.color(theme.WARN))
+            painter.drawEllipse(QtCore.QPointF(0, -6), 3, 3)
+            for ax, ay, bx, by in ((0, -2, 0, 4), (-5, 1, 5, 1), (0, 4, -4, 9), (0, 4, 4, 9)):
+                painter.drawLine(QtCore.QPointF(ax, ay), QtCore.QPointF(bx, by))
+            tag = QtCore.QRectF(17, -11, 58, 22)
+            painter.setPen(pen(theme.WARN, 1))
+            painter.setBrush(theme.color(theme.WINDOW))
+            painter.drawRoundedRect(tag, 4, 4)
+            painter.setPen(theme.color(theme.TEXT))
+            painter.drawText(tag, QtCore.Qt.AlignCenter, "Person")
+            painter.restore()
 
     def _map_layers(self, painter):
         overlays = getattr(self.bridge, 'pose_overlays_visible', True)
@@ -484,6 +520,11 @@ class MapView(QtWidgets.QWidget):
         for end in (x, x + bar):
             painter.drawLine(QtCore.QPointF(end, y - 4), QtCore.QPointF(end, y + 4))
         painter.drawText(QtCore.QPointF(x + bar + 8, y + 4), f"{metres:g} m")
+        if self._mouse_position is not None:
+            mx, my = self.to_world(self._mouse_position)
+            painter.drawText(QtCore.QRectF(0, self.height() - 38, self.width() - 16, 24),
+                             QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
+                             f"{self.frame}  x {mx:.2f} m   y {my:.2f} m")
         if self.tool:
             text = ("Initial pose" if self.tool == "pose" else "Goal") + \
                 ": press at the position, drag towards the heading. Esc cancels."
@@ -532,6 +573,8 @@ class MapView(QtWidgets.QWidget):
 
     def mouseMoveEvent(self, event):
         position = event_position(event)
+        self._mouse_position = position
+        self.update()
         if self.tool and self._anchor is not None:
             self._cursor = self.to_world(position)
             self.update()
@@ -541,6 +584,11 @@ class MapView(QtWidgets.QWidget):
             self.set_follow(False)
             self.center -= np.array([delta.x(), -delta.y()]) / self.scale
             self.update()
+
+    def leaveEvent(self, event):
+        self._mouse_position = None
+        self.update()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self.tool and self._anchor is not None and event.button() == QtCore.Qt.LeftButton:

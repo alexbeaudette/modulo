@@ -10,6 +10,7 @@ import numpy as np
 from . import theme
 from .human_presence import PresenceClient
 from .map_view import LAYERS
+from .pedestrian_alignment import load_alignment
 from .qt import QtCore, QtGui, QtWidgets
 
 MOVING_SPEED = 0.02   # [m/s]
@@ -538,10 +539,33 @@ class Panel(QtWidgets.QScrollArea):
         self.presence_detail.setObjectName("muted")
         self.presence_detail.setWordWrap(True)
         card.addWidget(self.presence_detail)
+        self.presence_positions = QtWidgets.QLabel()
+        self.presence_positions.setObjectName("muted")
+        self.presence_positions.setWordWrap(True)
+        card.addWidget(self.presence_positions)
+        self.presence_alignment = QtWidgets.QLabel("Map alignment required")
+        self.presence_alignment.setObjectName("muted")
+        self.presence_alignment.setWordWrap(True)
+        card.addWidget(self.presence_alignment)
+        self.load_presence_alignment = QtWidgets.QPushButton("Load map alignment…")
+        self.load_presence_alignment.clicked.connect(self._load_presence_alignment)
+        card.addWidget(self.load_presence_alignment)
         note = QtWidgets.QLabel("Display only · vehicle control is not connected")
         note.setObjectName("note")
         note.setWordWrap(True)
         card.addWidget(note)
+
+    def _load_presence_alignment(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load pedestrian map alignment", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            alignment = load_alignment(path)
+        except (OSError, ValueError, TypeError) as error:
+            QtWidgets.QMessageBox.warning(self, "Cannot load alignment", str(error))
+            return
+        self.view.pedestrian_alignment = alignment
+        self._show_presence()
 
     def _connect_presence(self):
         self._presence_error = ""
@@ -566,13 +590,40 @@ class Panel(QtWidgets.QScrollArea):
         self.presence_connect.setText(label)
 
     def _show_presence(self):
-        label, tone, detail = self.presence_client.status().display()
+        status = self.presence_client.status()
+        self.view.presence = status
+        label, tone, detail = status.display()
         self.presence_status.setText(label)
         set_tone(self.presence_status, tone)
         set_elided(self.presence_detail, self._presence_error or detail, 2)
+        points = status.positions()
+        if points:
+            text = "; ".join(f"({x:.2f}, {y:.2f})" for x, y in points)
+            self.presence_positions.setText(f"{status.frame_id} · metres: {text}")
+        else:
+            self.presence_positions.setText("")
+        alignment = self.view.pedestrian_alignment
+        if alignment is None:
+            text = "Map alignment required"
+        elif alignment.map_name != self.view._lanelet_name:
+            text = f"Alignment is for map {alignment.map_name}; select that map or load another alignment"
+        elif status.frame_id and alignment.source_frame != status.frame_id:
+            text = f"Alignment needs frame {alignment.source_frame}; received {status.frame_id}"
+        elif points is None and status.human_present is not None and label != "Data unavailable":
+            text = "Update the lab helper to send person positions"
+        else:
+            if alignment.method == "global_raster_search_then_robust_planar_icp":
+                text = f"Candidate loaded · cloud inlier RMS {alignment.rmse_m:.3f} m"
+                if alignment.physical_validation != "verified":
+                    text += " · check positions in the lab"
+            else:
+                text = f"Map alignment loaded · fit RMS {alignment.rmse_m:.3f} m"
+        self.presence_alignment.setText(text)
+        self.view.update()
 
     def closeEvent(self, event):
         self.presence_client.close()
+        self.view.presence = self.presence_client.status()
         super().closeEvent(event)
 
     def _vehicle(self, layout):

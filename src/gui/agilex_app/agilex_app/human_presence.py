@@ -37,6 +37,12 @@ class Presence:
     expires_at: float = -math.inf
     scope: str = ""
     detail: str = "Not connected"
+    frame_id: str = ""
+    pedestrians: object = None  # None for the original Boolean-only publisher; otherwise tuple of (x, y)
+
+    def positions(self, now=None):
+        now = time.monotonic() if now is None else now
+        return self.pedestrians if self.human_present is not None and now < self.expires_at else None
 
     def display(self, now=None):
         now = time.monotonic() if now is None else now
@@ -69,8 +75,24 @@ def decode_response(raw, request_id, started_at):
         raise ValueError("Missing or invalid detection age")
     scope = data["scope"]
     detail = "Node 3 · " + ("configured crossing" if scope == "roi" else "whole detection scene")
+    frame_id = data.get("frame_id", "")
+    pedestrians = None
+    if "pedestrians" in data:
+        raw_people = data["pedestrians"]
+        if (not isinstance(frame_id, str) or not frame_id or not isinstance(raw_people, list)
+                or type(data.get("pedestrian_count")) is not int
+                or len(raw_people) != data["pedestrian_count"] or bool(raw_people) != present):
+            raise ValueError("Invalid pedestrian positions or count")
+        positions = []
+        for person in raw_people:
+            if not isinstance(person, dict) or any(
+                    type(person.get(axis)) not in (int, float) or not math.isfinite(person[axis])
+                    for axis in ("x", "y")):
+                raise ValueError("Invalid pedestrian coordinates")
+            positions.append((float(person["x"]), float(person["y"])))
+        pedestrians = tuple(positions)
     # Count network delay conservatively without comparing computer clocks.
-    return Presence(present, started_at + MAX_AGE_S - max(ages), scope, detail)
+    return Presence(present, started_at + MAX_AGE_S - max(ages), scope, detail, frame_id, pedestrians)
 
 
 def fetch_status(endpoint):

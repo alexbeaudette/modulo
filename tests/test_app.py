@@ -342,6 +342,48 @@ def test_lab_presence_connect_disconnect_and_bad_address(app):
     panel.close()
 
 
+def test_people_are_drawn_only_with_fresh_matching_map_registration(app, tmp_path, monkeypatch):
+    from agilex_app.human_presence import Presence
+    from agilex_app.pedestrian_alignment import Alignment
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view.resize(800, 600)
+    view.refresh("lab")
+    status = Presence(True, float("inf"), "full_scene", "Node 3", "ground_aligned_3", ((1., 2.),))
+    view.presence = status
+    assert not len(view.pedestrian_points())
+    alignment = Alignment("lab", "ground_aligned_3", 10., -3., math.pi / 2, 0., 0.)
+    path = tmp_path / "alignment.json"
+    import json
+    path.write_text(json.dumps(alignment.as_dict()))
+    panel = Panel(bridge, view)
+    panel.presence_client = SimpleNamespace(status=lambda: status, close=lambda: None)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a: (str(path), "JSON"))
+    panel.load_presence_alignment.click()
+    assert "loaded" in panel.presence_alignment.text()
+    np.testing.assert_allclose(view.pedestrian_points(), [[8., -2.]])
+    view.center = np.array([8., -2.])
+    image_with_person = view.grab().toImage()
+    view.set_layer("People", False)
+    assert image_with_person != view.grab().toImage()  # silhouette and tag were painted
+    assert not len(view.pedestrian_points())
+    view.set_layer("People", True)
+    assert not len(view.pedestrian_points(float("inf")))  # timeout hides the old marker
+    view.frame = "base_link"
+    assert not len(view.pedestrian_points())
+    view.frame = "map"
+    view.refresh("other_map")
+    assert not len(view.pedestrian_points())
+    view.refresh("lab")
+    view.presence = Presence(True, float("inf"), "full_scene", "Node 3", "mec_1", ((1., 2.),))
+    assert not len(view.pedestrian_points())
+    view.presence = Presence(False, float("inf"), "full_scene", "Node 3", "ground_aligned_3", ())
+    assert not len(view.pedestrian_points())
+    panel.close()
+
+
 def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app, monkeypatch):
     from agilex_app.panel import Panel, IDLE, RECORDING, ENGAGED
     bridge = FakeBridge()

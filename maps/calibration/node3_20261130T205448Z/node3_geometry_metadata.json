@@ -1,0 +1,588 @@
+{
+  "cloud": {
+    "background_walls_floor_preserved": true,
+    "coordinate_units": "metres",
+    "dtype": "float32",
+    "export_frame": "rslidar_front",
+    "filters": [
+      "Remove points with any nonfinite XYZ",
+      "0.10 m voxel centroid downsampling"
+    ],
+    "no_roi_height_ground_background_semantic_or_outlier_filter": true,
+    "npz_array": "points_xyz",
+    "original_fields": [
+      [
+        "x",
+        0,
+        7,
+        1
+      ],
+      [
+        "y",
+        4,
+        7,
+        1
+      ],
+      [
+        "z",
+        8,
+        7,
+        1
+      ],
+      [
+        "intensity",
+        16,
+        2,
+        1
+      ],
+      [
+        "ring",
+        18,
+        4,
+        1
+      ],
+      [
+        "timestamp",
+        24,
+        8,
+        1
+      ]
+    ],
+    "original_frame": "rslidar_front",
+    "point_counts": {
+      "after_voxel_downsampling": 15040,
+      "before_voxel_downsampling": 569355,
+      "removed_nonfinite_points": 6645,
+      "sampled_input_points": 576000
+    },
+    "sample_count": 10,
+    "sampled_scans": [
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072089702480130,
+          "nsecs": 702480130,
+          "seconds": 1796072089.70248,
+          "secs": 1796072089
+        },
+        "finite_points": 56925,
+        "header_stamp": {
+          "nanoseconds": 1796072089698469400,
+          "nsecs": 698469400,
+          "seconds": 1796072089.6984694,
+          "secs": 1796072089
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 675,
+        "scan_index": 1
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072091301135379,
+          "nsecs": 301135379,
+          "seconds": 1796072091.3011353,
+          "secs": 1796072091
+        },
+        "finite_points": 56944,
+        "header_stamp": {
+          "nanoseconds": 1796072091298291922,
+          "nsecs": 298291922,
+          "seconds": 1796072091.298292,
+          "secs": 1796072091
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 656,
+        "scan_index": 17
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072092902030550,
+          "nsecs": 902030550,
+          "seconds": 1796072092.9020305,
+          "secs": 1796072092
+        },
+        "finite_points": 56953,
+        "header_stamp": {
+          "nanoseconds": 1796072092898200274,
+          "nsecs": 898200274,
+          "seconds": 1796072092.8982003,
+          "secs": 1796072092
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 647,
+        "scan_index": 33
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072094602022158,
+          "nsecs": 602022158,
+          "seconds": 1796072094.6020222,
+          "secs": 1796072094
+        },
+        "finite_points": 56936,
+        "header_stamp": {
+          "nanoseconds": 1796072094598026752,
+          "nsecs": 598026752,
+          "seconds": 1796072094.5980268,
+          "secs": 1796072094
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 664,
+        "scan_index": 50
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072096201115534,
+          "nsecs": 201115534,
+          "seconds": 1796072096.2011156,
+          "secs": 1796072096
+        },
+        "finite_points": 56936,
+        "header_stamp": {
+          "nanoseconds": 1796072096197820663,
+          "nsecs": 197820663,
+          "seconds": 1796072096.1978207,
+          "secs": 1796072096
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 664,
+        "scan_index": 66
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072097802522583,
+          "nsecs": 802522583,
+          "seconds": 1796072097.8025227,
+          "secs": 1796072097
+        },
+        "finite_points": 56935,
+        "header_stamp": {
+          "nanoseconds": 1796072097798423290,
+          "nsecs": 798423290,
+          "seconds": 1796072097.7984233,
+          "secs": 1796072097
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 665,
+        "scan_index": 82
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072099402546074,
+          "nsecs": 402546074,
+          "seconds": 1796072099.4025462,
+          "secs": 1796072099
+        },
+        "finite_points": 56935,
+        "header_stamp": {
+          "nanoseconds": 1796072099398330927,
+          "nsecs": 398330927,
+          "seconds": 1796072099.398331,
+          "secs": 1796072099
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 665,
+        "scan_index": 98
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072101102650019,
+          "nsecs": 102650019,
+          "seconds": 1796072101.10265,
+          "secs": 1796072101
+        },
+        "finite_points": 56934,
+        "header_stamp": {
+          "nanoseconds": 1796072101098088503,
+          "nsecs": 98088503,
+          "seconds": 1796072101.0980885,
+          "secs": 1796072101
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 666,
+        "scan_index": 115
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072102702200596,
+          "nsecs": 702200596,
+          "seconds": 1796072102.7022007,
+          "secs": 1796072102
+        },
+        "finite_points": 56938,
+        "header_stamp": {
+          "nanoseconds": 1796072102697997570,
+          "nsecs": 697997570,
+          "seconds": 1796072102.6979976,
+          "secs": 1796072102
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 662,
+        "scan_index": 131
+      },
+      {
+        "bag_stamp": {
+          "nanoseconds": 1796072104302867310,
+          "nsecs": 302867310,
+          "seconds": 1796072104.3028674,
+          "secs": 1796072104
+        },
+        "finite_points": 56919,
+        "header_stamp": {
+          "nanoseconds": 1796072104298563004,
+          "nsecs": 298563004,
+          "seconds": 1796072104.298563,
+          "secs": 1796072104
+        },
+        "input_points": 57600,
+        "removed_nonfinite_points": 681,
+        "scan_index": 147
+      }
+    ],
+    "sampling": "Ten nearest scans to evenly spaced header times across the TF-resolvable interval; no extrapolation",
+    "scans_with_timestamp_resolvable_tf": 147,
+    "shape": [
+      15040,
+      3
+    ],
+    "topic": "/rslidar_points_front",
+    "total_recorded_scans": 148,
+    "voxel_grid_origin_raw_m": [
+      0,
+      0,
+      0
+    ],
+    "voxel_method": "floor(XYZ / 0.10), centroid of every occupied voxel, float64 accumulation then float32 output",
+    "voxel_size_m": 0.1,
+    "xyz_max_raw_m": [
+      15.808345794677734,
+      15.042726516723633,
+      3.4621334075927734
+    ],
+    "xyz_min_raw_m": [
+      -13.589179039001465,
+      -12.741470336914062,
+      0.12945450842380524
+    ]
+  },
+  "created_utc": "2026-11-30T20:57:04.826403+00:00",
+  "detection_frames": {
+    "ground_aligned_3": 149
+  },
+  "export_file": {
+    "bytes": 163574,
+    "name": "node3_geometry_raw_xyz_0p10m.npz",
+    "sha256": "05a80922e7228cdb74419fd2b33f88a6663fe2355f9df5b72d6caa3bac77833a"
+  },
+  "map_alignment": {
+    "estimated": false,
+    "matrix": null
+  },
+  "schema": "indoorperception.node3_geometry_export.v1",
+  "source_bag": {
+    "bytes": 273970024,
+    "closed_indexed_and_all_messages_read": true,
+    "end_time_s": 1796072104.3120923,
+    "path": "/home/mvsadmin/Documents/IndoorPerception/recordings/node3_geometry_20261130T205448Z/node3_geometry.bag",
+    "recorded_message_span_s": 14.733164072036743,
+    "recorder_exit_status": 0,
+    "requested_duration_s": 15,
+    "requested_topics": [
+      "/rslidar_points_front",
+      "/tf",
+      "/tf_static",
+      "/lidar_euclidean/objects"
+    ],
+    "requested_topics_without_messages": [
+      "/tf_static"
+    ],
+    "sha256": "28e310cadebac9da9f1f9ea5ac7fd126380054438db063c4c2cbb4831d85dbab",
+    "start_time_s": 1796072089.5789282,
+    "topics": {
+      "/lidar_euclidean/objects": {
+        "messages": 149,
+        "type": "autoware_perception_msgs/DynamicObjectWithFeatureArray"
+      },
+      "/rslidar_points_front": {
+        "messages": 148,
+        "type": "sensor_msgs/PointCloud2"
+      },
+      "/tf": {
+        "messages": 1176,
+        "type": "tf2_msgs/TFMessage"
+      }
+    },
+    "total_messages": 1473
+  },
+  "source_host": "indoornode3",
+  "source_hostname": "mvsadmin-desktop",
+  "transform": {
+    "all_recorded_tf_edges": [
+      {
+        "changing": false,
+        "child_frame": "rslidar_front_3",
+        "direction": "ground_aligned_3 <- rslidar_front_3",
+        "first_stamp": {
+          "nanoseconds": 1796072089644813907,
+          "nsecs": 644813907,
+          "seconds": 1796072089.644814,
+          "secs": 1796072089
+        },
+        "last_stamp": {
+          "nanoseconds": 1796072104337040797,
+          "nsecs": 337040797,
+          "seconds": 1796072104.337041,
+          "secs": 1796072104
+        },
+        "matrix_parent_from_child": [
+          [
+            -0.7337652486509696,
+            -0.6793051976211525,
+            0.011532924913799399,
+            0.0
+          ],
+          [
+            -0.6793265219908887,
+            0.7333219933830877,
+            -0.027465078562007396,
+            0.0
+          ],
+          [
+            0.010199823132920066,
+            -0.027987541970343192,
+            -0.9995562320862768,
+            3.1142
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "max_rotation_matrix_element_change": 0.0,
+        "max_translation_change_m": 0.0,
+        "messages": 294,
+        "parent_frame": "ground_aligned_3",
+        "topics": [
+          "/tf"
+        ]
+      },
+      {
+        "changing": false,
+        "child_frame": "left_cam_3",
+        "direction": "rslidar_front_3 <- left_cam_3",
+        "first_stamp": {
+          "nanoseconds": 1796072089643861552,
+          "nsecs": 643861552,
+          "seconds": 1796072089.6438615,
+          "secs": 1796072089
+        },
+        "last_stamp": {
+          "nanoseconds": 1796072104337042845,
+          "nsecs": 337042845,
+          "seconds": 1796072104.3370428,
+          "secs": 1796072104
+        },
+        "matrix_parent_from_child": [
+          [
+            -0.5228283500009241,
+            0.6940599222270518,
+            0.4949053856986101,
+            0.020098
+          ],
+          [
+            -0.5222519778918671,
+            -0.7196598087494832,
+            0.45753975921081436,
+            0.052299
+          ],
+          [
+            0.6737235249145928,
+            -0.01925055918242627,
+            0.7387327175290261,
+            0.081743
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "max_rotation_matrix_element_change": 0.0,
+        "max_translation_change_m": 0.0,
+        "messages": 294,
+        "parent_frame": "rslidar_front_3",
+        "topics": [
+          "/tf"
+        ]
+      },
+      {
+        "changing": false,
+        "child_frame": "right_cam_3",
+        "direction": "rslidar_front_3 <- right_cam_3",
+        "first_stamp": {
+          "nanoseconds": 1796072089646874623,
+          "nsecs": 646874623,
+          "seconds": 1796072089.6468747,
+          "secs": 1796072089
+        },
+        "last_stamp": {
+          "nanoseconds": 1796072104338860289,
+          "nsecs": 338860289,
+          "seconds": 1796072104.3388603,
+          "secs": 1796072104
+        },
+        "matrix_parent_from_child": [
+          [
+            0.6948335452554075,
+            0.5178694470436237,
+            -0.49901661315684975,
+            -0.079726
+          ],
+          [
+            -0.7191088479784876,
+            0.4912091273182985,
+            -0.4915242191370105,
+            -0.08864
+          ],
+          [
+            -0.00942386050692337,
+            0.7003747775712136,
+            0.7137130808631849,
+            0.087909
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "max_rotation_matrix_element_change": 0.0,
+        "max_translation_change_m": 0.0,
+        "messages": 294,
+        "parent_frame": "rslidar_front_3",
+        "topics": [
+          "/tf"
+        ]
+      },
+      {
+        "changing": false,
+        "child_frame": "rslidar_front",
+        "direction": "rslidar_front_3 <- rslidar_front",
+        "first_stamp": {
+          "nanoseconds": 1796072089647979943,
+          "nsecs": 647979943,
+          "seconds": 1796072089.64798,
+          "secs": 1796072089
+        },
+        "last_stamp": {
+          "nanoseconds": 1796072104340208276,
+          "nsecs": 340208276,
+          "seconds": 1796072104.3402083,
+          "secs": 1796072104
+        },
+        "matrix_parent_from_child": [
+          [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "max_rotation_matrix_element_change": 0.0,
+        "max_translation_change_m": 0.0,
+        "messages": 294,
+        "parent_frame": "rslidar_front_3",
+        "topics": [
+          "/tf"
+        ]
+      }
+    ],
+    "chain_source_to_target": [
+      "rslidar_front",
+      "rslidar_front_3",
+      "ground_aligned_3"
+    ],
+    "changing_or_inconsistent_transforms": [],
+    "conflicting_parents": {},
+    "constant_over_recorded_tf_and_selected_scans": true,
+    "coordinate_and_translation_units": "metres",
+    "direction": "ground_aligned_3 <- rslidar_front",
+    "equation": "[x_ground, y_ground, z_ground, 1]^T = matrix_target_from_source @ [x_raw, y_raw, z_raw, 1]^T",
+    "matrix_layout": "4x4 row-major JSON rows; homogeneous column vectors",
+    "matrix_target_from_source": [
+      [
+        -0.7337652486509696,
+        -0.6793051976211525,
+        0.011532924913799399,
+        0.0
+      ],
+      [
+        -0.6793265219908887,
+        0.7333219933830877,
+        -0.027465078562007396,
+        0.0
+      ],
+      [
+        0.010199823132920066,
+        -0.027987541970343192,
+        -0.9995562320862768,
+        3.1142
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "missing_required_edges": [],
+    "notes": [
+      "No /tf_static messages were recorded; the required constant transforms were broadcast on /tf.",
+      "Any scans outside recorded TF time coverage were excluded from sampling; no transform was invented.",
+      "Configured transform captured from TF; physical calibration accuracy has not been independently verified."
+    ],
+    "raw_scans_without_exact_time_tf": [
+      {
+        "reason": "Lookup would require extrapolation 0.049455881s into the past.  Requested time 1796072089.598524094 but the earliest data is at time 1796072089.647979975, when looking up transform from frame [rslidar_front] to frame [ground_aligned_3]",
+        "scan_index": 0,
+        "stamp": {
+          "nanoseconds": 1796072089598524094,
+          "nsecs": 598524094,
+          "seconds": 1796072089.598524,
+          "secs": 1796072089
+        }
+      }
+    ],
+    "reference_header_stamp": {
+      "nanoseconds": 1796072097798423290,
+      "nsecs": 798423290,
+      "seconds": 1796072097.7984233,
+      "secs": 1796072097
+    },
+    "resolution": "tf2 BufferCore exact-time lookup using only TF read from source bag",
+    "rotation_units": "dimensionless",
+    "source_frame": "rslidar_front",
+    "target_frame": "ground_aligned_3"
+  }
+}

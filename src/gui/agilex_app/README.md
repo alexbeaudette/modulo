@@ -44,6 +44,15 @@ and source-header age must be under 0.5 seconds, including the HTTP request
 duration. A live HTTP server cannot keep a silent sensor looking fresh.
 Network errors, invalid data and disconnects show unavailable.
 
+The updated lab helper also sends pedestrian XY positions. After loading a
+measured alignment with **Load map alignment…**, the **People** layer draws a
+person silhouette and **Person** tag at each fresh map position. The card shows
+source coordinates in metres for calibration; hovering over the map shows map
+coordinates at the lower right. An alignment is specific to the selected map
+and source frame. Old Boolean-only helpers still show status, without markers.
+See [person markers and calibration](../../../docs/indoor_perception_integration.md#person-markers-and-map-calibration)
+for measuring correspondences and generating the alignment file.
+
 This first integration is display-only. It does not update map occupancy,
 publish vehicle commands, slow/stop the robot, or certify a clear crossing.
 The lab-side helper reads node 3 directly using its already installed ROS 1

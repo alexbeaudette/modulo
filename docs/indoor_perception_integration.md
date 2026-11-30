@@ -221,6 +221,7 @@ to reject cached replies. Example fields:
   "roi": null,
   "human_present": true,
   "pedestrian_count": 1,
+  "pedestrians": [{"x": 1.2, "y": 3.4}],
   "batch_age_s": 0.02,
   "source_age_s": 0.06,
   "source_stamp_s": 1796060000.0,
@@ -254,6 +255,157 @@ freshness and coverage. A Boolean supports a fixed crossing hold; distances,
 moving-obstacle prediction and map occupancy need spatial observations and
 measured map registration as described below.
 
+## Person markers and map calibration
+
+The lab helper now sends the detected pedestrian centres as `pedestrians`, an
+array of `{x, y}` in its reported `frame_id`. Positions use the same ROI and
+freshness checks as the Boolean. A valid empty batch sends `[]`; unavailable
+data sends `null`. The app still accepts the earlier Boolean-only helper, but
+cannot place a map marker from that response. Recopy `lab_human_presence.py`
+using the command above and restart only that helper on the lab host. Transfer
+the updated app source, including `pedestrian_alignment.py`, and rebuild the
+app on the Jetson as above.
+
+The app draws a person silhouette and **Person** tag for every fresh position
+in the **People** layer. **Load map alignment…** selects a JSON calibration
+file. Markers require an exact match between that file's map name, the selected
+map and the response's source frame. They disappear on expired data, empty
+observations, disconnect, a mismatched map/frame, or the live vehicle-frame
+view used for sensor recording. The alignment is loaded for the current app
+run; load it again after restarting the app. This visualization does not add
+tracking IDs, occupancy or vehicle-control behavior.
+
+### What transform is needed
+
+For node 3's ground-aligned coordinates and the planar AgileX map, fit
+`map <- ground_aligned_3` as yaw plus XY translation:
+
+```text
+[map_x]   [cos(yaw) -sin(yaw)] [node_x]   [tx]
+[map_y] = [sin(yaw)  cos(yaw)] [node_y] + [ty]
+```
+
+Both frames must use metres and parallel vertical axes. This is a planar
+display calibration; it does not estimate height, pitch or roll. The map origin
+is **not its visual centre**: for `lab_T_map_oct_21`, it is the truck rear axle
+at the start of recording, as recorded in that map's metadata. The existing
+ROS 1 `mec_1 <- ground_aligned_3` transform does not establish the remaining
+alignment to AgileX's map. A new map or moved sensor requires new calibration.
+
+### Measure matching points
+
+No robot-recognition training is needed. Use at least three spread-out,
+noncollinear positions in the node's scene whose XY coordinates are known in
+the map. Four to six positions plus independent check positions are useful.
+Choose fixed physical references or have one person stand at marked positions
+whose map coordinates have been measured. Use the **same physical centre** in
+both coordinate sets; the edge of a wall is not the planner's inset drivable
+boundary. With a stationary person, collect several fresh source readings and
+average them to reduce centre jitter. Keep other people out of the scene when
+identifying which detection belongs to a mark.
+
+The **Lab pedestrians** card shows fresh node-frame positions in metres.
+Hovering over a physical feature in the app's map shows map-frame XY at the
+lower right; zoom in to identify the feature accurately. Record measurements
+in a CSV, one correspondence per row, without a header:
+
+```text
+sensor_x,sensor_y,map_x,map_y
+```
+
+The line above describes the columns, not literal CSV input. Use only measured
+numbers; no installation-specific coordinates are supplied. From the AgileX
+checkout, generate a new alignment file:
+
+```bash
+python3 scripts/calibrate_pedestrians.py measured_points.csv node3_alignment.json \
+  --map-name lab_T_map_oct_21
+```
+
+Use the exact selected map name (including `generated/` if shown). The command
+requires NumPy, fits a rigid rotation and translation, prints the residuals,
+and refuses insufficient/collinear points, nonfinite values and any individual
+residual above 0.25 m. `--max-error` explicitly changes that fit limit. It never
+overwrites an existing output. A small fit residual alone does not verify the
+chosen physical correspondences or establish accuracy away from those points.
+
+Load the JSON with **Lab pedestrians → Load map alignment…**. Check the icon
+at additional measured positions and while walking between them; verify both
+axes and the distance scale. Check two people, an empty batch and helper/network
+dropout. A stale person must disappear. Keep the file with the map it calibrates.
+
+LiDAR cloud registration is another way to estimate the transform: match the
+node's static cloud to the robot's map cloud using shared walls/corners. ICP
+refines an initial alignment and depends on overlapping geometry; the
+[Open3D ICP tutorial](https://www.open3d.org/docs/release/tutorial/pipelines/icp_registration.html)
+documents its initial transform and residual evaluation. The current HTTP
+connection contains objects, not the node's raw cloud. Before implementing
+cloud alignment, obtain that cloud and its exact frame, a rough initial pose,
+and useful overlap with the map. The default map contains a wall-height band,
+so matching floor-only points would not supply that overlap.
+
+### Node 3 cloud alignment from the November 30 capture
+
+The exported node 3 raw cloud and recorded TF have now been processed offline.
+The original capture remains on `indoornode3`; the compact input, original
+metadata, overlay, diagnostic report and candidate alignment are saved under
+[`maps/calibration/node3_20261130T205448Z`](../maps/calibration/node3_20261130T205448Z).
+The cloud checksum matches its metadata. Its 15,040 finite points are transformed
+from local `rslidar_front` to `ground_aligned_3` using the full recorded 4×4 TF,
+including the upside-down sensor mounting. The generic raw frame is used only
+within this single-node export; it is not merged with another sensor's alias.
+
+The repeatable offline command is:
+
+```bash
+MPLCONFIGDIR=/tmp/agilex-mpl .venv-mapping/bin/python scripts/align_pedestrian_cloud.py \
+  /path/to/node3_geometry_raw_xyz_0p10m.npz \
+  /path/to/node3_geometry_metadata.json \
+  maps/calibration/a_new_output_name
+```
+
+The script checks the export hash, units, frame direction and rigid TF, then
+searches all headings at 3° spacing and translation peaks by raster correlation.
+It refines 100 candidates with robust planar ICP, compares distinct solutions
+with point-to-plane matching, and repeats the selected fit over three height
+bands. NumPy, SciPy, Matplotlib and PyYAML are required; no ROS runtime or Open3D
+is required. Output directories are never overwritten. Weak or ambiguous fits
+produce diagnostics but no app alignment file. The numerical candidate checks
+are diagnostic heuristics, not a proof that the physical correspondence is right.
+
+For `lab_T_map_oct_21`, the leading **candidate** converts `ground_aligned_3`
+coordinates to `map` with translation **(7.0231, 8.1508) m** and yaw
+**94.3147°** (1.64610124 rad). Its 4×4 diagnostic matrix fixes z to the map
+metadata's floor height, −0.325 m; only XY and yaw were estimated. The report
+also saves the composed `map <- rslidar_front` matrix. These are not validated
+full-3D calibrations.
+
+Approximately 78.5% of occupied source XY cells are within 0.20 m of map
+geometry. Under the stricter 3D-distance/plane-residual limits, 53.7% of the
+selected source points are accepted, with 0.0413 m plane RMS **among inliers**.
+The next distinct fit accepts 45.1%. The largest shift from the combined fit
+when refitting a separate height band is 0.265 m. These residuals and shifts
+are diagnostics, not a bound on person-position error. All height bands reuse
+the same capture. The recorded ground alignment, sensor mounting and map
+geometry still require a physical plausibility check.
+
+Transfer `node3_alignment_candidate.json` to the Jetson and choose it with
+**Lab pedestrians → Load map alignment…**, with `lab_T_map_oct_21` selected.
+The card identifies a cloud candidate and requests a lab position check.
+Update/restart only the standalone lab helper so it exports person positions;
+the inspected lab installation still had the older Boolean-only version.
+The updated app must also be deployed and rebuilt on the Jetson.
+
+For an initial check, have one person walk through recognizable parts of the
+T-junction and along both map axes, with the robot stationary. Confirm the
+marker follows the same side of the corridor and turns at the same junction.
+This needs no tape-measure survey. Inspect
+[`alignment_overlay.png`](../maps/calibration/node3_20261130T205448Z/alignment_overlay.png)
+alongside the live behavior. Check empty observations and helper disconnects.
+Keep the alignment as a candidate until the lab behavior has been checked.
+Changes to the sensor mounting, source calibration or map coordinates require
+rechecking/recomputing it; moving furniture alone does not change the transform.
+
 ## Receiver mapping for AgileX
 
 Start with a perception-only relay and visualization. The selected deployment
@@ -269,8 +421,8 @@ lab ROS 1 tracks + raw-source health
     -> retained-reference/controller integration and one guarded command output
 ```
 
-The spatial-object exporter/receiver and MQTT route above remain **unimplemented**;
-the node 3 Boolean HTTP display above is a separate first milestone.
+The tracked-object exporter/receiver and MQTT route above remain **unimplemented**;
+the node 3 HTTP status and XY marker display above use a separate connection.
 Using JSON avoids depending on identical ROS 1/ROS 2 serialized
 custom messages. The supplied mqtt_client has a primitive-string mode that is
 a candidate for this route, but its current MEC configuration only receives
