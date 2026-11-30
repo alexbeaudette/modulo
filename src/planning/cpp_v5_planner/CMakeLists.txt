@@ -46,9 +46,16 @@ if(CPP_V5_WITH_ROS)
   find_package(std_msgs REQUIRED)
   find_package(visualization_msgs REQUIRED)
   add_executable(cpp_v5_planner src/node.cpp)
-  target_link_libraries(cpp_v5_planner cpp_v5_robot)
-  ament_target_dependencies(cpp_v5_planner rclcpp rcl_interfaces agilex_msgs geometry_msgs
-    nav_msgs sensor_msgs std_msgs visualization_msgs)
+  target_link_libraries(cpp_v5_planner PRIVATE
+    cpp_v5_robot
+    rclcpp::rclcpp
+    ${rcl_interfaces_TARGETS}
+    ${agilex_msgs_TARGETS}
+    ${geometry_msgs_TARGETS}
+    ${nav_msgs_TARGETS}
+    ${sensor_msgs_TARGETS}
+    ${std_msgs_TARGETS}
+    ${visualization_msgs_TARGETS})
   if(BUILD_TESTING)
     foreach(direction forward reverse)
       add_test(NAME cpp_v5_ros_${direction}

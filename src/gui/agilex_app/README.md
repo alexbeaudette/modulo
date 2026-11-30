@@ -32,6 +32,25 @@ vehicle. **Make map** runs `scripts/map.sh create` on a recording.
 **Terminals** opens `scripts/watch_logs.sh`: Terminator panes following each
 part's log live.
 
+**Lab pedestrians** connects to a read-only node 3 status server, including
+without a robot session. For the selected deployment, the app runs on the
+robot's **Jetson** and connects directly to the lab computer. Transfer the
+updated source and build the app on the Jetson using its installed ROS 2
+distribution. Enter the lab address, for example
+`http://192.168.50.84:8765`, and click **Connect**. The saved address is reused
+next time; connection is explicit. The card shows **Person detected**,
+**No person detected**, or **Data unavailable**. Both observation receipt age
+and source-header age must be under 0.5 seconds, including the HTTP request
+duration. A live HTTP server cannot keep a silent sensor looking fresh.
+Network errors, invalid data and disconnects show unavailable.
+
+This first integration is display-only. It does not update map occupancy,
+publish vehicle commands, slow/stop the robot, or certify a clear crossing.
+The lab-side helper reads node 3 directly using its already installed ROS 1
+message definitions; AgileX adds no Autoware or ROS 1 dependencies. See
+[lab setup and status protocol](../../../docs/indoor_perception_integration.md#node-3-status-in-the-agilex-app)
+for installation, optional crossing bounds and tests.
+
 With **Robot** and **Trailer** selected, **Hitch calibration** adds:
 
 - **Start calibration recording**: starts the sensors and filtered hitch estimator,
@@ -80,6 +99,7 @@ cloud. Older maps keep their original display until regenerated under a new name
 | `map_view.py` | Top-down map: lanelet areas and lines, map cloud raster, paths, markers, LiDAR, the vehicle model and goal preview, or the live LiDAR around the vehicle while recording; zoom, pan, pose and goal tools |
 | `model.py` | agilex_description's URDF as filled outlines: boxes and cylinders from their dimensions, meshes from their convex hull, placed with TF |
 | `ros.py` | One node in a background thread: subscriptions, TF, the session-command client, pose publishers |
+| `human_presence.py` | Read-only node 3 HTTP status client; bounded requests in a background thread |
 | `theme.py`, `qt.py` | The shared dark theme; PySide6 or PyQt5 |
 
 The vehicle is drawn from the same `/robot_description` and TF as RViz, so its

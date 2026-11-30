@@ -278,6 +278,65 @@ def test_collision_stop_switches_publish_the_setting(app):
     assert bridge.published[-2:] == [("map", False), ("map", True)]
 
 
+def test_lab_presence_card_works_without_a_robot_and_sends_no_commands(app):
+    from agilex_app.human_presence import Presence
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel._presence_settings = SimpleNamespace(setValue=lambda *args: None)
+    latest = [Presence()]
+    closed = []
+    panel.presence_client = SimpleNamespace(
+        connected=False, status=lambda: latest[0], close=lambda: closed.append(True))
+    panel.show()
+    panel.refresh()
+    assert panel.presence_status.text() == "Data unavailable"
+    for value, label in [(True, "Person detected"), (False, "No person detected")]:
+        latest[0] = Presence(value, float("inf"), "roi", "Node 3 · configured crossing")
+        panel.refresh()
+        assert panel.presence_status.text() == label
+    latest[0] = Presence(False, 0., "roi", "old empty batch")
+    panel.refresh()
+    assert panel.presence_status.text() == "Data unavailable"
+    assert not bridge.sent and not bridge.poses and not bridge.published
+    panel.close()
+    assert closed == [True]
+
+
+def test_lab_presence_connect_disconnect_and_bad_address(app):
+    from agilex_app.human_presence import Presence
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    saved = []
+    panel._presence_settings = SimpleNamespace(setValue=lambda *args: saved.append(args))
+    # A malformed URL must stay offline without starting a request thread.
+    panel.lab_address.setText("file:///tmp/status")
+    panel.presence_connect.click()
+    assert not panel.presence_client.connected
+    assert panel._presence_error and not saved
+    client = SimpleNamespace(connected=False, status=lambda: Presence())
+
+    def connect(address):
+        assert address == "192.168.50.84"
+        client.connected = True
+        return "http://192.168.50.84:8765/human-presence"
+
+    client.connect = connect
+    client.close = lambda: setattr(client, "connected", False)
+    panel.presence_client = client
+    panel.lab_address.setText("192.168.50.84")
+    panel.presence_connect.click()
+    assert panel.presence_connect.text() == "Disconnect" and not panel.lab_address.isEnabled()
+    assert saved[-1] == ("lab_presence_url", "http://192.168.50.84:8765/human-presence")
+    panel.presence_connect.click()
+    assert panel.presence_connect.text() == "Connect" and panel.lab_address.isEnabled()
+    assert panel.presence_status.text() == "Data unavailable"
+    panel.close()
+
+
 def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app, monkeypatch):
     from agilex_app.panel import Panel, IDLE, RECORDING, ENGAGED
     bridge = FakeBridge()

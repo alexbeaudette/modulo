@@ -8,6 +8,7 @@ import time
 import numpy as np
 
 from . import theme
+from .human_presence import PresenceClient
 from .map_view import LAYERS
 from .qt import QtCore, QtGui, QtWidgets
 
@@ -168,6 +169,7 @@ class Panel(QtWidgets.QScrollArea):
         self._header(layout)
         self._session(layout)
         self._sensors(layout)
+        self._presence(layout)
         self._vehicle(layout)
         self._goal(layout)
         self._view(layout)
@@ -514,6 +516,56 @@ class Panel(QtWidgets.QScrollArea):
         if name is not None:
             self.bridge.send("MAKE_MAP", bag=bag, map=name)
 
+    def _presence(self, layout):
+        card = self._card(layout, "LAB PEDESTRIANS")
+        self.presence_client = PresenceClient()
+        self._presence_error = ""
+        self._presence_settings = QtCore.QSettings("agilex_stack", "app")
+        self.lab_address = QtWidgets.QLineEdit()
+        self.lab_address.setPlaceholderText("http://LAB_IP:8765")
+        self.lab_address.setText(str(self._presence_settings.value("lab_presence_url", "")))
+        self.lab_address.setToolTip("Address of the node 3 status server on the lab computer")
+        card.addWidget(self.lab_address)
+        self.presence_connect = QtWidgets.QPushButton("Connect")
+        self.presence_connect.clicked.connect(self._connect_presence)
+        card.addWidget(self.presence_connect)
+        self.presence_status = self._chip()
+        self.presence_status.setText("Data unavailable")
+        card.addWidget(self.presence_status)
+        self.presence_detail = QtWidgets.QLabel("Not connected")
+        self.presence_detail.setObjectName("muted")
+        self.presence_detail.setWordWrap(True)
+        card.addWidget(self.presence_detail)
+        note = QtWidgets.QLabel("Display only · vehicle control is not connected")
+        note.setObjectName("note")
+        note.setWordWrap(True)
+        card.addWidget(note)
+
+    def _connect_presence(self):
+        self._presence_error = ""
+        if self.presence_client.connected:
+            self.presence_client.close()
+        else:
+            try:
+                endpoint = self.presence_client.connect(self.lab_address.text())
+                self.lab_address.setText(endpoint)
+                self._presence_settings.setValue("lab_presence_url", endpoint)
+            except ValueError as error:
+                self._presence_error = str(error)
+        self.presence_connect.setText("Disconnect" if self.presence_client.connected else "Connect")
+        self.lab_address.setEnabled(not self.presence_client.connected)
+        self._show_presence()
+
+    def _show_presence(self):
+        label, tone, detail = self.presence_client.status().display()
+        self.presence_status.setText(label)
+        set_tone(self.presence_status, tone)
+        set_elided(self.presence_detail, self._presence_error or detail, 2)
+
+    def closeEvent(self, event):
+        self.presence_client.close()
+        super().closeEvent(event)
+
     def _vehicle(self, layout):
         vehicle = self._card(layout, "VEHICLE")
         top = QtWidgets.QHBoxLayout()
@@ -689,6 +741,7 @@ class Panel(QtWidgets.QScrollArea):
 
     def refresh(self):
         bridge = self.bridge
+        self._show_presence()
         if bridge.reply is not None:
             self.reply, bridge.reply = bridge.reply, None
             self.reply_until = time.monotonic() + 6.0

@@ -134,23 +134,144 @@ The static transforms in
 are dated April 2025. Verify them against the current installation; they do not
 register `mec_1` into AgileX's `map`.
 
+## Node 3 status in the AgileX app
+
+The first implemented connection is a read-only pedestrian indicator. It uses
+**node 3 alone**, as accepted for the initial experiment, and bypasses the
+fusion/tracker by reading `/node3/lidar_euclidean/objects` directly. The existing
+shared processes keep running. This avoids the fusion's empty-input silence,
+rewritten timestamps and tracker crop; if the raw source itself goes silent,
+the status becomes unavailable. The previously recorded tracked messages do
+not establish how the raw source behaves when its scene is completely empty.
+
+Copy `scripts/lab_human_presence.py` from this AgileX checkout to the private
+`IndoorPerception_AgileX` folder on the ROS 1 lab host. For the currently reported
+lab address, run from whichever computer holds this updated checkout (adjust
+SSH username if needed):
+
+```bash
+scp scripts/lab_human_presence.py mvslab@192.168.50.84:/home/mvslab/Documents/IndoorPerception_AgileX/
+```
+
+In an unused Terminator pane on the lab host, source the **known working ROS 1
+environment** used by the running perception processes. Then:
+
+```bash
+cd /home/mvslab/Documents/IndoorPerception_AgileX
+python3 lab_human_presence.py --bind 192.168.50.84
+```
+
+There is no new broker or MQTT configuration. The helper opens one read-only
+HTTP endpoint. It imports the source's existing message class dynamically on
+the lab host; no Autoware or ROS 1 dependencies enter AgileX. It needs Python 3
+and the existing ROS 1 `rospy`/`roslib` installation. Its standalone `--help`
+does not require ROS. Ctrl+C stops only this helper. It creates no ROS
+publishers and does not start sensors, fusion, tracking, bed or robot software.
+
+Without `--roi`, any class-6 detection in the **whole node 3 detection scene**
+sets `human_present=true`. To monitor a crossing, supply measured bounds:
+`--roi XMIN YMIN XMAX YMAX`, in metres in `ground_aligned_3` (or the explicitly
+selected `--frame`). Inclusion uses the pedestrian's reported **centre**,
+including the rectangle's edges. Do not reuse `mec_1` bounds without transforming
+them. No crossing coordinates are supplied or guessed here.
+
+The selected robot runtime is the **Jetson**. Transfer the updated AgileX source
+to its own `agilex_stack` checkout and build there using the Jetson's installed
+ROS 2 distribution. The laptop build does not install these changes on the
+Jetson. Source `/opt/ros/<jetson-distro>/setup.bash` in the Jetson terminal first;
+the scripts otherwise default to `lyrical`, which may differ from the Jetson's
+installation. The repository's earlier Jetson deployment used Humble; inspect
+the current installation rather than assuming it has not changed.
+
+On the Jetson, in its `agilex_stack` folder and ROS 2 environment, rebuild only
+the app if the rest of the stack is already built, then launch normally:
+
+```bash
+./scripts/build.sh all --packages-select agilex_app
+./launch.sh
+```
+
+Run the app in the Jetson's graphical desktop, locally or through an existing
+remote desktop session. In **Lab pedestrians**, enter
+`http://192.168.50.84:8765` and click **Connect**.
+The app saves the address but does not automatically connect on startup.
+No robot session is required. A network check **from the Jetson** is:
+
+```bash
+curl --max-time 2 'http://192.168.50.84:8765/human-presence?request_id=manual-check'
+```
+
+If this times out, check the Jetson-to-lab-host network route and port 8765
+before changing ROS settings. The app does not use ROS 1 discovery or a custom
+message bridge for this connection.
+
+The HTTP response is versioned JSON. Every GET must supply a `request_id` query
+parameter, which the server echoes; the app generates a new value per request
+to reject cached replies. Example fields:
+
+```json
+{
+  "schema": "agilex.human_presence.v1",
+  "request_id": "manual-check",
+  "source": "node3",
+  "session_id": "publisher-session-id",
+  "sequence": 42,
+  "frame_id": "ground_aligned_3",
+  "scope": "full_scene",
+  "roi": null,
+  "human_present": true,
+  "pedestrian_count": 1,
+  "batch_age_s": 0.02,
+  "source_age_s": 0.06,
+  "source_stamp_s": 1796060000.0,
+  "acquisition_age_s": null,
+  "coverage_verified": false
+}
+```
+
+`sequence` increments only for valid new source batches. Repeated/reversed
+headers, unexpected frames, malformed detections, stale/future source headers
+and absent observations withhold a Boolean. An explicit fresh empty batch can
+produce false; silence cannot. The helper evaluates source-header age using
+the lab host's ROS clock and elapsed monotonic time. Verify the sensor/host
+clocks; a clock mismatch can make the indicator unavailable. Simulation time
+is rejected for this live helper. The app counts the entire request duration
+and time since receiving a response toward the 0.5-second display timeout.
+The timeout is not a qualified motion-control parameter. Acquisition age remains
+unknown because the source header's relationship to acquisition has not been
+verified; no clock registration or verified detection coverage is claimed.
+
+The display states are **Person detected**, **No person detected**, and
+**Data unavailable**. False means no pedestrian centre was detected in the
+selected scope, not verified free space. Test entering/leaving the region,
+then stopping this helper or disconnecting the Jetson: the last Boolean must
+not remain displayed as current.
+
+This milestone does **not** modify the occupancy grid or motion command path.
+For actual robot yielding, retain the route, wire an intentional hold/speed
+request through the selected controller and guarded command owner, and validate
+freshness and coverage. A Boolean supports a fixed crossing hold; distances,
+moving-obstacle prediction and map occupancy need spatial observations and
+measured map registration as described below.
+
 ## Receiver mapping for AgileX
 
-Start with a perception-only relay and visualization. The recommended deployment
-boundary is ROS 1 on the existing lab computer, and ROS 2 on the AgileX laptop:
+Start with a perception-only relay and visualization. The selected deployment
+boundary is ROS 1 on the existing lab computer, and ROS 2 on the robot's Jetson:
 
 ```text
 lab ROS 1 tracks + raw-source health
     -> dedicated versioned observation exporter
     -> portable JSON over the existing MQTT broker (proposed transport)
-    -> ROS 2 observation receiver on AgileX
+    -> ROS 2 observation receiver on the AgileX Jetson
     -> measured map<-mec_1 registration and clock mapping
     -> ObstacleLayer -> obstacle monitor -> yield supervisor
     -> retained-reference/controller integration and one guarded command output
 ```
 
-The exporter/receiver and MQTT route above are **not implemented or configured**
-by this audit. Using JSON avoids depending on identical ROS 1/ROS 2 serialized
+The spatial-object exporter/receiver and MQTT route above remain **unimplemented**;
+the node 3 Boolean HTTP display above is a separate first milestone.
+Using JSON avoids depending on identical ROS 1/ROS 2 serialized
 custom messages. The supplied mqtt_client has a primitive-string mode that is
 a candidate for this route, but its current MEC configuration only receives
 the existing node streams. Supporting both ROS versions does not convert raw
@@ -161,7 +282,7 @@ An alternative is `ros1_bridge` on a compatible intermediary, with the custom
 interfaces built for both ROS versions. The
 [official bridge documentation](https://github.com/ros2/ros1_bridge#supported-ros-and-ubuntu-versions)
 requires a host supporting both ROS installations, and custom interfaces require
-a source build. Do not assume it can simply be added to the AgileX laptop's
+a source build. Do not assume it can simply be added to the AgileX Jetson's
 current ROS 2 environment.
 
 Mapping the inspected Python track output requires:
