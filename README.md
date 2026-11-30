@@ -72,6 +72,11 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `maps/` | | `lab_T_map_oct_21` (default: the lab T junction, recorded 2026-10-21). `scripts/map.sh` writes new maps to `maps/generated/`. |
 | `docs/interfaces.md` | | Every topic, frame and convention. Read this before swapping in your own nodes. |
 
+Sensor-independent live occupancy and yield logic is available for offline
+checks in `agilex_bringup`. It is not connected to the live command path yet;
+see [obstacle observations and yielding](docs/obstacle_yield.md) for the sensor
+contract, replay commands and remaining integration work.
+
 ## Bring-up order
 
 Validate each stage before relying on it in the next:
