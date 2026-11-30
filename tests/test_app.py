@@ -278,6 +278,25 @@ def test_collision_stop_switches_publish_the_setting(app):
     assert bridge.published[-2:] == [("map", False), ("map", True)]
 
 
+def test_unsupported_planner_does_not_show_collision_stops_as_active(app):
+    from agilex_app.panel import Panel
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.connected = True
+    panel._show_collision_stops(SimpleNamespace(planner="truck_hybrid_astar"))
+    assert all(not switch.isEnabled() and not switch.isChecked()
+               for switch in panel.collision_switches.values())
+    for switch in panel.collision_switches.values():
+        switch.click()
+    assert not bridge.published
+    assert "not implemented" in panel.collision_notice.text()
+    for planner in ("v5_planner", "cpp_v5_planner"):
+        panel._show_collision_stops(SimpleNamespace(planner=planner))
+        assert all(switch.isEnabled() and switch.isChecked() for switch in panel.collision_switches.values())
+    assert bridge.collision_stop == {"map": True, "lidar": True}
+    panel.close()
+
+
 def test_lab_presence_card_works_without_a_robot_and_sends_no_commands(app):
     from agilex_app.human_presence import Presence
     from agilex_app.panel import Panel
@@ -359,6 +378,7 @@ def test_people_are_drawn_only_with_fresh_matching_map_registration(app, tmp_pat
     import json
     path.write_text(json.dumps(alignment.as_dict()))
     panel = Panel(bridge, view)
+    panel._presence_settings = SimpleNamespace(setValue=lambda *args: None)
     panel.presence_client = SimpleNamespace(status=lambda: status, close=lambda: None)
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a: (str(path), "JSON"))
     panel.load_presence_alignment.click()
@@ -381,6 +401,71 @@ def test_people_are_drawn_only_with_fresh_matching_map_registration(app, tmp_pat
     assert not len(view.pedestrian_points())
     view.presence = Presence(False, float("inf"), "full_scene", "Node 3", "ground_aligned_3", ())
     assert not len(view.pedestrian_points())
+    panel.close()
+
+
+def test_alignment_is_restored_per_map_and_missing_files_are_reported(app, tmp_path, monkeypatch):
+    import json
+    from agilex_app.human_presence import Presence
+    from agilex_app.pedestrian_alignment import Alignment
+    from agilex_app.panel import Panel
+    saved = {}
+    settings = SimpleNamespace(value=lambda key, default="": saved.get(key, default),
+                               setValue=lambda key, value: saved.__setitem__(key, value))
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view.refresh("lab")
+    path = tmp_path / "alignment.json"
+    path.write_text(json.dumps(Alignment("lab", "ground_aligned_3", 10., -3., math.pi/2, 0., 0.).as_dict()))
+    panel = Panel(bridge, view)
+    panel._presence_settings = settings
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a: (str(path), "JSON"))
+    panel.load_presence_alignment.click()
+    assert saved[panel._presence_alignment_key("lab")] == str(path)
+    panel.close()
+    # A new window must restore the correct file even after another map was used.
+    view = MapView(bridge)
+    view.refresh("lab")
+    panel = Panel(bridge, view)
+    panel._presence_settings = settings
+    status = Presence(True, float("inf"), "full_scene", "Node 3", "ground_aligned_3", ((1., 2.),))
+    panel.presence_client = SimpleNamespace(status=lambda: status, close=lambda: None)
+    panel._show_presence()
+    np.testing.assert_allclose(view.pedestrian_points(), [[8., -2.]])
+    view.refresh("different_map")
+    panel._show_presence()
+    assert view.pedestrian_alignment is None and not len(view.pedestrian_points())
+    view.refresh("lab")
+    panel._show_presence()
+    np.testing.assert_allclose(view.pedestrian_points(), [[8., -2.]])
+    path.unlink()
+    view.refresh("different_map")
+    panel._show_presence()
+    view.refresh("lab")
+    panel._show_presence()
+    assert view.pedestrian_alignment is None
+    assert "Saved alignment unavailable" in panel.presence_alignment.text()
+    assert not bridge.sent and not bridge.published
+    panel.close()
+
+
+def test_alignment_for_a_different_map_cannot_be_loaded(app, tmp_path, monkeypatch):
+    import json
+    from agilex_app.pedestrian_alignment import Alignment
+    from agilex_app.panel import Panel
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view.refresh("new_map")
+    panel = Panel(bridge, view)
+    saved, warnings = [], []
+    panel._presence_settings = SimpleNamespace(setValue=lambda *args: saved.append(args))
+    path = tmp_path / "wrong_map.json"
+    path.write_text(json.dumps(Alignment("old_map", "ground_aligned_3", 1., 2., 0., 0., 0.).as_dict()))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a: (str(path), "JSON"))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a: warnings.append(a[-1]))
+    panel.load_presence_alignment.click()
+    assert view.pedestrian_alignment is None and not saved
+    assert len(warnings) == 1 and "old_map" in warnings[0] and "new_map" in warnings[0]
     panel.close()
 
 

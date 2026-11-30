@@ -1,4 +1,5 @@
 """The AgileX panel, as in RViz (src/gui/agilex_rviz): session, sensors, vehicle, pose and goal, view."""
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -522,6 +523,8 @@ class Panel(QtWidgets.QScrollArea):
         self.presence_client = PresenceClient()
         self._presence_endpoint = ""
         self._presence_error = ""
+        self._presence_alignment_map = None
+        self._presence_alignment_error = ""
         self._presence_settings = QtCore.QSettings("agilex_stack", "app")
         self.lab_address = QtWidgets.QLineEdit()
         self.lab_address.setPlaceholderText("http://LAB_IP:8765")
@@ -550,8 +553,9 @@ class Panel(QtWidgets.QScrollArea):
         self.load_presence_alignment = QtWidgets.QPushButton("Load map alignment…")
         self.load_presence_alignment.clicked.connect(self._load_presence_alignment)
         card.addWidget(self.load_presence_alignment)
-        note = QtWidgets.QLabel("Display only · vehicle control is not connected")
-        note.setObjectName("note")
+        note = QtWidgets.QLabel("Lab detections do not slow or stop the robot")
+        note.setObjectName("chip")
+        set_tone(note, "warn")
         note.setWordWrap(True)
         card.addWidget(note)
 
@@ -561,11 +565,43 @@ class Panel(QtWidgets.QScrollArea):
             return
         try:
             alignment = load_alignment(path)
+            if alignment.map_name != self.view._lanelet_name:
+                raise ValueError(f"This alignment is for {alignment.map_name}. "
+                                 f"The selected map is {self.view._lanelet_name or 'not available'}. "
+                                 "Use an alignment calculated for the selected map.")
         except (OSError, ValueError, TypeError) as error:
             QtWidgets.QMessageBox.warning(self, "Cannot load alignment", str(error))
             return
         self.view.pedestrian_alignment = alignment
+        self._presence_alignment_map = alignment.map_name
+        self._presence_alignment_error = ""
+        self._presence_settings.setValue(self._presence_alignment_key(alignment.map_name), str(Path(path).resolve()))
         self._show_presence()
+
+    @staticmethod
+    def _presence_alignment_key(map_name):
+        # Map names can contain slashes or be absolute; keep QSettings keys stable.
+        return "lab_alignment_files/" + hashlib.sha256(map_name.encode()).hexdigest()
+
+    def _restore_presence_alignment(self):
+        map_name = self.view._lanelet_name
+        if map_name == self._presence_alignment_map:
+            return
+        self._presence_alignment_map = map_name
+        self._presence_alignment_error = ""
+        self.view.pedestrian_alignment = None
+        if not map_name:
+            return
+        path = self._presence_settings.value(self._presence_alignment_key(map_name), "")
+        if not path:
+            return
+        try:
+            alignment = load_alignment(path)
+            if alignment.map_name != map_name:
+                raise ValueError("Saved file belongs to a different map")
+            self.view.pedestrian_alignment = alignment
+        except (OSError, ValueError, TypeError) as error:
+            self._presence_alignment_error = f"Saved alignment unavailable: {error}. Load map alignment again."
 
     def _connect_presence(self):
         self._presence_error = ""
@@ -590,6 +626,7 @@ class Panel(QtWidgets.QScrollArea):
         self.presence_connect.setText(label)
 
     def _show_presence(self):
+        self._restore_presence_alignment()
         status = self.presence_client.status()
         self.view.presence = status
         label, tone, detail = status.display()
@@ -604,7 +641,7 @@ class Panel(QtWidgets.QScrollArea):
             self.presence_positions.setText("")
         alignment = self.view.pedestrian_alignment
         if alignment is None:
-            text = "Map alignment required"
+            text = self._presence_alignment_error or "Map alignment required for the selected map"
         elif alignment.map_name != self.view._lanelet_name:
             text = f"Alignment is for map {alignment.map_name}; select that map or load another alignment"
         elif status.frame_id and alignment.source_frame != status.frame_id:
@@ -657,12 +694,27 @@ class Panel(QtWidgets.QScrollArea):
                        "in the next second. Send the goal again to continue.",
                 "lidar": "Stop when the truck or trailer would come within the collision margin of anything the "
                          "LiDAR sees (red points on the map) in the next second. Robot only."}
+        self.collision_switches = {}
         for source, label in (("map", "Map stop"), ("lidar", "LiDAR stop")):
             switch = ToggleSwitch()
             switch.setChecked(self.bridge.collision_stop[source])
             switch.setToolTip(tips[source])
             switch.clicked.connect(lambda on, source=source: self.bridge.set_collision_stop(source, on))
+            self.collision_switches[source] = switch
             vehicle.addWidget(self._row(label, switch))
+        self.collision_notice = QtWidgets.QLabel()
+        self.collision_notice.setObjectName("note")
+        self.collision_notice.setWordWrap(True)
+        vehicle.addWidget(self.collision_notice)
+
+    def _show_collision_stops(self, status):
+        unsupported = self.connected and status.planner not in ("v5_planner", "cpp_v5_planner")
+        for source, switch in self.collision_switches.items():
+            switch.setEnabled(not unsupported)
+            switch.setChecked(False if unsupported else self.bridge.collision_stop[source])
+        self.collision_notice.setText("Map and LiDAR collision stops are not implemented for this planner."
+                                      if unsupported else "")
+        self.collision_notice.setVisible(unsupported)
 
     def _goal(self, layout):
         goal = self._card(layout, "POSE AND GOAL")
@@ -955,6 +1007,7 @@ class Panel(QtWidgets.QScrollArea):
             self.make_map.setText(text)
 
     def _show_vehicle(self, status, trailer):
+        self._show_collision_stops(status)
         bridge = self.bridge
         if bridge.odometry.fresh(0.5):
             speed = bridge.odometry.value[3]

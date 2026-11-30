@@ -69,9 +69,9 @@ def plot_overlay(source, target, pose, output):
         ax.grid(alpha=.2)
     axes[0].set_title("Full geometry comparison")
     axes[0].legend(loc="lower left", fontsize=8)
-    axes[1].set_xlim(1, 12)
-    axes[1].set_ylim(-4, 15)
-    axes[1].set_title("Corridor and T-junction detail")
+    axes[1].set_xlim(pose[0, 3]-7, pose[0, 3]+7)
+    axes[1].set_ylim(pose[1, 3]-7, pose[1, 3]+7)
+    axes[1].set_title("Sensor neighbourhood (14 m across)")
     fig.suptitle("Node 3 → AgileX map: candidate alignment\n"
                  f"x={pose[0, 3]:.3f} m, y={pose[1, 3]:.3f} m, "
                  f"yaw={math.degrees(math.atan2(pose[1, 0], pose[0, 0])):.3f}°\n"
@@ -85,7 +85,8 @@ def main():
     parser.add_argument("cloud", type=Path)
     parser.add_argument("metadata", type=Path)
     parser.add_argument("output", type=Path, help="New output directory; never overwritten")
-    parser.add_argument("--map", type=Path, default=ROOT / "maps/lab_T_map_oct_21")
+    parser.add_argument("--map", type=Path, required=True,
+                        help="Directory of the exact map selected in the app; no default map")
     parser.add_argument("--map-name", help="Exact selected Map name; defaults to path relative to maps/")
     args = parser.parse_args()
     if args.output.exists():

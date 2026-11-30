@@ -10,4 +10,5 @@ __pycache__/
 rosbags/
 maps/generated/
 config/hitch_calibration.yaml
+config/pedestrian_alignments/
 maps/backups

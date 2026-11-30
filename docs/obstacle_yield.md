@@ -172,3 +172,131 @@ remain target Linux/ROS checks; no platform shims were introduced.
 Persistent-obstacle detours can follow the initial crossing, hold and
 same-route-resume implementation. Neither a live grid nor a successful offline
 replay establishes complete mission or hardware safety validation.
+
+## Codex handoff: live pedestrian control
+
+User-selected division of work, 30 November 2026: finish alignment/app changes
+in this checkout; implement **slowing, stopping, holding, resuming and obstacle
+replanning on the computer with the user's existing reference repository**.
+The user will identify that repository there. Inspect its implementation and
+tests before porting behavior. Its source was not available for this handoff;
+no specific reference filenames or behavior have been verified here. The work
+below is requested implementation, not an existing live capability.
+
+### Current deployment and observed gap
+
+The current experiment uses the Jetson, robot mode, **Truck parking (Hybrid
+A*) + Truck MPC**, including reverse motion. The lab host already sends fresh
+node 3 person XY in `ground_aligned_3` over the read-only HTTP helper. The app
+shows the coordinates. The person marker was absent because no alignment was
+loaded, and the Jetson has a different map from the historical candidate.
+Follow [the alignment workflow](indoor_perception_integration.md#calculate-against-the-jetsons-current-map-after-pulling-git)
+first. A correct visual marker alone does not enable pedestrian stopping.
+
+The app now saves alignment file locations per map, rejects mismatched map
+files and disables the Map/LiDAR stop switches for unsupported planners.
+Those switches have consumers in Python V5 and C++ V5, not in the current
+truck-only planner. Re-enable or replace the controls only when the chosen
+runtime implements their advertised behavior. No motion integration was
+enabled in the alignment/app work.
+
+### Existing code to extend
+
+| Component | Source and current responsibility |
+|---|---|
+| Observations/occupancy | `src/bringup/agilex_bringup/agilex_bringup/obstacle_layer.py`: source health, unresolved tracks, conservative bounds and static/live grid union. |
+| Route assessment | `src/bringup/agilex_bringup/agilex_bringup/obstacle_monitor.py`: adapter-provided full-body swept bounds, observed corridor, continuing-route conflicts. |
+| Yield policy | `src/bringup/agilex_bringup/agilex_bringup/yield_supervisor.py`: CRUISE, SLOWING, BRAKING, HOLD, CLEARING, DISABLED; advisory speed magnitude/stop request. |
+| Replay/tests | `yield_replay.py` beside those modules; `tests/test_obstacle_layer.py`, `tests/test_obstacle_monitor.py`, `tests/test_yield_supervisor.py`, `tests/test_obstacle_yield_replay.py`. These are offline checks. |
+| Source protocol | `scripts/lab_human_presence.py` and `src/gui/agilex_app/agilex_app/human_presence.py`: fresh scene/ROI status and XY, nonce/session/sequence metadata, timeouts. |
+| Truck controller | `src/control/truck_mpc/truck_mpc/node.py` and `follower.py`: signed speed, MPC reference/prediction, input freshness, steering/acceleration limits. |
+| Truck planner | `src/planning/truck_hybrid_astar/src/planner_node.cpp`: rear-axle goals, segment publication, cusp stops, goal-miss/stall replanning; currently no live-person yield input. |
+| Map interface | Truck planner accepts `nav_msgs/OccupancyGrid` through configurable `map_topic`; retain static occupancy when adding live objects. Its current rotated-origin handling needs attention if that interface is used. |
+| Command guard | `src/vehicle/agilex_vehicle/agilex_vehicle/command_logic.py` and `hunter_can_node.py`: command timeout, manual priority, inhibit heartbeat, CAN mode and explicit re-engagement. |
+| Session owner | `src/bringup/agilex_bringup/agilex_bringup/session_node.py`: starts/stops motion, feedback watchdog, retained mission goal, publishes `/vehicle/auto_inhibit`. |
+
+### Implement the complete behavior
+
+1. **Port the reference behavior deliberately.** Identify its obstacle data,
+   distance/forecast calculation, speed envelope, stop/clear hysteresis, retained
+   route and replanning policy. Adapt them to this stack's rear-axle frame,
+   dimensions and signed-speed conventions. Reuse existing vehicle geometry;
+   do not copy the other robot's dimensions, clocks or tuning as Hunter values.
+   Complete the observed truck-only configuration first. Make support for any
+   other controller/trailer mode explicit rather than implying it works.
+2. **Add a runtime observation adapter independent of the Qt window.** Use the
+   exact selected map's alignment, preserve source/session/timestamp health,
+   and produce conservative map-frame obstacle bounds and motion uncertainty.
+   The present HTTP XY snapshot has no stable track IDs, extents, velocity or
+   verified coverage. Acquisition age is unknown and `coverage_verified=false`.
+   Extend/qualify the source contract or handle those unknowns conservatively;
+   do not invent covariance, static IDs from array indices, or observed-clear
+   coverage. Keep the existing display protocol compatible when extending it.
+3. **Slow, brake and hold on the continuing route.** Evaluate full vehicle
+   swept bounds in forward and reverse; include the trailer when that runtime
+   is supported. Cover reaction plus complete braking, accounting for source
+   latency, alignment uncertainty and configured margins. The current monitor
+   requests a stop on any predicted conflict: to permit slowdown, validate the
+   changed arrival times with an actual reduced-speed forecast. Clamp signed
+   speed by magnitude, preserve direction/cusp gates and rate limits, and keep
+   MPC history consistent with the command actually applied. Commit braking
+   to measured rest rather than resuming on one disappearing detection.
+4. **Retain the mission and resume correctly.** Hold the goal/reference and
+   measured progress. Keep assessing the future route while stopped; checking
+   only the stationary body cannot justify release. Suppress the planner's
+   ordinary stall/goal-miss recovery during an intentional yield. Resume the
+   retained route only after sustained fresh, qualified clearance; if coverage
+   or acquisition health remains unknown, keep a hold with an explicit reason
+   and require operator release rather than automatic restart. Brief dropout,
+   an empty unqualified array or clearing the display must not release a hold.
+5. **Replan for persistent blockage.** Implement bounded delay/cooldown and
+   retry policy, use the same retained mission goal, and plan from measured
+   state after stopping. Supply the planner a conservative dynamic occupancy
+   overlay that preserves static walls and unknown cells. Resending a goal
+   against the unchanged static map does not implement obstacle avoidance.
+   Validate replacement routes against fresh obstacle forecasts. Continue the
+   hold if planning fails or a new route is unsafe; do not clear the stop merely
+   because planning returned. Reset controller progress/history only when a
+   replacement route is accepted.
+6. **Enforce through one guarded autonomous command path.** Do not publish
+   competing zero/nonzero commands on `/control/command/control_cmd`. Combine
+   session and perception holds so one publisher cannot clear another's stop:
+   the existing `/vehicle/auto_inhibit` is already owned by session supervision.
+   Enforce stale/missing supervisor behavior at the command owner, preserving
+   manual priority, receive-only mode, feedback stops, e-stop and explicit CAN
+   re-engagement. A GUI callback that occasionally sends DISENGAGE is not the
+   requested runtime supervisor or slowdown implementation.
+7. **Wire launch, UI and recordings.** Display actual readiness, enable state,
+   source validity, speed limit, stop/hold reason, clearance and replan status.
+   Distinguish requested from applied commands. Record observations, alignment
+   identity, forecasts, decisions and command application alongside existing
+   session topics. Replace the app's display-only notice only when the active
+   runtime can report that the integration is connected and enabled. Expose
+   configured limits and report missing prerequisites rather than silently
+   running with an ineffective safety switch.
+
+### Required evidence before reporting completion
+
+Build the affected ROS packages and add closed-loop simulator/ROS replay tests
+that reach the **applied command**, beyond just unit-testing a speed-limit
+function. Reuse the reference repo's scenarios where applicable. Cover:
+
+- A person crossing, approaching and lingering in the path in both gears;
+  slowdown where a reduced-speed forecast permits it, then braking to rest.
+- Clear-route hysteresis, sensor silence/disconnect, malformed or reordered
+  messages, source restart, stale input and mismatched map/calibration.
+- Loss of an object outside verified coverage; it must not be treated as clear.
+- Retained-goal/progress behavior, intentional holds past the stall timeout,
+  same-route resume and a persistent blockage producing a different valid route.
+- Replanning failure, no-route cases and an obstacle entering the replacement
+  route before it is accepted; all must maintain the appropriate hold.
+- Supervisor/controller/session process loss, inhibit interaction, manual
+  takeover and explicit re-engagement. A still-running controller must not
+  override a hold or revive a pre-hold command.
+- Planner/controller modes actually advertised by the UI; keep unsupported
+  selections visibly unavailable.
+
+Coding and verification here do not authorize driving the physical robot.
+Report exact source-contract/coverage gaps, implemented runtime scope, test
+results and remaining hardware measurements. Do not describe alignment,
+visualization or offline policy tests as completed pedestrian braking.

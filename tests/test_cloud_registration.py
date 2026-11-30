@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import numpy as np
@@ -16,6 +17,15 @@ from agilex_localization.scan_matcher import yaw_of
 spec = importlib.util.spec_from_file_location("align_pedestrian_cloud", ROOT / "scripts/align_pedestrian_cloud.py")
 cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
+
+
+def test_calculation_requires_explicit_map_instead_of_using_the_old_map(tmp_path):
+    output = tmp_path / "result"
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/align_pedestrian_cloud.py"),
+                             "cloud.npz", "metadata.json", str(output)], capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "--map" in result.stderr
+    assert not output.exists()
 
 
 def test_global_search_recovers_unknown_pose_with_clutter():

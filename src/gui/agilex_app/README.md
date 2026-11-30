@@ -49,9 +49,20 @@ measured alignment with **Load map alignment…**, the **People** layer draws a
 person silhouette and **Person** tag at each fresh map position. The card shows
 source coordinates in metres for calibration; hovering over the map shows map
 coordinates at the lower right. An alignment is specific to the selected map
-and source frame. Old Boolean-only helpers still show status, without markers.
+and source frame. The app saves the file location separately for each map and
+restores it when that map is selected again or the app restarts. Keep the file
+at that location. A file for another map is rejected; generate an alignment
+against the active map rather than editing its map name. Old Boolean-only
+helpers still show status, without markers.
 See [person markers and calibration](../../../docs/indoor_perception_integration.md#person-markers-and-map-calibration)
 for measuring correspondences and generating the alignment file.
+
+For cloud alignment on the Jetson after a Git pull, the node 3 capture is
+already included. Rebuild the app in its normal ROS 2 environment, then run
+`./scripts/align_pedestrians.sh --map EXACT_SELECTED_MAP` from the workspace
+root, using the Session card's map name. The command prints the new output
+folder; load its candidate JSON into the running app. See
+[the Jetson calculation workflow](../../../docs/indoor_perception_integration.md#calculate-against-the-jetsons-current-map-after-pulling-git).
 
 This first integration is display-only. It does not update map occupancy,
 publish vehicle commands, slow/stop the robot, or certify a clear crossing.
@@ -59,6 +70,12 @@ The lab-side helper reads node 3 directly using its already installed ROS 1
 message definitions; AgileX adds no Autoware or ROS 1 dependencies. See
 [lab setup and status protocol](../../../docs/indoor_perception_integration.md#node-3-status-in-the-agilex-app)
 for installation, optional crossing bounds and tests.
+
+**Map stop** and **LiDAR stop** currently work with the Python V5 and C++ V5
+planners. With another planner, including Truck parking (Hybrid A*), the app
+disables these switches and explains that those collision stops are not
+implemented for the selection. These switches do not connect lab pedestrian
+detections to vehicle control.
 
 With **Robot** and **Trailer** selected, **Hitch calibration** adds:
 

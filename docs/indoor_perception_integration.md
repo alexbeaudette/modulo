@@ -271,8 +271,11 @@ in the **People** layer. **Load map alignment…** selects a JSON calibration
 file. Markers require an exact match between that file's map name, the selected
 map and the response's source frame. They disappear on expired data, empty
 observations, disconnect, a mismatched map/frame, or the live vehicle-frame
-view used for sensor recording. The alignment is loaded for the current app
-run; load it again after restarting the app. This visualization does not add
+view used for sensor recording. The app remembers the loaded file separately
+for each selected map and restores it after a restart or map change. Keep the
+file at its saved location; a missing/invalid saved file is reported and no
+markers are drawn. Loading a file for a different selected map is rejected.
+This visualization does not add
 tracking IDs, occupancy or vehicle-control behavior.
 
 ### What transform is needed
@@ -361,7 +364,8 @@ The repeatable offline command is:
 MPLCONFIGDIR=/tmp/agilex-mpl .venv-mapping/bin/python scripts/align_pedestrian_cloud.py \
   /path/to/node3_geometry_raw_xyz_0p10m.npz \
   /path/to/node3_geometry_metadata.json \
-  maps/calibration/a_new_output_name
+  maps/calibration/a_new_output_name \
+  --map maps/lab_T_map_oct_21
 ```
 
 The script checks the export hash, units, frame direction and rigid TF, then
@@ -405,6 +409,66 @@ alongside the live behavior. Check empty observations and helper disconnects.
 Keep the alignment as a candidate until the lab behavior has been checked.
 Changes to the sensor mounting, source calibration or map coordinates require
 rechecking/recomputing it; moving furniture alone does not change the transform.
+
+### Calculate against the Jetson's current map after pulling Git
+
+The reported Jetson session uses a **different map** from `lab_T_map_oct_21`.
+The historical candidate above must not be reused for that session. The raw
+node 3 cloud and its metadata are tracked in Git and can be reused if the
+sensor mount and source calibration have not changed. No new lab-host setup
+or raw-cloud forwarding is needed for this calculation.
+
+After pulling this checkout on the Jetson, use its normal installed ROS 2
+environment to rebuild the updated app:
+
+```bash
+./scripts/build.sh all --packages-select agilex_app
+```
+
+Restart the app to pick up code changes. Determine the **exact selected map
+name** from the Session card or `/agilex/session/status` when the manager is
+running; include `generated/` when present. Do not substitute the name of the
+selected rosbag. The map's `pointcloud_map.pcd` and `map_metadata.yaml` stay
+local to the Jetson; generated maps do not need to be committed or exported.
+
+Run the following with the actual selection replacing the example map name:
+
+```bash
+./scripts/align_pedestrians.sh --map generated/YOUR_SELECTED_MAP
+```
+
+This offline command starts no ROS nodes and can run while the app is open.
+It uses the tracked capture, checks the input files, and calculates against
+the explicit map. The Python entry point also requires `--map`; there is no
+default old-map fallback. Relative selections use `AGILEX_MAPS`, or this
+checkout's `maps/` directory by default. The diagnostic zoom centres on the
+fitted sensor position rather than the old map's T-junction.
+
+The wrapper uses `.venv-mapping/bin/python` if available, otherwise `python3`.
+`ALIGNMENT_PYTHON=python3 ./scripts/align_pedestrians.sh --map ...` selects an
+interpreter explicitly. If the dependencies are absent, the command reports
+them; system Python on Ubuntu needs `python3-numpy`, `python3-scipy`,
+`python3-yaml`, and `python3-matplotlib`. Alignment does not need KISS-ICP,
+Open3D or a ROS 1 environment.
+
+The command prints a new output directory under
+`config/pedestrian_alignments/`, ignored by Git so a future pull does not
+replace a Jetson-specific result. `--output DIRECTORY` selects a different
+new destination. `--cloud NPZ --metadata JSON` replaces the bundled capture
+when a fresh sensor capture becomes necessary. Existing output directories
+are never overwritten.
+
+Inspect `registration_report.json` and `alignment_overlay.png`. If the
+candidate checks pass, select the new `node3_alignment_candidate.json` with
+**Lab pedestrians → Load map alignment…**. Loading the JSON needs no app
+restart, and the app remembers the file for that exact map. Check the marker
+with the robot stationary. If no candidate JSON is written, inspect overlap
+and competing matches; a straight or repetitive corridor may not determine a
+unique transform. Do not rename an old candidate's map field to bypass this.
+
+This workflow implements **alignment and visualization only**. The next
+motion-control implementation is handed off in
+[Live pedestrian control handoff](obstacle_yield.md#codex-handoff-live-pedestrian-control).
 
 ## Receiver mapping for AgileX
 
