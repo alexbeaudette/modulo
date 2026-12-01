@@ -87,6 +87,10 @@ class SessionManager(Node):
         self._last_replayed_goal = None
         self._sim_delay_pending = False
         self._feedback_pause_since = None
+        self._pedestrian_at = -math.inf
+        self._pedestrian_healthy = False
+        from agilex_safety.pedestrian import PedestrianDecisionInput
+        self._pedestrian_protocol = PedestrianDecisionInput()
         self._sim_parameters = self.create_client(SetParametersAtomically,
                                                   "/agilex_sim/set_parameters_atomically")
         self.Status, self.Command, self.Control = SessionStatus, SessionCommand, Control
@@ -98,6 +102,7 @@ class SessionManager(Node):
         self.inhibit_pub = self.create_publisher(Bool, "/vehicle/auto_inhibit", latched)
         self.inhibit_pub.publish(Bool(data=True))
         self.lidar_timing_pub = self.create_publisher(String, "/sensing/lidar/timing", 10)
+        self.create_subscription(String, '/safety/pedestrian/decision', self._pedestrian_status, 1)
         self.create_service(SessionCommand, "/agilex/session/command", self._on_command)
         self.create_service(Trigger, "/agilex/session/clear_goal", self._clear_goal)
         self.goal_pub = self.create_publisher(PoseStamped, "/planning/mission_planning/goal", 1)
@@ -234,6 +239,24 @@ class SessionManager(Node):
     def fresh(self, name):
         return time.monotonic() - self.seen.get(name, -math.inf) < STALE_AFTER_S
 
+    def _pedestrian_status(self, msg):
+        self._pedestrian_healthy = False
+        self._pedestrian_protocol.receive(msg.data)
+        try:
+            report = json.loads(msg.data)
+            self._pedestrian_healthy = (
+                report.get('schema') == 'agilex.pedestrian_decision.v1'
+                and self._pedestrian_protocol.decision is not None
+                and report.get('source_fresh') is True
+                and report.get('map_id') == self.session.config.map_name
+                and report.get('trailer') is self.session.config.trailer)
+            self._pedestrian_at = time.monotonic()
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+    def _pedestrian_ready(self):
+        return self._pedestrian_healthy and 0 <= time.monotonic()-self._pedestrian_at <= .3
+
     def required_feedback(self, config):
         names = ["Pose", "Steering"]
         if config.trailer:
@@ -367,6 +390,8 @@ class SessionManager(Node):
         if request.command == C.ENGAGE:
             if not active or self.session.motion or self.session.sensor_recording:
                 raise RuntimeError("Start a session first")
+            if self.session.config.mode == 'robot' and not self.session.config.pedestrian_config:
+                raise RuntimeError('Engage blocked: configure and enable pedestrian protection before Robot operation')
             if not self.ready():
                 raise RuntimeError("Waiting for feedback: " + ", ".join(self._missing()))
             return self._work(self._engage, "Engaged: replanning saved goal…" if self._saved_goal is not None
@@ -494,6 +519,8 @@ class SessionManager(Node):
             # races with the controller's own commands during a sensor pause.
             # Protected simulation needs the same session heartbeat for release.
             inhibit = self.busy or not session.motion or not self.ready() or bool(failures)
+            if session.config.mode == 'robot' or session.config.pedestrian_config:
+                inhibit = inhibit or not session.config.pedestrian_config or not self._pedestrian_ready()
             self.inhibit_pub.publish(self._Bool(data=inhibit))
         if not session.motion or self.busy:
             self._feedback_pause_since = None

@@ -9,6 +9,7 @@ from rclpy.node import Node
 from .core import Limits, TruckLQR, wrap
 from .execution import PathFollower
 from .reference import truck_rows
+from agilex_safety.pedestrian import install_guard, limit_command
 
 
 def yaw_from_quaternion(q):
@@ -71,6 +72,7 @@ class BaseLqrNode(Node):
         self._odometry_s = self._steering_s = None
         self._reference_error = self._last_reason = None
         self._localization_jumped = False
+        self.pedestrian_safety_enabled, self._pedestrian_decision = install_guard(self)
         from agilex_msgs.msg import Control, SteeringReport
         from nav_msgs.msg import Odometry, Path
         from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -221,8 +223,15 @@ class BaseLqrNode(Node):
             self._localization_jumped = False
             return None
         return self.follower.step(
-            self.current_state(), float(self.steering.steering_tire_angle)
+            self.current_state(), float(self.steering.steering_tire_angle),
+            **self.pedestrian_limits()
         )
+
+    def pedestrian_limits(self):
+        if not self.pedestrian_safety_enabled:
+            return {}
+        decision = self._pedestrian_decision.current()
+        return dict(speed_limit_mps=decision.speed_limit_mps, stop_requested=decision.stop_requested)
 
     def _on_timer(self):
         reason, command = self._missing_input(), None
@@ -236,7 +245,13 @@ class BaseLqrNode(Node):
             except Exception as error:  # noqa: BLE001 -- stop on any controller failure
                 reason = f"{type(error).__name__}: {error}"
         if command is None:
-            self.follower.reset()
+            if self.pedestrian_safety_enabled:
+                self.follower.prediction = None
+                reset_solver = getattr(self.follower.backend, 'reset', None)
+                if reset_solver is not None:
+                    reset_solver()
+            else:
+                self.follower.reset()
         if reason != self._last_reason:
             if reason:
                 self.get_logger().warning(f"safe stop: {reason}")
@@ -265,6 +280,12 @@ class BaseLqrNode(Node):
         if not np.isfinite(measured):
             measured = 0.0
         speed, steer = command if command is not None else (0.0, measured)
+        if self.pedestrian_safety_enabled:
+            speed, steer = limit_command((speed, steer), measured, self._pedestrian_decision.current())
+            # Thesis MPC history must describe the bounded input, including a
+            # watchdog expiring during a solve. Never reset route/cusp state.
+            if hasattr(self.follower, 'previous'):
+                self.follower.previous = np.array([steer, speed])
         msg.longitudinal.velocity = float(
             np.clip(speed, -self.max_speed_mps, self.max_speed_mps)
         )

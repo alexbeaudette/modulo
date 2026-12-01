@@ -54,6 +54,7 @@ class TruckTrailerMpcController:
         search_start_idx: int = 0,
         measured_V1: float | None = None,
         measured_delta: float | None = None,
+        speed_limit_mps: float | None = None,
     ) -> ControllerOutput:
         """Run one joint steering/speed MPC step.
 
@@ -74,6 +75,15 @@ class TruckTrailerMpcController:
         X[2] = wrap_to_pi_float(float(X[2]))
         X[3] = wrap_to_pi_float(float(X[3]))
         V1_reference = _finite_float(V1_reference, "V1_reference")
+        if speed_limit_mps is not None:
+            speed_limit_mps = _finite_float(speed_limit_mps, 'speed_limit_mps')
+            if speed_limit_mps < 0:
+                raise ValueError('speed_limit_mps must be nonnegative')
+            V1_reference = float(np.clip(V1_reference, -speed_limit_mps, speed_limit_mps))
+            if path_reference.velocity is not None:
+                from dataclasses import replace
+                path_reference = replace(path_reference, velocity=np.clip(
+                    path_reference.velocity, -speed_limit_mps, speed_limit_mps))
         V1_measured = (
             V1_reference if measured_V1 is None else _finite_float(measured_V1, "measured_V1")
         )
@@ -111,6 +121,8 @@ class TruckTrailerMpcController:
         # The rate limit is measured from the previous command, so start it
         # inside the allowed gear or the QP is infeasible after a gear lock.
         V1_previous = float(np.clip(V1_previous, V1_lower, V1_upper))
+        if speed_limit_mps is not None:
+            V1_lower, V1_upper = max(V1_lower, -speed_limit_mps), min(V1_upper, speed_limit_mps)
         u_previous = np.array([delta_previous, V1_previous])
         prediction_matrices = None
         nominal_states, nominal_inputs = None, None

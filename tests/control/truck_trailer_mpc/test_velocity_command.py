@@ -49,6 +49,7 @@ def _control_message():
 
 def test_publish_control_uses_both_joint_mpc_decisions():
     adapter = TruckTrailerMpcNode.__new__(TruckTrailerMpcNode)
+    adapter.pedestrian_safety_enabled = False
     adapter._node = _Node()
     adapter._control_msg_type = _control_message
     adapter._control_pub = _Publisher()
@@ -61,3 +62,4 @@ def test_publish_control_uses_both_joint_mpc_decisions():
     assert message.longitudinal.is_defined_acceleration is False
     assert message.longitudinal.is_defined_jerk is False
     assert adapter._previous_steering_command == 0.21
+    assert adapter._previous_v1_command == -0.73

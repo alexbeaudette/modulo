@@ -95,12 +95,34 @@ def test_explicit_disable_sentinel_overrides_inherited_environment(launch_module
     assert 'pedestrian_safety_enabled' not in nodes[0].parameters[-1]
 
 
-@pytest.mark.parametrize('change', [dict(trailer='true', planner='v5_planner'),
-    dict(controller='truck_lqr'), dict(planner='straight_line_planner')])
-def test_unsupported_combinations_fail_preflight(launch_module, change):
+def test_unsupported_planner_fails_preflight(launch_module):
     module, _, _ = launch_module
-    with pytest.raises(RuntimeError, match='pedestrian control currently requires'):
-        module._setup(configured_context(**change))
+    with pytest.raises(RuntimeError, match='pedestrian protection requires'):
+        module._setup(configured_context(planner='straight_line_planner'))
+
+
+@pytest.mark.parametrize('controller', ['truck_mpc', 'truck_lqr', 'truck_trailer_mpc',
+    'truck_trailer_lqr', 'thesis_lqr', 'thesis_baseline_mpc', 'thesis_new_mpc'])
+@pytest.mark.parametrize('planner', ['v5_planner', 'cpp_v5_planner'])
+def test_every_controller_gets_guard_and_one_supervisor(launch_module, controller, planner):
+    module, Node, directory = launch_module
+    trailer = controller not in ('truck_mpc', 'truck_lqr')
+    (directory / f'{planner}.param.yaml').write_text('/**:\n  ros__parameters:\n    l1c: 0.28\n    l2: 2.75\n')
+    nodes = [a for a in module._setup(configured_context(controller=controller,
+        trailer=str(trailer).lower(), planner=planner if trailer else 'truck_hybrid_astar')) if isinstance(a, Node)]
+    assert [n.executable for n in nodes] == ['pedestrian_supervisor', controller]
+    assert nodes[1].parameters[-1]['pedestrian_safety_enabled']
+    assert nodes[0].parameters[0]['trailer'] is trailer
+    if trailer:
+        assert nodes[0].parameters[0]['hitch_offset'] == .28
+        assert nodes[0].parameters[0]['trailer_wheelbase'] == 2.75
+
+
+@pytest.mark.parametrize('disabled', ['', 'disabled'])
+def test_robot_motion_cannot_launch_without_protection(launch_module, disabled):
+    module, _, _ = launch_module
+    with pytest.raises(RuntimeError, match='Robot motion requires'):
+        module._setup(configured_context(sim='false', pedestrian_config=disabled))
 
 
 def test_simulation_config_cannot_enable_robot_deployment(launch_module):

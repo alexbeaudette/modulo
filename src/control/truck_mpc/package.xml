@@ -22,6 +22,8 @@
   <test_depend>agilex_sim</test_depend>
   <test_depend>planner</test_depend>
 
+  <exec_depend>agilex_safety</exec_depend>
+
   <export>
     <build_type>ament_python</build_type>
   </export>

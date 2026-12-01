@@ -1,7 +1,7 @@
 """Connect the repository-local numerical controllers to AgileX state inputs."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -208,6 +208,7 @@ class ThesisBackend:
         preview=None,
         speed_limit=None,
         gain_speed=None,
+        pedestrian_speed_limit=None,
     ):
         q = self.physical_state(state)
         if not np.isfinite(np.r_[state, row, previous]).all():
@@ -248,12 +249,20 @@ class ThesisBackend:
                 out.speed_raw,
                 {"errors": [out.e_s, out.e_y, out.e_psi, out.e_gamma], **out.debug},
             )
-        if self.name == "thesis_baseline_mpc":
-            output = self.controller.step(
-                q, previous, row[6], path, 0, measured_V1=state[4]
-            )
-        else:
-            output = self.controller.step(q, previous, preview, measured_V1=state[4])
+        saved_config = self.controller.config
+        if pedestrian_speed_limit is not None:
+            cap = min(saved_config.V1_max_abs_mps, pedestrian_speed_limit)
+            self.controller.config = replace(saved_config, V1_max_abs_mps=cap,
+                V1_min_abs_mps=min(saved_config.V1_min_abs_mps, cap))
+        try:
+            if self.name == "thesis_baseline_mpc":
+                output = self.controller.step(
+                    q, previous, row[6], path, 0, measured_V1=state[4]
+                )
+            else:
+                output = self.controller.step(q, previous, preview, measured_V1=state[4])
+        finally:
+            self.controller.config = saved_config
         status = str(output.debug.get("solver_status", "unknown"))
         if not status.lower().startswith("solved"):
             raise ValueError(f"MPC solve failed: {status}")

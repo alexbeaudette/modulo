@@ -610,8 +610,8 @@ class Panel(QtWidgets.QScrollArea):
         status = self.bridge.status.value
         if not self.bridge.connected() or status.state != IDLE:
             raise ValueError("Stop the session before configuring pedestrian protection")
-        if status.trailer or status.planner != "truck_hybrid_astar" or status.controller != "truck_mpc":
-            raise ValueError("Select Trailer off, Truck Hybrid A* and Truck MPC")
+        if status.planner not in ('truck_hybrid_astar', 'v5_planner', 'cpp_v5_planner'):
+            raise ValueError('Select Truck Hybrid A*, V5 or C++ V5 for pedestrian protection')
         self._restore_presence_alignment()
         if self.view._lanelet_name != status.map:
             raise ValueError("Wait for the selected map to load")
@@ -653,7 +653,7 @@ class Panel(QtWidgets.QScrollArea):
             QtWidgets.QMessageBox.warning(self, "Cannot configure pedestrian protection", str(error))
             return
         dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle("Pedestrian protection · Truck Hybrid A* + Truck MPC")
+        dialog.setWindowTitle("Pedestrian protection · truck and trailer")
         dialog.resize(700, 650)
         layout = QtWidgets.QVBoxLayout(dialog)
         summary = QtWidgets.QLabel(f"Map: {bindings['map_id']}\nAlignment: {bindings['alignment_path']}\n"
@@ -745,7 +745,7 @@ class Panel(QtWidgets.QScrollArea):
         editable = bool(session and session.state == IDLE)
         self.pedestrian_enable.setEnabled(editable)
         self.pedestrian_configure.setEnabled(editable)
-        tip = "Stop the session to change protection. Truck Hybrid A* + Truck MPC, Trailer off."
+        tip = "Stop the session to change protection. Required for Robot motion; supports every controller with Truck Hybrid A*, V5 or C++ V5."
         self.pedestrian_enable.setToolTip(tip)
         self.pedestrian_configure.setToolTip(tip)
         config_detail = "Protection OFF · display only. Configure and enable before Start."
@@ -772,7 +772,8 @@ class Panel(QtWidgets.QScrollArea):
         self.pedestrian_release.setEnabled(bool(enabled and data["stop_requested"]
                                                and data["operator_release_required"]))
         self.pedestrian_release.setVisible(bool(enabled and data["operator_release_required"]))
-        self.pedestrian_reset.setEnabled(bool(enabled and not data["source_fresh"]))
+        self.pedestrian_reset.setEnabled(bool(data and configured and not mismatch
+            and session.state == ENGAGED and not data['source_fresh']))
         if enabled:
             label = f"Pedestrian control: {data['state']} · limit {data['speed_limit_mps']:.2f} m/s"
             detail = (f"Source {'fresh' if data['source_fresh'] else 'unavailable'} · {data['reason']}"
@@ -789,10 +790,14 @@ class Panel(QtWidgets.QScrollArea):
             detail = "Detections alone do not enable protection."
             tone = "warn"
             if configured and session.state == ENGAGED:
-                label = "Pedestrian protection fault"
+                label = "Pedestrian hold · session inhibited" if data and not mismatch else "Pedestrian protection fault"
                 detail = ("Supervisor configuration does not match this session" if mismatch else
-                          "Pedestrian supervisor disabled" if data else "Pedestrian supervisor unavailable")
+                          f"{data['reason']} · {data.get('source_reason', '')}" if data else "Pedestrian supervisor unavailable")
                 tone = "bad"
+            elif session and session.mode == 'robot' and not configured:
+                label = 'Robot Engage blocked · protection OFF'
+                detail = 'Stop the session, configure and enable pedestrian protection before engaging.'
+                tone = 'bad'
         self.pedestrian_runtime.setText(label)
         set_tone(self.pedestrian_runtime, tone)
         reply = getattr(self.bridge, "pedestrian_reply", None)
@@ -1191,7 +1196,8 @@ class Panel(QtWidgets.QScrollArea):
         if state == STARTING:
             label = "Starting…"
         elif state == OBSERVING:
-            label, tone, enabled = "Engage", "engage", status.ready
+            label, tone, enabled = "Engage", "engage", status.ready and (
+                status.mode != 'robot' or bool(status.pedestrian_config))
         elif state == ENGAGED:
             label, tone, enabled = "Disengage", "disengage", True
         elif state == STOPPING:
@@ -1206,7 +1212,9 @@ class Panel(QtWidgets.QScrollArea):
             self.primary.setText(label)
         set_tone(self.primary, tone)
         self.primary.setEnabled(enabled)
-        self.primary.setToolTip("Waiting for the feedback marked red below" if state == OBSERVING and not status.ready else "")
+        self.primary.setToolTip('Configure and enable pedestrian protection before Robot Engage'
+            if state == OBSERVING and status.mode == 'robot' and not status.pedestrian_config else
+            "Waiting for the feedback marked red below" if state == OBSERVING and not status.ready else "")
         self.stop.setEnabled(connected and state in (OBSERVING, ENGAGED, CHECKING, RECORDING, MAPPING))
         # On the robot the sensors card shows LiDAR and IMU.
         feedback = [(name, fresh) for name, fresh in zip(status.feedback, status.feedback_fresh)

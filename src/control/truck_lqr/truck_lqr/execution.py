@@ -49,7 +49,7 @@ class PathFollower:
             )
         )
 
-    def step(self, state, measured_steering):
+    def step(self, state, measured_steering, *, speed_limit_mps=None, stop_requested=False):
         state = np.asarray(state, dtype=float)
         c = self.config
         if (
@@ -63,6 +63,11 @@ class PathFollower:
             or abs(measured_steering) > c.max_steering + 1e-6
         ):
             raise ValueError("measured speed or steering exceeds limits")
+        if speed_limit_mps is not None and (not np.isfinite(speed_limit_mps) or speed_limit_mps < 0):
+            raise ValueError('invalid pedestrian speed limit')
+        if stop_requested or speed_limit_mps == 0:
+            self.status = 'pedestrian_hold'
+            return 0.0, float(measured_steering)
         if self.finished or not self.segments:
             self.status = "complete" if self.finished else "waiting_reference"
             return 0.0, float(measured_steering)
@@ -118,6 +123,8 @@ class PathFollower:
         speed_cap = min(
             speed_cap, np.sqrt(2 * c.max_acceleration * remaining / distance_factor)
         )
+        if speed_limit_mps is not None:
+            speed_cap = min(speed_cap, speed_limit_mps)
         nominal = segment.direction * speed_cap
         self.status = "tracking"
         raw_speed, steering, cost = self.backend.feedback(state, row, nominal)
@@ -133,6 +140,8 @@ class PathFollower:
         )
         speed = segment.direction * max(0.0, speed * segment.direction)
         speed = float(np.clip(speed, -c.max_speed, c.max_speed))
+        if speed_limit_mps is not None:
+            speed = float(np.clip(speed, -speed_limit_mps, speed_limit_mps))
         # Advance an independent virtual reference; projection alone erases es.
         lag = max(0.0, self.reference_station - self.station)
         advance = (

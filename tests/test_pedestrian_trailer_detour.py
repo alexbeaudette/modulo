@@ -1,0 +1,76 @@
+"""Actual Hunter detours differ from the retained straight mission route."""
+from dataclasses import replace
+import csv
+import json
+from pathlib import Path
+import subprocess
+import xml.etree.ElementTree as ET
+
+import pytest
+
+pytest.importorskip('rclpy', reason='the planner adapter requires the built ROS environment')
+
+from agilex_safety.planner import overlay_polygons
+from planner.lanelet2_map import LaneletYardMap
+from planner.v5_adapter import RobotV5Planner, V5RobotSettings, StartState, GoalPose
+
+
+FREE = ((-7., -5.), (15., -5.), (15., 5.), (-7., 5.))
+BOXES = ((3., .35, 3.2, .55),)
+
+
+def write_map(path, obstacles):
+    root = ET.Element('osm', version='0.6')
+    index = 0
+    for way_id, (kind, polygon) in enumerate([('parking_lot', FREE),
+            *(('obstacle', p) for p in obstacles)], 100):
+        refs = []
+        for x, y in polygon:
+            index += 1
+            node = ET.SubElement(root, 'node', id=str(index))
+            ET.SubElement(node, 'tag', k='local_x', v=str(x))
+            ET.SubElement(node, 'tag', k='local_y', v=str(y))
+            refs.append(index)
+        way = ET.SubElement(root, 'way', id=str(way_id))
+        for ref in [*refs, refs[0]]:
+            ET.SubElement(way, 'nd', ref=str(ref))
+        ET.SubElement(way, 'tag', k='type', v=kind)
+    path.write_text(ET.tostring(root, encoding='unicode'))
+
+
+@pytest.mark.parametrize('backend', ['v5_planner', 'cpp_v5_planner'])
+def test_dynamic_overlay_produces_different_replay_valid_trailer_route(tmp_path, backend):
+    overlay = overlay_polygons(BOXES, .05)
+    if backend == 'v5_planner':
+        yard = LaneletYardMap((FREE,), (), ())
+        settings = replace(V5RobotSettings(), total_seconds=8., direct_time_budget_s=6.,
+                           direct_three_gear_s=0., arrival_direction=1)
+        original_planner = RobotV5Planner(yard, settings=settings)
+        detour_planner = RobotV5Planner(replace(yard, obstacles=overlay), settings=settings)
+        original = original_planner.plan(StartState(0., 0., 0.), GoalPose(7., 0., 0.))
+        replacement = detour_planner.plan(StartState(0., 0., 0.), GoalPose(7., 0., 0.))
+        assert original.success and replacement.success, replacement.failure_reason
+        assert detour_planner.verify_real_world(original.states)  # old route is blocked
+        assert detour_planner.verify_real_world(replacement.states) == ''
+        assert max(abs(s.y1) for s in original.states) < .01
+        assert max(abs(s.y1) for s in replacement.states) > .1
+        assert abs(replacement.segments[-1][-1].trailer_x-7.) < .3
+        assert yard.obstacles == ()
+    else:
+        from ament_index_python.packages import get_package_prefix
+        executable = Path(get_package_prefix(backend)) / f'lib/{backend}/cpp_v5_plan_offline'
+        paths = []
+        for label, obstacles in [('original', ()), ('detour', overlay)]:
+            map_file, output = tmp_path / f'{label}.osm', tmp_path / label
+            write_map(map_file, obstacles)
+            run = subprocess.run([str(executable), '--map', str(map_file), '--start', '0', '0', '0',
+                '--goal', '7', '0', '0', '--arrival', 'forward', '--seconds', '8',
+                '--direct-seconds', '6', '--three-gear-seconds', '0', '--output', str(output)],
+                capture_output=True, text=True, timeout=15.)
+            assert run.returncode == 0, run.stdout+run.stderr
+            assert json.loads(output.with_suffix('.robot.json').read_text())['success']
+            with output.with_suffix('.reference.csv').open() as stream:
+                paths.append(list(csv.DictReader(stream)))
+        assert max(abs(float(p['truck_y'])) for p in paths[0]) < .01
+        assert max(abs(float(p['truck_y'])) for p in paths[1]) > .1
+        assert abs(float(paths[1][-1]['trailer_x'])-7.) < .3

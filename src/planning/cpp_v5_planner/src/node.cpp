@@ -1,6 +1,7 @@
 // Native V5 trailer planner and the existing AgileX stopped-segment ROS contract.
 // Planning, map preparation, validation and reference conversion are C++.
 #include "cpp_v5_planner/adapter.hpp"
+#include "truck_hybrid_astar/pedestrian_protocol.hpp"
 
 #include <agilex_msgs/msg/steering_report.hpp>
 #include <agilex_msgs/msg/trailer_state.hpp>
@@ -17,6 +18,7 @@
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/header.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include <algorithm>
@@ -141,6 +143,14 @@ public:
     status_pub_ = create_publisher<std_msgs::msg::String>("~/status", latched);
     grid_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("~/occupancy_grid", latched);
     markers_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("~/markers", latched);
+    pedestrian_enabled_ = declare_parameter<bool>("pedestrian_safety_enabled", false);
+    pedestrian_status_pub_ = create_publisher<std_msgs::msg::String>("/safety/pedestrian/planner_status", 1);
+    if (pedestrian_enabled_) {
+      pedestrian_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
+        "/safety/pedestrian/planner", 1, [this](std_msgs::msg::Float64MultiArray::ConstSharedPtr msg) {
+          pedestrian_.ingest(msg->data, monotonic_seconds());
+        });
+    }
 
     read_geometry_and_settings();
     const auto path = declare_parameter<std::string>("lanelet2_map_path", "");
@@ -382,9 +392,26 @@ private:
     obstacle_arrival_ = monotonic_seconds();
   }
 
-  void start_planning(const geometry_msgs::msg::PoseStamped & msg, bool reverse = false)
+  std::shared_ptr<cv5::RobotPlanner> pedestrian_planner() const
+  {
+    auto search_planner = std::make_shared<cv5::RobotPlanner>(*planner_);
+    if (pedestrian_enabled_) {
+      auto map = planner_->yard_map();  // preserve static occupancy and parking metadata
+      const double pad = settings_.grid_resolution_m / 2 + 1e-9;
+      for (const auto & b : pedestrian_.boxes()) {
+        map.obstacles.push_back({{b[0]-pad, b[1]-pad}, {b[2]+pad, b[1]-pad},
+          {b[2]+pad, b[3]+pad}, {b[0]-pad, b[3]+pad}});
+      }
+      search_planner = std::make_shared<cv5::RobotPlanner>(map, robot_, settings_);
+    }
+    return search_planner;
+  }
+  void start_planning(const geometry_msgs::msg::PoseStamped & msg, bool reverse = false,
+    std::uint64_t detour = 0)
   {
     if (!odometry_ || !trailer_state_) {status("cannot plan yet: no odometry or trailer state"); return;}
+    if (pedestrian_enabled_ && !pedestrian_.fresh(monotonic_seconds())) {return;}
+    auto search_planner = pedestrian_planner();
     if (worker_.joinable()) {worker_.join();}
     pending_goal_.reset();
     mission_goal_msg_ = msg;
@@ -392,19 +419,23 @@ private:
     const auto start = measured_start(reverse);
     const auto goal = *goal_;
     const auto generation = generation_;
-    plan_.reset();
-    stop_points_.clear();
-    stop_reason_.clear();
+    if (!detour) {
+      plan_.reset();
+      stop_points_.clear();
+      stop_reason_.clear();
+    }
+    pedestrian_search_ = detour;
     off_path_since_.reset();
     cancel_ = std::make_shared<std::atomic<bool>>(false);
     const auto cancel = cancel_;
     busy_.store(true);
-    worker_ = std::thread([this, start, goal, generation, cancel]() {
+    worker_ = std::thread([this, start, goal, generation, cancel, search_planner]() {
         Completion completion;
         completion.generation = generation;
         completion.goal = goal;
+        completion.start = start;
         try {
-          completion.result = planner_->plan(start, goal, [this, cancel]() {
+          completion.result = search_planner->plan(start, goal, [this, cancel]() {
               return cancel->load() || shutting_down_.load();
             });
         } catch (const std::exception & error) {
@@ -430,6 +461,35 @@ private:
       completed.swap(completion_);
     }
     if (!completed || completed->generation != generation_ || (cancel_ && cancel_->load())) {return;}
+    if (pedestrian_enabled_ && completed->result.success) {
+      try {
+        const auto measured = measured_start();
+        const auto & start = completed->start;
+        if (!pedestrian_.fresh(monotonic_seconds()) ||
+          std::abs(odometry_->twist.twist.linear.x) > stopped_speed_ ||
+          std::hypot(measured.x-start.x, measured.y-start.y) > .05 ||
+          std::abs(v5::wrap_to_pi(measured.yaw-start.yaw)) > .05 ||
+          std::abs(v5::wrap_to_pi(measured.hitch_angle-start.hitch_angle)) > .05 ||
+          std::abs(measured.steering-start.steering) > .05)
+        {throw std::runtime_error("measured stopped start changed during search");}
+        const auto latest = pedestrian_planner();
+        if (!cv5::collisions_ahead(completed->result.states, latest->real_geometry(), &latest->raster()).empty())
+        {throw std::runtime_error("replacement conflicts with latest occupancy");}
+        if (!pedestrian_.fresh(monotonic_seconds()))
+        {throw std::runtime_error("supervisor expired during replacement validation");}
+      } catch (const std::exception & error) {completed->error = error.what();}
+    }
+    const bool accepted = completed->error.empty() && completed->result.success &&
+      !completed->result.already_at_goal && !completed->result.segments.empty() &&
+      (!pedestrian_enabled_ || pedestrian_.fresh(monotonic_seconds()));
+    if (pedestrian_search_) {
+      std_msgs::msg::String result;
+      result.data = "{\"schema\":\"agilex.pedestrian_planner.v1\",\"generation\":" +
+        std::to_string(pedestrian_search_) + ",\"state\":\"" + (accepted ? "accepted" : "failed") + "\"}";
+      pedestrian_status_pub_->publish(result);
+      pedestrian_search_ = 0;
+    }
+    if (pedestrian_enabled_ && !pedestrian_.fresh(monotonic_seconds())) {return;}
     if (!completed->error.empty()) {status("planning error: " + completed->error); return;}
     auto & result = completed->result;
     if (!result.success) {
@@ -582,15 +642,28 @@ private:
     accept_completion();
     const double now = monotonic_seconds();
     const double stopped_for = update_stopped(now);
-    const bool stopped = stopped_since_ && stopped_for >= stopped_hold_;
+    bool stopped = stopped_since_ && stopped_for >= stopped_hold_;
+    const bool yielded = pedestrian_enabled_ && pedestrian_.holding(now);
+    if (pedestrian_yielded_ && !yielded) {stopped_since_ = now; stopped = false;}
+    pedestrian_yielded_ = yielded;
+    if (pedestrian_enabled_ && !pedestrian_.fresh(now)) {stopped_since_.reset(); return;}
+    if (pedestrian_enabled_ && pedestrian_.generation() > pedestrian_handled_ && stopped &&
+      !busy_.load() && !pending_goal_ && mission_goal_msg_)
+    {
+      pedestrian_handled_ = pedestrian_.generation();
+      const bool reverse = plan_ && !plan_->segments.empty() &&
+        plan_->segments.at(segment_).front().velocity_mps < 0.0;
+      start_planning(*mission_goal_msg_, reverse, pedestrian_handled_);
+    }
     if (pending_goal_ && !busy_.load() && stopped) {
       const auto pending = *pending_goal_;
       const bool reverse = plan_ && !plan_->segments.empty() && plan_->segments.at(segment_).front().velocity_mps < 0.0;
       start_planning(pending, reverse);
-    } else if (plan_ && !pending_goal_ && !busy_.load() && stopped) {
+    } else if (plan_ && !pending_goal_ && !busy_.load() && stopped && !yielded) {
       on_stopped(stopped_for);
     }
-    if (plan_ && !busy_.load() && !stopped) {check_tracking(now);}
+    if (plan_ && !busy_.load() && !stopped && !yielded) {check_tracking(now);}
+    if (yielded) {off_path_since_.reset();}
     if (!plan_) {return;}
     const auto & points = stop_points_.empty() ? plan_->segments.at(segment_) : stop_points_;
     if (same_reference(points, last_published_)) {return;}
@@ -711,6 +784,7 @@ private:
 
   struct Completion
   {
+    cv5::StartState start;
     std::uint64_t generation{};
     cv5::GoalPose goal;
     cv5::RobotPlan result;
@@ -719,6 +793,11 @@ private:
   cv5::RobotGeometry robot_;
   cv5::Settings settings_;
   std::unique_ptr<cv5::RobotPlanner> planner_;
+  bool pedestrian_enabled_{false}, pedestrian_yielded_{false};
+  truck_hybrid_astar::PedestrianGate pedestrian_;
+  std::uint64_t pedestrian_handled_{0}, pedestrian_search_{0};
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr pedestrian_sub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pedestrian_status_pub_;
   std::string frame_id_, last_status_, stop_reason_;
   double stopped_speed_{}, stopped_hold_{}, segment_tolerance_{}, goal_position_tolerance_{}, goal_yaw_tolerance_{};
   double stall_seconds_{}, deviation_limit_{};

@@ -1,7 +1,7 @@
-"""Truck pedestrian execution policy, independent of ROS and the GUI.
+"""Truck and trailer pedestrian policy, independent of controllers, ROS and GUI.
 
 Fresh snapshots replace the dynamic obstacle layer, including empty snapshots.
-Route conflicts gate motion; recovery requires measured rest and a clear dwell.
+Route conflicts gate motion; recovery requires operator clearance at measured rest and a clear dwell.
 The lab source does not certify detection coverage or collision freedom.
 Geometry comes from the active planner; no thesis/CarSim dimensions live here.
 """
@@ -78,18 +78,41 @@ class TruckBody:
 
 
 @dataclass(frozen=True)
+class ArticulatedBody:
+    truck: TruckBody
+    trailer: TruckBody
+    hitch_offset: float
+    trailer_wheelbase: float
+
+    def __post_init__(self):
+        finite('rearward hitch offset', self.hitch_offset, minimum=0)
+        finite('trailer wheelbase', self.trailer_wheelbase, minimum=0)
+        if self.trailer_wheelbase <= 0:
+            raise ValueError('trailer wheelbase must be positive')
+
+    def trailer_pose(self, pose, trailer_yaw):
+        x, y, yaw = pose
+        return (x-self.hitch_offset*math.cos(yaw)-self.trailer_wheelbase*math.cos(trailer_yaw),
+                y-self.hitch_offset*math.sin(yaw)-self.trailer_wheelbase*math.sin(trailer_yaw),
+                trailer_yaw)
+
+
+@dataclass(frozen=True)
 class RoutePoint:
     x: float
     y: float
     yaw: float
     speed: float
     direction: int
+    trailer_yaw: float | None = None
 
     def __post_init__(self):
         for name in ('x', 'y', 'yaw', 'speed'):
             finite(name, getattr(self, name))
         if self.direction not in (-1, 1) or self.speed*self.direction < -1e-9:
             raise ValueError('route must carry consistent explicit signed direction')
+        if self.trailer_yaw is not None:
+            finite('trailer yaw', self.trailer_yaw)
 
     @property
     def pose(self):
@@ -114,7 +137,11 @@ def route_from_measured(route, pose, previous_index=0, *, maximum_station=math.i
             if station+fraction*length <= maximum_station+1e-9:
                 x, y = a.x+fraction*dx, a.y+fraction*dy
                 dyaw = math.atan2(math.sin(b.yaw-a.yaw), math.cos(b.yaw-a.yaw))
-                projected = replace(a, x=x, y=y, yaw=a.yaw+fraction*dyaw)
+                trailer_yaw = a.trailer_yaw
+                if trailer_yaw is not None and b.trailer_yaw is not None:
+                    angle = math.atan2(math.sin(b.trailer_yaw-trailer_yaw), math.cos(b.trailer_yaw-trailer_yaw))
+                    trailer_yaw += fraction*angle
+                projected = replace(a, x=x, y=y, yaw=a.yaw+fraction*dyaw, trailer_yaw=trailer_yaw)
                 candidates.append((math.hypot(pose[0]-x, pose[1]-y), index, projected))
         station += length
     if candidates:
@@ -122,11 +149,12 @@ def route_from_measured(route, pose, previous_index=0, *, maximum_station=math.i
         suffix = (projected, *route[index+1:])
     else:
         index, suffix = previous_index, route[previous_index:]
-    first = replace(route[index], x=pose[0], y=pose[1], yaw=pose[2])
+    first = replace(route[index], x=pose[0], y=pose[1], yaw=pose[2],
+                    trailer_yaw=pose[3] if len(pose) > 3 else route[index].trailer_yaw)
     return (first, *suffix), index
 
 
-def route_sweeps(route, body, margin):
+def route_body_sweeps(route, body, margin):
     """Reference swept enclosures with a positive allowance between samples.
 
     Each endpoint body is expanded by translation plus radius times rotation.
@@ -135,14 +163,34 @@ def route_sweeps(route, body, margin):
     This checks a reference corridor; it does not certify physical tracking.
     """
     distance = 0.0
+    bodies = (('truck', body),) if isinstance(body, TruckBody) else (('truck', body.truck), ('trailer', body.trailer))
+    def pose(point, name):
+        if name == 'truck':
+            return point.pose
+        if point.trailer_yaw is None:
+            raise ValueError('articulated route requires paired trailer headings')
+        return body.trailer_pose(point.pose, point.trailer_yaw)
     for a, b in zip(route, route[1:]):
         ds = math.hypot(b.x-a.x, b.y-a.y)
-        dyaw = abs(math.atan2(math.sin(b.yaw-a.yaw), math.cos(b.yaw-a.yaw)))
-        yield distance, ds, body.bounds(a.pose).union(body.bounds(b.pose)).expanded(
-            margin+ds+body.radius*dyaw)
+        truck_rotation = abs(math.atan2(math.sin(b.yaw-a.yaw), math.cos(b.yaw-a.yaw)))
+        for name, rectangle in bodies:
+            pa, pb = pose(a, name), pose(b, name)
+            dyaw = abs(math.atan2(math.sin(pb[2]-pa[2]), math.cos(pb[2]-pa[2])))
+            # Trailer axle follows both rotations about the REARWARD hitch.
+            # Bound intermediate translation, including opposing rotations.
+            translation = ds if name == 'truck' else (ds+body.hitch_offset*truck_rotation
+                                                       +body.trailer_wheelbase*dyaw)
+            yield distance, ds, rectangle.bounds(pa).union(rectangle.bounds(pb)).expanded(
+                margin+translation+rectangle.radius*dyaw), name
         distance += ds
     if route:
-        yield distance, 0.0, body.bounds(route[-1].pose).expanded(margin)
+        for name, rectangle in bodies:
+            yield distance, 0.0, rectangle.bounds(pose(route[-1], name)).expanded(margin), name
+
+
+def route_sweeps(route, body, margin):
+    for distance, length, bounds, _ in route_body_sweeps(route, body, margin):
+        yield distance, length, bounds
 
 
 def obstruction_distance(sweeps, boxes):
@@ -194,6 +242,9 @@ class PedestrianRuntime:
         self._invalidated = False
         self._projection_pose = None
         self._distance_travelled = 0.0
+        self._release_required = True
+        self._replan_route = None
+        self._planner_accepted = False
 
     def set_route(self, route):
         route = tuple(route)
@@ -203,6 +254,9 @@ class PedestrianRuntime:
         if route != self.route:
             self.route, self.index = route, 0
             self._projection_pose, self._distance_travelled = None, 0.0
+            if route and self._planner_accepted and route != self._replan_route:
+                self.pending_since = None
+                self._planner_accepted = False
 
     def invalidate(self):
         """Force a stop on the next tick, even if feedback recovers between ticks."""
@@ -213,17 +267,20 @@ class PedestrianRuntime:
         self.pending_since = None
         self.blocked_since = None
         self.replan_state = 'idle'
+        self._planner_accepted = False
 
     def planner_result(self, generation, state):
         if generation == self.generation and self.pending_since is not None:
-            self.pending_since = None
+            self._planner_accepted = state == 'accepted'
+            if state != 'accepted' or self.route != self._replan_route:
+                self.pending_since = None
             self.replan_state = state
 
     def release(self, *, fresh, measured_speed, current_boxes):
-        """Compatibility service: refresh observations without bypassing route checks.
+        """Record explicit operator clearance without bypassing fresh route checks.
 
-        Normal engagement and recovery do not require this service. A source
-        restart still requires source.reset() separately and fresh recovery.
+        The current sensor cannot qualify clearance. Source restart additionally
+        requires source.reset(); neither service can bypass a pending search.
         """
         finite('release measured speed', measured_speed)
         current_boxes = tuple(current_boxes)
@@ -231,12 +288,15 @@ class PedestrianRuntime:
             raise ValueError('expected conservative map bounds')
         if not fresh or abs(measured_speed) > self.config.stopped_speed_mps:
             return False, 'fresh source and measured rest are required'
+        if self._invalidated:
+            return False, 'wait for the supervisor to assess recovered feedback'
         if self.pending_since is not None:
             return False, 'wait for planning completion'
         self.retained = current_boxes
+        self._release_required = False
         if not self.route:
             return True, 'observations refreshed; waiting for a route; resend the goal to retry planning'
-        return True, 'observations refreshed; route checks and automatic clear dwell still apply'
+        return True, 'operator clearance recorded at rest; fresh route checks and clear dwell still apply'
 
     def step(self, now, pose, measured_speed, *, fresh, boxes, enabled=True):
         finite('clock', now, minimum=0)
@@ -262,7 +322,8 @@ class PedestrianRuntime:
             maximum_station=self._distance_travelled+c.tracking_margin_m)
         if abs(measured_speed) > c.stopped_speed_mps:
             self.index = index
-        sweeps = tuple(route_sweeps(route, self.body, c.tracking_margin_m))
+        body_sweeps = tuple(route_body_sweeps(route, self.body, c.tracking_margin_m))
+        sweeps = tuple((d, length, bounds) for d, length, bounds, _ in body_sweeps)
         distance = obstruction_distance(sweeps, self.retained)
         speed = max((abs(p.speed) for p in route), default=0.0)
         horizon = max(c.forecast_horizon_s, c.reaction_time_s+abs(measured_speed)/c.max_deceleration_mps2)
@@ -273,7 +334,12 @@ class PedestrianRuntime:
         slowed_conflict = forecast_conflict(sweeps, self.retained, measured_speed=measured_speed,
                                             cap=candidate, config=c, horizon=horizon)
         invalidated, self._invalidated = self._invalidated, False
-        available = bool(fresh and route and not invalidated and self.pending_since is None)
+        if not fresh or invalidated or not enabled or (nominal and slowed_conflict) or (
+                distance is not None and distance <= abs(measured_speed)*c.reaction_time_s
+                +measured_speed**2/(2*c.max_deceleration_mps2)+c.stopping_margin_m):
+            self._release_required = True
+        available = bool(fresh and route and not invalidated and self.pending_since is None
+                         and not self._release_required)
         decision = self.policy.step(now, measured_speed, speed, available=available,
                                     obstacle_distance_m=distance,
                                     predicted_conflict=nominal and slowed_conflict, enabled=enabled)
@@ -284,6 +350,7 @@ class PedestrianRuntime:
         if (not decision.stop_requested and decision.speed_limit_mps < speed
                 and forecast_conflict(sweeps, self.retained, measured_speed=measured_speed,
                                       cap=decision.speed_limit_mps, config=c, horizon=horizon)):
+            self._release_required = True
             decision = self.policy.step(now, measured_speed, speed, available=available,
                                         obstacle_distance_m=distance, predicted_conflict=True, enabled=enabled)
         blocked = fresh and bool(route) and (distance is not None or nominal)
@@ -302,7 +369,10 @@ class PedestrianRuntime:
             self.generation += 1
             self.replans += 1
             self.last_replan = self.pending_since = now
+            self._replan_route = self.route
+            self._planner_accepted = False
             self.replan_state = 'requested'
+            self._release_required = True
             decision = replace(decision, state='HOLD', speed_limit_mps=0, stop_requested=True,
                                reason='persistent_obstacle_replan')
         reason = decision.reason
@@ -312,14 +382,16 @@ class PedestrianRuntime:
             reason = 'waiting_for_route'
         elif invalidated:
             reason = 'feedback_invalidated'
+        elif self._release_required:
+            reason = 'clearance_unverified_operator_release_required'
         report = dict(schema='agilex.pedestrian_decision.v1', **asdict(decision))
         report.update(reason=reason, enabled=enabled, source_fresh=bool(fresh),
-                      qualified_clear=False, operator_release_required=False,
+                      qualified_clear=False, operator_release_required=self._release_required,
                       obstacle_distance_m=distance, nominal_conflict=nominal,
                       slowed_conflict=slowed_conflict, forecast_horizon_s=horizon,
                       requested_speed_mps=speed,
                       forecast_sweeps=[dict(distance_m=distance, length_m=length,
-                          body='truck', bounds=asdict(bounds)) for distance, length, bounds in sweeps],
+                          body=name, bounds=asdict(bounds)) for distance, length, bounds, name in body_sweeps],
                       replan_generation=self.generation, replan_state=self.replan_state,
                       replan_attempts=self.replans, route_index=self.index,
                       retained_boxes=[asdict(b) for b in self.retained])

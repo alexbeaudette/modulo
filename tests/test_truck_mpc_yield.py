@@ -36,6 +36,19 @@ def payload(**changes):
     return json.dumps(value)
 
 
+@pytest.mark.parametrize('state', ['BRAKING', 'HOLD', 'REPLANNING', 'BLOCKED', 'STOPPING', 'STOPPED', 'DISABLED'])
+def test_hold_state_cannot_be_overridden_by_a_nonzero_limit_or_false_stop_flag(state):
+    source = PedestrianDecisionInput()
+    source.receive(payload(state=state, speed_limit_mps=.5, stop_requested=False))
+    assert source.current().stop_requested and source.current().speed_limit_mps == 0.
+
+
+@pytest.mark.parametrize('timeout', [.31, float('inf'), 0., True])
+def test_watchdog_cannot_exceed_the_command_freshness_budget(timeout):
+    with pytest.raises(ValueError):
+        PedestrianDecisionInput(timeout=timeout)
+
+
 def test_missing_invalid_and_stale_decision_revoke_permission_immediately():
     now = [12.]
     source = PedestrianDecisionInput(clock=lambda: now[0])

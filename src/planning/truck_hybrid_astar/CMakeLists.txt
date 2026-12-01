@@ -54,5 +54,7 @@ if(BUILD_TESTING)
   add_test(NAME truck_pedestrian_gate_test COMMAND truck_pedestrian_gate_test)
 endif()
 
+install(DIRECTORY include/ DESTINATION include)
+ament_export_include_directories(include)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

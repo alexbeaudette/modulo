@@ -146,6 +146,8 @@ class TruckTrailerMpcNode:
 
         self._node = _Node("truck_trailer_mpc")
         self._declare_parameters()
+        from agilex_safety.pedestrian import install_guard
+        self.pedestrian_safety_enabled, self._pedestrian_decision = install_guard(self._node)
         self._load_controller()
         # Committed reference pair: only ever updated together, and only from a
         # truck/trailer combination that passed the pairing checks.
@@ -360,6 +362,13 @@ class TruckTrailerMpcNode:
 
     def _on_timer(self) -> None:
         now_s = self._now_s()
+        decision = self._pedestrian_decision.current() if self.pedestrian_safety_enabled else None
+        if decision is not None and (decision.stop_requested or decision.speed_limit_mps == 0):
+            steering = self._latest_steering.message
+            measured = float(steering.steering_tire_angle) if steering is not None else 0.0
+            self._publish_control(measured if np.isfinite(measured) else 0.0, 0.0)
+            self._publish_prediction(None)
+            return  # preserve path identity, progress, endpoint and gear state
         timeout_s = float(self._node.get_parameter("input_timeout_s").value)
         if not self._latest_trajectory.received() or not self._latest_trailer_path.received():
             missing_reference = []
@@ -412,8 +421,8 @@ class TruckTrailerMpcNode:
                 return
             V1_reference = nearest_velocity_reference(truck_trajectory_points, active_idx)
             measured_v1 = float(self._latest_odometry.message.twist.twist.linear.x)
-            previous_v1 = measured_v1 if self._previous_v1_command is None else self._previous_v1_command
-            previous_delta = (current_steering if self._previous_steering_command is None
+            previous_v1 = measured_v1 if decision is not None or self._previous_v1_command is None else self._previous_v1_command
+            previous_delta = (current_steering if decision is not None or self._previous_steering_command is None
                               else self._previous_steering_command)
             output = self._controller.step(
                 plant_state,
@@ -423,6 +432,7 @@ class TruckTrailerMpcNode:
                 self._search_start_idx,
                 measured_V1=measured_v1,
                 measured_delta=current_steering,
+                speed_limit_mps=None if decision is None else decision.speed_limit_mps,
             )
         except Exception as exc:  # ROS boundary: publish safe command and surface the error.
             self._node.get_logger().error(f"Truck-trailer MPC step failed: {exc}")
@@ -521,6 +531,12 @@ class TruckTrailerMpcNode:
 
     def _publish_control(self, steering_rad: float, velocity_mps: float) -> None:
         """Publish both decisions from the joint MPC."""
+        if self.pedestrian_safety_enabled:
+            from agilex_safety.pedestrian import limit_command
+            steering = self._latest_steering.message
+            measured = float(steering.steering_tire_angle) if steering is not None else 0.0
+            velocity_mps, steering_rad = limit_command(
+                (velocity_mps, steering_rad), measured, self._pedestrian_decision.current())
         msg = self._control_msg_type()
         stamp = self._node.get_clock().now().to_msg()
         msg.stamp = stamp
@@ -537,6 +553,7 @@ class TruckTrailerMpcNode:
         msg.longitudinal.is_defined_jerk = False
         self._control_pub.publish(msg)
         self._previous_steering_command = float(steering_rad)
+        self._previous_v1_command = float(velocity_mps)
 
     def _log_tracking_diagnostic(
         self,
@@ -644,6 +661,11 @@ class TruckTrailerMpcNode:
             self._last_safe_reason = message
 
     def _publish_fallback_safe_control(self) -> None:
+        if self.pedestrian_safety_enabled:
+            steering = self._latest_steering.message
+            measured = float(steering.steering_tire_angle) if steering is not None else 0.0
+            self._publish_control(measured if np.isfinite(measured) else 0.0, 0.0)
+            return
         msg = self._control_msg_type()
         stamp = self._node.get_clock().now().to_msg()
         msg.stamp = stamp

@@ -1,141 +1,117 @@
 # Live pedestrian runtime
 
-The first connected implementation targets the current **truck only, Truck
-Hybrid A* + Truck MPC** experiment, in forward and reverse. It uses the
-`Truck_Trailer_Planner_Controller` full_sim design: assess the continuing body
-route; allow slowdown only after checking its changed arrival envelope; commit
-to measured rest; retain the reference and original goal; attempt bounded
-stopped obstacle detours; independently assess a replacement before release.
+Pedestrian supervision supports truck-only and attached truck-and-trailer
+operation, independently of controller choice. Supported controller selections
+are `truck_mpc`, `truck_lqr`, `truck_trailer_mpc`, `truck_trailer_lqr`,
+`thesis_lqr`, `thesis_baseline_mpc`, and `thesis_new_mpc`. Protected planners are
+Truck Hybrid A*, Python V5 and C++ V5. Other planner selections fail preflight.
 
-Full_sim's obstacle-detour activation currently requires ATTACHED mode, even
-though its response monitor supports SOLO. The native truck planner implements
-its own same-goal detour here. No thesis geometry, speeds, controller gains,
-map policies or planner search parameters were copied or tuned.
+## Activation and engagement
 
-## What is connected
+**Robot motion requires an explicit, valid pedestrian configuration.** The
+ordinary managed app refuses Robot Engage without it, before replacing the
+receive-only CAN process. Direct bringup of Robot planning/control also rejects
+missing configuration and `pedestrian_config:=disabled`. Observation and sensor
+recording remain available without enabling autonomous motion. Simulation can
+explicitly run without protection.
 
-`pedestrian_source.py` polls the existing node 3 HTTP helper in a daemon worker,
-independently of Qt. It checks nonce, complete request age, increasing source
-metadata, exact map name, source frame and alignment bytes. Repeated batches
-cannot refresh expiry. Restart/reorder quarantines the source until an explicit
-reset. Acquisition age and detection coverage remain unknown in this protocol.
+With protection configured, the session-owned `/vehicle/auto_inhibit` heartbeat
+stays asserted until a valid supervisor heartbeat reports fresh source/state
+feedback for the selected map and trailer mode. Missing, malformed or expired
+supervisor status cannot release this gate. Each controller separately enforces
+the 0.3 s decision watchdog, including a final check after computation and before
+command publication. Launch completion and the GUI toggle are not runtime
+permission. No additional publisher owns the actuator or inhibit topic.
 
-`pedestrian_node.py` subscribes to measured map-frame rear-axle odometry and the
-native signed trajectory. Its body dimensions are resolved from the same
-planner parameter file. Continuous reference body enclosures include translation,
-rotation and an explicit tracking allowance between samples, in either gear.
-The forecast checks continuing travel even at rest; it never substitutes a
-stationary footprint for the route. Route progress cannot jump a distant crossing
-just because it is nearby in XY.
+The app disables Robot Engage while protection is off and displays the blocker.
+A supervisor fault remains a hold. Configure protection while the session is
+stopped; connecting the detection display alone does not enable it.
 
-Fresh `/perception/obstacle_points` are transformed to map at their acquisition
-stamp. Points in the configured height band and XY association radius enlarge
-the lab person's conservative box. The configured fallback box is always
-retained, including sparse, stale or unmatched clouds and TF failures. Nearby
-walls can enlarge a box; this is conservative association, not a person
-segmentation or tracking claim. The cloud does not prove that a missing person
-has cleared the route. Person motion is represented by a configured isotropic
-bound, not an invented measured velocity or array-index identity.
+## Observation and geometry contracts
 
-`pedestrian_runtime.py` replaces its dynamic obstacle layer with each fresh
-snapshot, including an empty one. It does not accumulate or indefinitely expand
-past detections. Unavailable observations retain the last layer and force a
-stop. It reuses `YieldSupervisor`'s speed envelope and measured-stop/clear dwell.
-It compares nominal and reduced-speed
-reachable corridors, including reaction and complete braking time. The Python
-rectangle enclosure is equivalent to the active native planner's rear-axle
-rectangle (same front/rear/width); it does not propagate another vehicle model.
+`pedestrian_source.py` polls the existing node 3 HTTP helper independently of
+Qt. Nonce, request age, increasing source metadata, exact map, source frame and
+alignment bytes are checked. Repeated batches cannot refresh expiry. A source
+restart/reorder requires explicit source reset. Acquisition age and detection
+coverage remain unknown: `qualified_clear=false`.
 
-Truck MPC is the command owner. A fresh decision caps its reference before the
-solve, constrains its speeds and clamps the final speed-loop-compensated output.
-Stops freeze projection, gear/cusp/presteer state and hold measured steering;
-only solver state resets. Previous inputs come from actual actuator feedback.
-A missing, invalid or older-than-0.3 s supervisor decision forces zero. No new
-publisher competes on the control topic or session-owned auto-inhibit topic.
-Existing CAN timeouts, manual priority, feedback inhibition and explicit chassis
-re-engagement remain in force.
+Fresh onboard `/perception/obstacle_points` are transformed at acquisition time.
+Associated points enlarge each conservative person box; sparse/stale clouds,
+TF failures and missing matches retain the fallback box. This is conservative
+association, not segmentation or verified clearance. Person motion uses an
+explicit isotropic bound; array indices are not track identities. Fresh scenes
+replace the dynamic layer, including empty scenes. Missing input retains the
+last layer and forces a hold. The separate clearance latch prevents disappearing
+detections from authorizing motion.
 
-The native planner suppresses stall, goal-miss and segment handoff while yielded.
-After measured rest and the configured persistence delay, the supervisor issues
-a new detour generation. The planner copies static occupancy **and parking
-metadata**, adds every grid cell touched by conservative pedestrian boxes, and
-plans from measured state to the unchanged mission goal. Detours require the
-full configured collision margin and dense replay. Failure retains the old
-reference/hold. The supervisor bounds retries/cooldown and times out missing
-results. Source loss immediately invalidates planner permission. A successful
-planning result alone never releases the vehicle. Fresh observations assess every
-replacement, including new obstacles introduced while search was running.
+The supervisor resolves body dimensions from the active planner parameter file.
+Hunter defaults are a 0.65 m truck wheelbase, 1.10 m by 0.74 m truck body,
+0.15 m rear overhang, hitch 0.28 m **behind** the truck rear axle, 2.75 m from
+hitch to trailer axle, and trailer front/rear overhangs 0.395/0.51 m with
+0.62 m width. No thesis vehicle dimensions or front-hitch convention apply.
 
-## Configure the experiment
+Trailer operation requires fresh, stamped hitch feedback and synchronized
+truck/trailer references with identical map frame, stamp and point count. A
+partial/malformed pair revokes route permission. Paired trailer positions must
+agree with Hunter's rearward-hitch geometry. The measured articulation supplies
+the current trailer pose; reference articulation supplies the continuing route.
 
-Copy `src/bringup/agilex_bringup/config/pedestrian.example.json` to an experiment
-configuration. Its numbers are **illustrative simulation assumptions**, not
-measured Hunter braking, sensor latency, human motion or alignment guarantees.
-The default example's moving-person envelope is deliberately large and may
-prevent detours in a small lab. Do not reduce it merely to obtain a path.
+Both bodies have separate swept enclosures. Between samples these include
+truck translation, truck and trailer rotation, hitch/axle movement and tracking
+allowance. Forecasts cover forward and reverse, reaction plus complete braking,
+and changed arrival envelopes at reduced speed. The continuing route remains
+assessed at measured rest. Nearby geometric crossings cannot consume distant
+route progress.
 
-Set the exact selected `map_id`, HTTP `source_url`, alignment path, and SHA-256
-hashes of `lanelet2_map.osm` and the alignment JSON. Relative alignment paths
-resolve against the configuration file. Validate alignment against physical
-positions on that exact map and record `physical_validation: "verified"` only
-after that check. An old candidate alignment is insufficient. Include its
-maximum error in `position_uncertainty_m`; account for sensor error as well.
+## Controller and planner behavior
 
-Resolve all policy bounds explicitly for the experiment, including measured
-braking/reaction, tracking allowance, fallback person extent, motion uncertainty,
-and a conservative acquisition-age bound. The age setting is an assumption;
-the current source does not measure acquisition age. `deployment` must equal
-`simulation` for simulator runs or `robot_experiment` for robot launches.
-Changing that string alone does not qualify the physical assumptions.
+`agilex_safety` owns the shared decision/watchdog contract. The supervisor has
+no controller imports. Controller adapters constrain reference speeds before
+feedback/optimization, constrain MPC speed bounds, and cap final signed output
+by magnitude. A hold freezes progress, gear/endpoint/presteer state and holds
+measured steering. Applied/measured input history remains consistent with the
+bounded command; optimizer reset does not discard the retained route.
 
-On the Linux ROS machine, build the affected packages:
+All protected planners suppress ordinary stall recovery, goal-miss recovery and
+segment handoff during yields. After measured rest and the configured delay,
+the supervisor issues a bounded detour generation. Trailer planners copy their
+static map and parking metadata, add a conservative dynamic overlay occupying
+every cell touched by the boxes, and plan from measured state to the unchanged
+mission goal using their existing full-margin replay checks. Failure keeps the
+previous reference. No search runs against missing/stale supervisor permission.
 
-```bash
-./scripts/build.sh sim
-./launch.sh
-```
+A successful result never authorizes motion. The supervisor waits for the
+replacement reference, checks it against current observations, and retains the
+clearance gate. An obstacle arriving during search, failed/timed-out search,
+source loss or unavailable state keeps the appropriate hold. Retry/cooldown and
+timeout bounds remain in the supervisor, independent of controller choice.
 
-Choose **Simulation**, **Trailer off**, **Truck parking (Hybrid A*)**, **Truck
-MPC**. In **LAB PEDESTRIANS**, enter the sensor URL and load the alignment for the
-selected map. Turn on **Pedestrian protection**, or choose **Configure protection…**.
-The dialog shows the current map, alignment and URL; review its policy/cloud
-settings or load an existing profile, then **Save and enable protection**.
-Simulation initially uses `pedestrian.example.json`. Robot mode initially uses
-`pedestrian.robot-draft.json` when no profile has been saved. This is an explicit
-draft using the operator's provisional bounds below, not a measured Hunter
-calibration. Its assumption notes are preserved in the saved/recorded runtime
-configuration, and the app labels it as a draft. The app never converts an
-imported simulation profile to Robot or marks a candidate alignment verified.
-Validation failures stay visible in the
-dialog and produce an explicit error popup, leaving protection off. The dialog
-shows the session mode and explains simulation-profile and candidate-alignment
-blockers in plain language. Saved policies can be reused by the toggle,
-which binds them to the current map, alignment bytes and URL on each activation.
+## Configure and run a simulator experiment
 
-The toggle is available only with the session stopped. Its checked state means
-the session manager accepted the configuration; the separate runtime status
-confirms the supervisor heartbeat after Engage. The card displays **OFF · display
-only**, **waiting for Engage**, live state/speed cap, or a red supervisor fault.
-Connecting the detection display does not enable protection. Changing the
-display URL/alignment after configuring does not change the running supervisor;
-stop and configure protection again to use the new settings. The card shows
-the supervisor's configured URL and alignment separately from display inputs.
+Copy `src/bringup/agilex_bringup/config/pedestrian.example.json` and bind it to
+the exact selected map, URL and alignment. Supply SHA-256 hashes of the map and
+alignment bytes. Relative alignment paths resolve against the configuration.
+Validation requires `physical_validation: verified`, including the alignment's
+maximum error in the position bound. Never qualify an alignment without the
+physical check or convert simulation assumptions merely by changing deployment.
 
-The session passes an explicit `pedestrian_config` to both planning and control.
-Turning protection off passes `pedestrian_config:=disabled`, overriding any inherited
-environment setting. This preserves ordinary driving without the pedestrian
-supervisor; ROS Humble rejects a literal empty `name:=` command-line argument.
-`AGILEX_PEDESTRIAN_CONFIG` remains supported as an initial
-session setting. A direct launch also accepts
-`pedestrian_config:=/absolute/path/to/config.json`; use the managed app session
-for its session-owned inhibit heartbeat and release permission. Start, Engage
-and set a goal as usual. The app's LAB PEDESTRIANS card displays the actual
-supervisor heartbeat, source health, speed cap, hold reason and detour state.
-An unsupported planner/controller/trailer combination fails validation before
-any session processes start. Map/alignment hashes and deployment are checked
-again by motion-component preflight. Empty configuration means disabled.
-Protected simulation receives the same session-owned inhibit heartbeat used by
-the supervisor in robot mode, including through stopped holds and release.
+Policy bounds must be explicit: braking/reaction, tracking allowance, fallback
+extent, person-motion uncertainty and acquisition-age assumption. Set deployment
+to `simulation` or `robot_experiment` as appropriate. These are experiment
+assumptions, not measured physical guarantees.
+
+Build with `./scripts/build.sh sim`, then `./launch.sh`. Select the trailer mode,
+a supported planner and any compatible controller. In LAB PEDESTRIANS configure
+and enable protection, then Start and Engage. The existing Robot draft remains
+a draft, not a measured Hunter braking calibration.
+
+The session passes the explicit `pedestrian_config` to planning and control.
+`AGILEX_PEDESTRIAN_CONFIG` can provide the initial setting. Direct launch accepts
+`pedestrian_config:=/absolute/path/to/config.json`; execution permission still
+requires the session-owned inhibit heartbeat. Simulation-only disabling uses
+`pedestrian_config:=disabled` to override inherited settings.
+
+## Saved alignment and calibration records
 
 When a map is local, loading its pedestrian alignment saves the original JSON
 bytes to `<map folder>/pedestrian_alignment.json`. Selecting that map restores
@@ -160,6 +136,23 @@ The app displays this map copy as verified. Its robot draft was bound to the
 map, alignment hash and configured sensor URL; planning/control preflight
 passed without starting either component. The app/alignment/configuration gate
 passed 71 tests, including file-picker selection and cancellation.
+
+## Clearance and restart
+
+Every supervisor starts held. At fresh measured rest in an engaged, healthy
+session, the operator checks the **entire continuing route and surroundings**
+and selects **Confirm route clear / release hold**. The service records that
+assertion; it cannot bypass current route conflicts, pending planning, measured
+rest or the fresh clear dwell. With no route, the hold persists while the goal
+is retried. Empty unqualified detections alone never release a stop.
+
+A new conflict, source/state loss, session inhibition or detour request revokes
+the assertion. Recovered source data, replacement planning success, new goals
+and supervisor replacement do not establish clearance. Repeat the explicit
+clearance step after the fault/blockage is resolved. Source reset acknowledges
+continuity only; the app permits it during an inhibited source-fault hold.
+Normal manual priority, chassis feedback stops, e-stop and explicit CAN
+re-engagement remain in force. The supervisor never engages the chassis.
 
 ### Robot draft assumptions
 
@@ -206,144 +199,54 @@ synthetic HTTP detection change. These times exclude real acquisition/detection
 and physical chassis stopping. The checks retain earlier-obstacle slowdown,
 source/supervisor dropout, stopped hold, path preservation and explicit release.
 
-## Clearance and restart
+## Validation and limits
 
-A fresh empty scene permits normal route execution without a manual pedestrian
-release. Detected people slow or stop the truck when their current enlarged
-footprints or motion forecasts conflict with its continuing swept route. People
-outside those envelopes do not inhibit motion merely because they are detected.
-Position, observation-age, tracking and braking margins still apply.
+November 30, 2026, Linux/ROS Lyrical software validation:
 
-After a stop, the truck commits to measured rest, then resumes automatically
-only after fresh observations show no continuing-route conflict for
-`clear_hold_s`. A returning conflict, unavailable data or session inhibition
-interrupts clearance. New goals, gear legs and replacement paths undergo the
-same collision checks without requiring an operator-clear assertion. Pending
-detour searches retain the hold until a result or timeout. Missing or stale
-source data, odometry, session permission or supervisor heartbeat still stops
-execution. The supervisor does not engage the chassis itself.
+- The 17-package simulator build passed; the final native trailer node rebuilt.
+- App/session/source/runtime/launch/watchdog checks: 231 passed, one optional
+  dependency skip. Four existing save-button cases were excluded because
+  `PySide6.QtTest` is absent (`-k 'not save_button_saves_without_file_picker'`).
+- Full controller suite: 308 passed, 12 optional upstream parity checks skipped.
+- HTTP/supervisor/controller/applied-simulator matrix: 14 passed (all seven
+  controllers in both gears), including partial caps with continued tracking,
+  held progress during feedback timeout, empty detections and process/source loss.
+- Trailer planner stopped holds, failed/accepted generations and real changed
+  obstacle detours: six passed across Python and C++ V5.
+- Original pedestrian ROS chain and normal managed app launch: seven passed.
+- Native truck pedestrian CTest, Python compilation, shell syntax and
+  `git diff --check` passed. OSQP emitted existing deprecation warnings.
 
-The source still reports `qualified_clear=false`: the lab protocol does not
-certify acquisition health or detection coverage. Automatic recovery uses
-current detections and a clear dwell under the configured experiment assumptions;
-it is not a physical collision-freedom claim. This policy replaces the former
-per-route manual clearance and indefinitely growing historical occupancy.
+The attached-body extension includes swept-geometry checks, controller/launch
+regressions, localhost HTTP/ROS applied-command tests for all seven controllers
+in both gears, and Python/C++ V5 retained-goal and stopped-detour tests. The
+managed app launch is checked separately. See the corresponding tests:
+`test_pedestrian_trailer.py`, `test_pedestrian_all_controllers_ros.py`,
+`test_pedestrian_trailer_planners_ros.py`, `test_pedestrian_trailer_detour.py`,
+and `test_pedestrian_ros_chain.py`.
+Run these in an isolated ROS domain after rebuilding, plus the native CTest
+pedestrian gate and the existing controller/source/configuration regressions.
 
-If initial planning failed and no route exists, fresh observations automatically
-clear obsolete dynamic occupancy. Resend the goal to retry planning. Planning
-failures remain visible, and a persistent start collision still needs the static
-map, measured pose/alignment and current detections checked.
+The current reference was inspected through the connected GitHub repository
+[Truck_Trailer_Planner_Controller](https://github.com/alexbeaudette/Truck_Trailer_Planner_Controller/tree/main/src/planner_core/planner_core/yard_sim).
+The old local checkout follows a renamed repository and lacks `yard_sim`.
+Inspected blob versions: `pedestrian_response.py` `41314238`,
+`dynamic_obstacles.py` `ded54a77`, `replanning.py` `84a4a887`, and
+`simulation.py` `30624d47`. The reference monitor covers SOLO and ATTACHED
+bodies, checks continuing forecasts at rest, and permits slowdown only after
+checking altered timing. Its dynamic-detour activation still requires ATTACHED.
+Its stopped snapshots preserve the original goal and direction-switch history;
+replacement search and latest-occupancy validation are separate phases.
 
-Use **Reset pedestrian source** after a source restart/reorder. It resets source
-continuity; motion remains held until fresh observations, measured rest and the
-clear dwell pass. `/safety/pedestrian/release` remains a compatibility service
-for refreshing observations at fresh measured rest in an engaged session. It
-cannot override current obstacles, pending planning or the clear dwell, and is
-not required for normal driving. The app hides the manual-release button when
-the supervisor does not request it.
+The Hunter integration retains these contracts with its own geometry and
+controllers. Both trailer planners recheck the full candidate against a new
+occupancy snapshot and reject a changed measured start before publication.
+The supervisor separately assesses the published route and keeps its release
+latch. Unlike the reference's complete simulated ground truth, the live HTTP
+feed cannot establish clearance, so operator assertion remains necessary.
 
-## Recorded evidence and checks
-
-Recordings include pedestrian configuration/hashes, observation bounds/source
-metadata, decisions/forecasts, planner packet/result, native references, measured
-odometry and the final control command. Regenerate diagnostics from these
-records without rerunning the sensor or planner. Requested speed caps are
-unsigned; the final control topic carries the signed command, and odometry
-records the actual measured response.
-
-Offline gate from the installed AgileX Python environment:
-
-```powershell
-.cache/standalone_controller_env/Scripts/python.exe -m pytest -q tests/test_pedestrian_source.py tests/test_pedestrian_runtime.py tests/test_pedestrian_config.py tests/test_pedestrian_launch.py tests/test_truck_mpc_yield.py tests/test_app_pedestrian_status.py tests/test_obstacle_layer.py tests/test_obstacle_monitor.py tests/test_yield_supervisor.py tests/test_obstacle_yield_replay.py --basetemp .cache/pytest/pedestrian-runtime -p no:cacheprovider
-```
-
-Native `truck_pedestrian_gate_test` is included in the truck planner's CTest
-targets. It checks protocol/heartbeat failures, conservative rasterization,
-static-map immutability and an actual same-goal detour with dense replay.
-`tests/test_truck_pedestrian_planner.py` also runs an explicitly provided
-`TRUCK_PEDESTRIAN_TEST_BINARY`. The offline runtime tests drive the real local
-MPC follower through the simulator's measured actuator model in both gears.
-They establish software behavior under declared synthetic assumptions.
-
-On Linux/ROS, additionally build and run the native CTest target, controller ROS
-chain and pedestrian ROS chain tests. Verify GUI release/status with Qt. Windows
-cannot validate ROS type generation, DDS/QoS communication, launch behavior or
-the C++ ROS node. Hardware stopping distances, calibration, communication and
-occlusion/detection coverage remain physical experiment prerequisites.
-
-Automatic-clearance validation on 30 November 2026 on Linux/ROS Lyrical: the
-affected planner, interfaces, MPC, bringup, app and simulator rebuilt successfully.
-All seven localhost HTTP/ROS chain tests passed, including the normal managed
-app launch in both gears with protection on and off, collision holds, automatic
-clearance, source dropout/recovery and supervisor replacement. The native CTest
-gate passed. Offline runtime/configuration/yield and GUI status tests passed,
-as did the launch/controller/obstacle guards. The broader GUI suite's four
-mouse/Enter save-button tests could not run because `PySide6.QtTest` is absent;
-one unrelated GUI test skipped for an optional dependency. Physical hardware
-stopping and detection coverage were not tested by these simulator checks.
-
-Historical validation before automatic clearance on 30 November 2026 on
-Linux/ROS Humble: **341 passed, no skips** in
-82.73 s, plus the native CTest gate passed. The affected interfaces, app,
-bringup, native truck planner, Truck MPC and simulator built successfully.
-The combined scope includes source/runtime/configuration/launch checks, Qt
-toggle and configuration-dialog checks, session-manager regressions, native
-planner wrapper, pedestrian ROS chain and existing truck controller ROS chain.
-Python compile checks, shell syntax checks and `git diff --check` passed.
-The environment emitted existing SciPy/NumPy version/deprecation warnings.
-Ruff and the unrelated complete-stack test profiles were not run.
-
-Both gears exercised actual localhost HTTP -> native ROS planner -> Truck MPC
--> simulator actuator commands: initial hold/release, person detection, hold
-past the planner stall interval, disappearing detections, source dropout and
-recovery, supervisor destruction/restart, and explicit release. Supervisor
-loss produced zero on both the final control topic and the simulator's applied
-speed target while preserving the reference and route progress. A separate
-adapter test expires the heartbeat between computation and final publication.
-Two additional tests use the real app session service and its normal Start /
-Engage / Release / Stop launch subprocesses in forward and reverse, verifying
-that protected simulation receives session permission throughout the hold.
-These runs use synthetic geometry and assumptions; no CAN or physical sensor
-drivers were started, and no physical stopping/calibration claim follows.
-
-Follow-up validation corrected a protection-OFF startup regression: the initial
-managed tests covered configured protection and missed Humble rejecting an empty
-CLI value. The app now sends the explicit `disabled` sentinel. Real CLI parsing
-and robot-component preflight pass for TF, CAN, LiDAR, IMU, localization and
-visualization without starting drivers. Managed simulator launches now test both
-unchecked (ordinary motion without a supervisor, even with an inherited config)
-and checked (pedestrian hold/release) in both gears. The follow-up gates passed:
-43 app/alignment/launch checks, 48 session checks, and 50 configuration/controller/
-managed-launch checks. Alignment migration preserves exact JSON bytes and
-restores from the map folder without app preferences.
-
-Target checks (after the build and sourcing its install):
-
-```bash
-ctest --test-dir build/$ROS_DISTRO/truck_hybrid_astar --output-on-failure
-export TRUCK_PEDESTRIAN_TEST_BINARY="$PWD/build/$ROS_DISTRO/truck_hybrid_astar/truck_pedestrian_gate_test"
-# Use an isolated ROS domain. All HTTP fixtures bind localhost.
-export ROS_DOMAIN_ID=176
-python3 -m pytest -q \
-  tests/test_pedestrian_source.py tests/test_pedestrian_runtime.py \
-  tests/test_pedestrian_config.py tests/test_pedestrian_launch.py \
-  tests/test_truck_mpc_yield.py tests/test_app_pedestrian_status.py \
-  tests/test_app.py tests/test_gui_session.py \
-  tests/test_obstacle_layer.py tests/test_obstacle_monitor.py \
-  tests/test_yield_supervisor.py tests/test_obstacle_yield_replay.py \
-  tests/test_truck_pedestrian_planner.py tests/test_human_presence.py \
-  tests/test_pedestrian_alignment.py tests/test_pedestrian_ros_chain.py \
-  tests/control/truck_mpc/test_ros_chain.py \
-  --basetemp .cache/pytest/pedestrian-ros -p no:cacheprovider
-```
-
-The recorded run additionally restricted CycloneDDS to `lo`, disabled multicast,
-used `127.0.0.1` as its discovery peer and set `ParticipantIndex=auto`. It used
-`ROS_LOCALHOST_ONLY=0` because the machine's inherited DDS configuration already
-selected `lo`; enabling both produced a duplicate-interface error. ROS/HTTP
-tests require local socket access; a sandbox denying sockets cannot run them.
-
-Trailer operation and the other controller choices are not connected by this
-first implementation. The observation source, yield policy and obstacle-box
-contract can be reused, but attached execution must supply both body sweeps,
-its controller application guard and its planner adapter before enabling it.
+Software simulator checks do not validate physical braking, sensor coverage,
+occlusion, acquisition latency, hitch calibration or hardware behavior. No
+physical operation was performed or authorized by this change. The source still
+cannot certify clearance. Previously recorded truck-only automatic-clearance
+results do not establish compliance with the current explicit-clearance policy.

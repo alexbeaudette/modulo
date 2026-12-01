@@ -222,7 +222,11 @@ class TruckMpcNode(Node):
         if command is not None and not np.isfinite(command).all():
             reason, command = "non-finite command", None
         if command is None:
-            self.follower.reset()
+            if self.pedestrian_safety_enabled:
+                self.follower.controller.reset()
+                self.follower.prediction = None
+            else:
+                self.follower.reset()
         if reason != self._last_reason:
             if reason is not None:
                 self.get_logger().warning(f"safe stop: {reason}")

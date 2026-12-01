@@ -56,7 +56,9 @@ from __future__ import annotations
 import math
 import threading
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
+import json
+from agilex_safety.planner import PlannerGate, overlay_polygons
 
 import numpy as np
 import rclpy
@@ -143,6 +145,16 @@ class V5PlannerNode(PlannerNode):
         self._last_wait_log_s = 0.0
         self._published_key = None
         self._published_points: list[ReferencePoint] = []
+        self.declare_parameter('pedestrian_safety_enabled', False)
+        self._pedestrian_enabled = bool(self.get_parameter('pedestrian_safety_enabled').value)
+        self._pedestrian = PlannerGate()
+        self._pedestrian_handled = 0
+        self._pedestrian_yielded = False
+        from std_msgs.msg import Float64MultiArray, String
+        self._pedestrian_pub = self.create_publisher(String, '/safety/pedestrian/planner_status', 1)
+        if self._pedestrian_enabled:
+            self.create_subscription(Float64MultiArray, '/safety/pedestrian/planner',
+                                     lambda msg: self._pedestrian.receive(msg.data), 1)
 
         self._create_v5_interfaces()
         self.planner = self._build_planner()
@@ -231,15 +243,32 @@ class V5PlannerNode(PlannerNode):
             pending = self._pending_goal
             busy = self._worker is not None and self._worker.is_alive()
             plan = self._plan
+        yielded = self._pedestrian_enabled and self._pedestrian.holding()
+        if self._pedestrian_yielded and not yielded:
+            self._stopped_since = now
+            stopped = False
+        self._pedestrian_yielded = yielded
+        if self._pedestrian_enabled and not self._pedestrian.fresh():
+            self._stopped_since = self._off_path_since = None
+            return self._published_points or None
+        if (self._pedestrian_enabled and self._pedestrian.generation > self._pedestrian_handled
+                and pending is None and self._goal_msg is not None and stopped and not busy):
+            self._pedestrian_handled = self._pedestrian.generation
+            reverse = bool(plan is not None and plan.segments[self._segment][0].velocity_mps < 0.)
+            self._start_planning(self._goal_msg, arrived_in_reverse=reverse,
+                                 detour_generation=self._pedestrian_handled)
+            busy = True
         if pending is not None and not busy and stopped:
             self._start_planning(pending)
-        elif plan is not None and pending is None and not busy and stopped:
+        elif plan is not None and pending is None and not busy and stopped and not yielded:
             self._on_stopped(plan, stopped_for)
         elif pending is not None and not stopped and now - self._last_wait_log_s > 5.0:
             self._last_wait_log_s = now
             self.get_logger().info("new goal pending: waiting for the vehicle to stop")
-        if plan is not None and not busy and not stopped:
+        if plan is not None and not busy and not stopped and not yielded:
             self._check_tracking(plan, now)
+        if yielded:
+            self._off_path_since = None
         with self._lock:
             if self._plan is None:
                 return None
@@ -418,7 +447,7 @@ class V5PlannerNode(PlannerNode):
         else:
             self._status(f"{reason}; {why}")
 
-    def _start_planning(self, goal_msg, *, arrived_in_reverse: bool = False) -> None:
+    def _start_planning(self, goal_msg, *, arrived_in_reverse: bool = False, detour_generation=None) -> None:
         missing = [name for name, value in (("odometry", self.odometry), ("trailer state", self.trailer_state))
                    if value is None]
         if missing:
@@ -431,40 +460,85 @@ class V5PlannerNode(PlannerNode):
             arrived_in_reverse,
         )
         goal = GoalPose(goal_msg.pose.position.x, goal_msg.pose.position.y, _yaw(goal_msg.pose.orientation))
+        search_planner = self.planner
+        if self._pedestrian_enabled:
+            if not self._pedestrian.fresh():
+                return
+            yard = replace(self.planner.yard_map, obstacles=self.planner.yard_map.obstacles+
+                overlay_polygons(self._pedestrian.boxes, self.planner.settings.grid_resolution_m))
+            search_planner = RobotV5Planner(yard, self.planner.robot, self.planner.settings,
+                                            self.planner.configuration)
         with self._lock:
             self._pending_goal = None
             self._goal_msg, self._goal = goal_msg, goal
-            self._plan = None           # nothing new is published while planning
-            self._stop_points = self._stop_reason = self._off_path_since = None
+            if detour_generation is None:
+                self._plan = None
+                self._stop_points = self._stop_reason = self._off_path_since = None
             self._cancel = threading.Event()
             cancel = self._cancel
-            self._worker = threading.Thread(target=self._run_plan, args=(start, goal, cancel), daemon=True)
+            self._worker = threading.Thread(target=self._run_plan,
+                args=(start, goal, cancel, search_planner, detour_generation), daemon=True)
             self._worker.start()
         self._status(f"planning: start ({start.x:.2f}, {start.y:.2f}, {math.degrees(start.yaw):.1f} deg, "
                      f"hitch {math.degrees(start.hitch_angle):.1f} deg) -> trailer goal ({goal.x:.2f}, "
                      f"{goal.y:.2f}, {math.degrees(goal.yaw):.1f} deg)")
 
-    def _run_plan(self, start, goal, cancel) -> None:
+    def _run_plan(self, start, goal, cancel, search_planner=None, detour_generation=None) -> None:
+        def result_status(state):
+            if detour_generation is not None:
+                from std_msgs.msg import String
+                self._pedestrian_pub.publish(String(data=json.dumps(dict(
+                    schema='agilex.pedestrian_planner.v1', generation=detour_generation, state=state))))
         try:
-            result = self.planner.plan(start, goal, cancel_requested=cancel.is_set)
+            result = (search_planner or self.planner).plan(start, goal, cancel_requested=cancel.is_set)
         except Exception as exc:  # noqa: BLE001 - report, never kill the node
             self._status(f"planning error: {type(exc).__name__}: {exc}")
+            result_status('failed')
             return
-        if cancel.is_set():
+        if cancel.is_set() or (self._pedestrian_enabled and not self._pedestrian.fresh()):
+            result_status('failed')
             self.get_logger().info("plan for a superseded goal discarded")
             return
         if not result.success:
             hint = "; V5 cannot start from this pose: move the vehicle and send the goal again" \
                 if result.failure_reason.startswith("invalid_start") else ""
             self._status(result.summary() + hint)
+            result_status('failed')
             return
         if result.already_at_goal:
+            result_status('failed')
             self._status(f"goal reached: already inside the V5 goal region, {self._goal_text()}")
             return
+        if self._pedestrian_enabled:
+            # Replay every leg against a new occupancy snapshot. A result
+            # computed against an earlier scene must not overwrite the held
+            # reference when the person or measured vehicle moved meanwhile.
+            try:
+                pose = self.odometry.pose.pose
+                angle = lambda a, b: abs(math.atan2(math.sin(a-b), math.cos(a-b)))
+                if (abs(self.odometry.twist.twist.linear.x) > self.get_parameter('stopped_speed_mps').value
+                        or math.hypot(pose.position.x-start.x, pose.position.y-start.y) > .05
+                        or angle(_yaw(pose.orientation), start.yaw) > .05
+                        or (self.steering is not None and abs(float(self.steering.steering_tire_angle)-start.steering) > .05)
+                        or angle(float(self.trailer_state.hitch_angle), start.hitch_angle) > .05):
+                    raise ValueError('measured stopped start changed during search')
+                boxes = self._pedestrian.boxes
+                yard = replace(self.planner.yard_map, obstacles=self.planner.yard_map.obstacles+
+                    overlay_polygons(boxes, self.planner.settings.grid_resolution_m))
+                latest = RobotV5Planner(yard, self.planner.robot, self.planner.settings,
+                                        self.planner.configuration)
+                reason = latest.verify_real_world(result.states)
+                if reason or not self._pedestrian.fresh() or boxes != self._pedestrian.boxes or cancel.is_set():
+                    raise ValueError(reason or 'occupancy changed during replacement validation')
+            except Exception as error:
+                result_status('failed')
+                self._status(f'pedestrian replacement rejected: {error}')
+                return
         with self._lock:
             self._plan = result
             self._segment = 0
             self._stop_points = self._stop_reason = self._off_path_since = None
+        result_status('accepted')
         self._stopped_since = None
         self._status(result.summary() + f"; segment 1/{len(result.segments)} published")
         self._publish_markers(result, goal)

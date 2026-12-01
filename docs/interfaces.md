@@ -170,9 +170,9 @@ The app recorder includes `/control/thesis/configuration` and
 timing/error evidence. The original four controllers and default selections
 remain available.
 
-## Truck-only MPC command adapter
+## Pedestrian supervisor and controller adapters
 
-Opt-in pedestrian control uses volatile heartbeat topics:
+Pedestrian control (required for Robot motion through bringup/app) uses volatile heartbeat topics:
 `/safety/pedestrian/decision` (`std_msgs/String` JSON,
 `agilex.pedestrian_decision.v1`) and `/safety/pedestrian/planner`
 (`std_msgs/Float64MultiArray`, `[1, hold, generation, xmin, ymin, xmax, ymax, ...]`,
@@ -183,10 +183,18 @@ generation increases request one stopped same-goal detour. String JSON
 neither event authorizes motion. `/safety/pedestrian/observations` and latched
 `/safety/pedestrian/configuration` retain source/geometry/configuration evidence.
 `/safety/pedestrian/release` and `/safety/pedestrian/reset_source` are Trigger
-services. The former refreshes observations at fresh measured rest without
-bypassing route checks; normal motion and clear-dwell recovery are automatic.
+services. The former records explicit operator clearance at fresh measured rest without
+bypassing continuing-route checks or the clear dwell. Empty detections cannot
+automatically release a hold.
 The latter resets source continuity while fresh-data recovery retains the hold. See
 [setup and constraints](PEDESTRIAN_RUNTIME.md).
+
+The controller-independent `agilex_safety` guard is used by all seven supported
+controller selections. Trailer supervision consumes the synchronized AgileX
+truck/trailer reference pair and fresh stamped hitch feedback, forecasting both
+Hunter bodies about the rearward hitch. Truck Hybrid A*, Python V5 and C++ V5
+retain goals and references during holds and accept bounded stopped detours.
+The session-owned inhibit heartbeat also gates missing/stale supervisor status.
 
 `truck_mpc` uses the same inputs as the former truck controller slot, with no
 trailer-state input. Its four-state bicycle MPC optimizes front steering and

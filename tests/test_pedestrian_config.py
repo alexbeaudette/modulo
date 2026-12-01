@@ -112,7 +112,7 @@ def node_class(monkeypatch):
         "rclpy": NS(), "rclpy.node": NS(Node=object),
         "rclpy.qos": NS(DurabilityPolicy=NS(TRANSIENT_LOCAL=1), QoSProfile=object,
                          qos_profile_sensor_data=object()),
-        "nav_msgs.msg": NS(Odometry=object), "sensor_msgs.msg": NS(PointCloud2=object),
+        "nav_msgs.msg": NS(Odometry=object, Path=object), "agilex_msgs.msg": NS(Trajectory=object, TrailerState=object), "sensor_msgs.msg": NS(PointCloud2=object),
         "std_msgs.msg": NS(Float64MultiArray=lambda **kw: NS(**kw), String=lambda **kw: NS(**kw)),
         "std_srvs.srv": NS(Trigger=object), "geometry_msgs.msg": NS(PoseStamped=object),
         "truck_hybrid_astar.msg": NS(Trajectory=object),
@@ -127,7 +127,9 @@ def bare_node(files, node_class):
     settings, config = load(files)
     node = object.__new__(node_class)
     node.settings = settings
+    node.trailer = False
     node.runtime = PedestrianRuntime(config, TruckBody(1.1, .74, .15))
+    node.runtime.release(fresh=True, measured_speed=0., current_boxes=())
     node.runtime.set_route((RoutePoint(0., 0., 0., .3, 1), RoutePoint(3., 0., 0., .3, 1)))
     node.odom, node.odom_at = (0., 0., 0., 0.), 100.
     node.inhibit, node.inhibit_at = False, 100.
@@ -159,7 +161,7 @@ def test_missing_source_tick_holds_and_immediately_invalidates_planner(files, no
     node.tick()
     report = json.loads(node.published["decision"][-1].data)
     assert report["stop_requested"] and report["speed_limit_mps"] == 0.
-    assert not report["source_fresh"] and not report['operator_release_required']
+    assert not report["source_fresh"] and report['operator_release_required']
     assert node.published["planner"][-1].data == [0.]
 
 

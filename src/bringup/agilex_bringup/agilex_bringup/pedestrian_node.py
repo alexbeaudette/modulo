@@ -1,4 +1,4 @@
-"""Live truck pedestrian supervisor; does not publish actuator commands."""
+"""Live truck/trailer pedestrian supervisor; does not publish actuator commands."""
 from dataclasses import asdict
 import hashlib
 import json
@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import time
 
-from .pedestrian_runtime import PedestrianConfig, PedestrianRuntime, RoutePoint, TruckBody
+from .pedestrian_runtime import ArticulatedBody, PedestrianConfig, PedestrianRuntime, RoutePoint, TruckBody
 from .pedestrian_source import HttpPedestrianSource, PedestrianDecoder, endpoint_url, estimate_person_bounds
 
 
@@ -52,7 +52,8 @@ def create_node_class():
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
-    from nav_msgs.msg import Odometry
+    from nav_msgs.msg import Odometry, Path as RosPath
+    from agilex_msgs.msg import Trajectory as AgilexTrajectory, TrailerState
     from sensor_msgs.msg import PointCloud2
     from std_msgs.msg import Float64MultiArray, String
     from std_srvs.srv import Trigger
@@ -65,13 +66,26 @@ def create_node_class():
             super().__init__('pedestrian_supervisor')
             for name, default in {'configuration_file': '', 'map_id': '', 'map_file': '',
                                   'truck_length': 1.10, 'truck_width': .74,
-                                  'truck_rear_overhang': .15}.items():
+                                  'truck_rear_overhang': .15, 'trailer': False,
+                                  'hitch_offset': .28, 'trailer_wheelbase': 2.75,
+                                  'trailer_width': .62, 'trailer_front_overhang': .395,
+                                  'trailer_rear_overhang': .51,
+                                  'reference_format': 'hybrid_astar'}.items():
                 self.declare_parameter(name, default)
             p = lambda name: self.get_parameter(name).value
             self.settings, policy = load_runtime_config(p('configuration_file'), map_id=p('map_id'),
                                                         map_file=p('map_file'))
-            self.runtime = PedestrianRuntime(policy, TruckBody(p('truck_length'), p('truck_width'),
-                                                               p('truck_rear_overhang')))
+            self.trailer = bool(p('trailer'))
+            self.reference_format = p('reference_format')
+            body = TruckBody(p('truck_length'), p('truck_width'), p('truck_rear_overhang'))
+            if self.trailer:
+                body = ArticulatedBody(body, TruckBody(p('trailer_wheelbase')+p('trailer_front_overhang')
+                    +p('trailer_rear_overhang'), p('trailer_width'), p('trailer_rear_overhang')),
+                    p('hitch_offset'), p('trailer_wheelbase'))
+            self.runtime = PedestrianRuntime(policy, body)
+            self.pending_route = self.pending_trailer = None
+            self.hitch = None
+            self.hitch_at = -math.inf
             self.source = HttpPedestrianSource(self.settings['source_url'], self.settings['alignment_path'],
                                                p('map_id'))
             self.odom = None
@@ -97,7 +111,13 @@ def create_node_class():
             latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             self.create_subscription(Odometry, '/localization/kinematic_state', self.on_odom,
                                      qos_profile_sensor_data)
-            self.create_subscription(Trajectory, '/planning/hybrid_astar/trajectory', self.on_route, latched)
+            if self.reference_format == 'hybrid_astar':
+                self.create_subscription(Trajectory, '/planning/hybrid_astar/trajectory', self.on_route, latched)
+            else:
+                self.create_subscription(AgilexTrajectory, '/planning/planner/trajectory', self.on_route, latched)
+            if self.trailer:
+                self.create_subscription(RosPath, '/planning/planner/trailer_path', self.on_trailer_path, latched)
+                self.create_subscription(TrailerState, '/vehicle/trailer_state', self.on_hitch, 1)
             self.create_subscription(PoseStamped, '/planning/mission_planning/goal', self.on_goal, 1)
             self.create_subscription(PointCloud2, '/perception/obstacle_points', self.on_cloud,
                                      qos_profile_sensor_data)
@@ -126,6 +146,20 @@ def create_node_class():
         def on_goal(self, msg):
             self.runtime.new_goal()
             self.runtime.set_route(())
+            self.pending_route = self.pending_trailer = None
+
+        def on_hitch(self, msg):
+            angle = float(msg.hitch_angle)
+            age = self.get_clock().now().nanoseconds*1e-9-(msg.stamp.sec+msg.stamp.nanosec*1e-9)
+            if not math.isfinite(angle) or abs(angle) > math.radians(80) or not 0 <= age <= .5:
+                self.hitch_at = -math.inf
+                self.runtime.invalidate()
+                return
+            self.hitch, self.hitch_at = angle, time.monotonic()
+
+        def on_trailer_path(self, msg):
+            self.pending_trailer = msg
+            self.commit_route()
 
         def on_odom(self, msg):
             now = time.monotonic()
@@ -136,7 +170,9 @@ def create_node_class():
                       msg.twist.twist.linear.x)
             age = self.get_clock().now().nanoseconds*1e-9 - (msg.header.stamp.sec+msg.header.stamp.nanosec*1e-9)
             if (msg.header.frame_id != 'map' or msg.child_frame_id != 'base_link'
-                    or not all(math.isfinite(v) for v in values) or not 0 <= age <= .5):
+                    or not all(math.isfinite(v) for v in (*values, q.x, q.y, q.z, q.w))
+                    or abs(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1.) > .02
+                    or not 0 <= age <= .5):
                 self.odom_at = -math.inf
                 self.runtime.invalidate()
                 return
@@ -145,10 +181,44 @@ def create_node_class():
             self.odom, self.odom_at = values, now
 
         def on_route(self, msg):
+            self.pending_route = msg
+            self.commit_route()
+
+        def commit_route(self):
             try:
+                msg = self.pending_route
+                if msg is None:
+                    return
                 if msg.header.frame_id != 'map':
                     raise ValueError('route frame must be map')
-                route = tuple(RoutePoint(p.x, p.y, p.yaw, p.velocity, int(p.direction)) for p in msg.points)
+                if self.reference_format == 'hybrid_astar':
+                    route = tuple(RoutePoint(p.x, p.y, p.yaw, p.velocity, int(p.direction)) for p in msg.points)
+                else:
+                    def yaw(q):
+                        if not all(math.isfinite(v) for v in (q.x, q.y, q.z, q.w)) or abs(
+                                q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1) > .02:
+                            raise ValueError('invalid reference quaternion')
+                        return math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+                    trailer = self.pending_trailer
+                    if self.trailer and (trailer is None or trailer.header != msg.header
+                                         or len(trailer.poses) != len(msg.points)):
+                        # Revoke route permission during an incomplete pair;
+                        # never combine an old trailer leg with a new truck leg.
+                        self.runtime.set_route(())
+                        return
+                    signs = [1 if p.longitudinal_velocity_mps > 0 else -1
+                             for p in msg.points if p.longitudinal_velocity_mps != 0]
+                    if not signs or len(set(signs)) != 1:
+                        raise ValueError('expected one signed gear segment')
+                    route = tuple(RoutePoint(p.pose.position.x, p.pose.position.y, yaw(p.pose.orientation),
+                        p.longitudinal_velocity_mps, signs[0],
+                        yaw(trailer.poses[i].pose.orientation) if self.trailer else None)
+                        for i, p in enumerate(msg.points))
+                    if self.trailer:
+                        for point, sample in zip(route, trailer.poses):
+                            x, y, _ = self.runtime.body.trailer_pose(point.pose, point.trailer_yaw)
+                            if math.hypot(x-sample.pose.position.x, y-sample.pose.position.y) > .05:
+                                raise ValueError('paired path disagrees with Hunter rearward hitch geometry')
                 self.runtime.set_route(route)
             except (ValueError, TypeError, OverflowError):
                 self.runtime.set_route(())
@@ -156,8 +226,11 @@ def create_node_class():
         def on_result(self, msg):
             try:
                 result = json.loads(msg.data)
-                if result['schema'] == 'agilex.pedestrian_planner.v1':
-                    self.runtime.planner_result(result['generation'], result['state'])
+                if (result['schema'] != 'agilex.pedestrian_planner.v1'
+                        or type(result['generation']) is not int or result['generation'] < 0
+                        or result['state'] not in ('accepted', 'failed')):
+                    raise ValueError('invalid planner result')
+                self.runtime.planner_result(result['generation'], result['state'])
             except (ValueError, KeyError, TypeError):
                 self.runtime.invalidate()
 
@@ -203,6 +276,8 @@ def create_node_class():
                 for xy in snapshot.xy)
             self.latest_boxes = boxes
             fresh = snapshot.fresh and 0 <= now-self.odom_at <= .5
+            if self.trailer:
+                fresh = fresh and 0 <= now-self.hitch_at <= .5
             return snapshot, fresh, boxes
 
         def release(self, request, response):
@@ -221,7 +296,7 @@ def create_node_class():
         def reset_source(self, request, response):
             self.runtime.invalidate()
             self.source.reset()
-            response.success, response.message = True, 'source continuity reset; wait for fresh data and automatic clear-route checks'
+            response.success, response.message = True, 'source continuity reset; wait for fresh data, then confirm route clearance'
             return response
 
         def tick(self):
@@ -229,6 +304,8 @@ def create_node_class():
             try:
                 snapshot, fresh, boxes = self.current(now)
                 pose = self.odom[:3] if self.odom else (0., 0., 0.)
+                if self.trailer:
+                    pose = (*pose, pose[2]-(self.hitch or 0.))
                 speed = self.odom[3] if self.odom else 0.
                 # A terminal-only launch has no session inhibit publisher. In that
                 # mode command ownership still remains in MPC/CAN; execution
@@ -238,7 +315,7 @@ def create_node_class():
                 if not fresh:
                     overlay = [0.]  # immediate planner invalidation; never plan stale observations
                 report.update(source_reason=snapshot.reason, alignment_sha256=snapshot.alignment_sha256,
-                              cloud_reason=self.cloud_reason, map_id=snapshot.map_id, trailer=False)
+                              cloud_reason=self.cloud_reason, map_id=snapshot.map_id, trailer=self.trailer)
                 self.observation_pub.publish(String(data=json.dumps(dict(
                     schema='agilex.pedestrian_observations.v1', source_session=snapshot.session_id,
                     sequence=snapshot.sequence, source_stamp_s=snapshot.source_stamp_s,

@@ -160,8 +160,8 @@ def validate_pedestrian_config(config, root):
         return
     from .pedestrian_node import load_runtime_config
 
-    if config.trailer or config.planner != "truck_hybrid_astar" or config.controller != "truck_mpc":
-        raise ValueError("Pedestrian protection requires Trailer off, Truck Hybrid A* and Truck MPC")
+    if config.planner not in ("truck_hybrid_astar", "v5_planner", "cpp_v5_planner"):
+        raise ValueError("Pedestrian protection requires Truck Hybrid A*, V5 or C++ V5")
     maps = Path(os.environ.get("AGILEX_MAPS") or Path(root) / "maps")
     settings, _ = load_runtime_config(config.pedestrian_config, map_id=config.map_name,
                                       map_file=maps / config.map_name / "lanelet2_map.osm")
@@ -295,6 +295,9 @@ class Session:
             raise RuntimeError("Start an observation session first")
         if self.failures():
             raise RuntimeError("A session component has exited; inspect its log")
+        if self.config.mode == 'robot' and not self.config.pedestrian_config:
+            raise RuntimeError('Engage blocked: configure and enable pedestrian protection before Robot operation')
+        validate_pedestrian_config(self.config, self.root)
         self._preflight(("planning", "control", *(("can",) if self.config.mode == "robot" else ())),
                         active_can=True)
         try:

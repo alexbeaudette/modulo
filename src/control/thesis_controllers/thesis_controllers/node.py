@@ -106,6 +106,7 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             measured_state,
             measured_steering,
             now_s=self._now_s(),
+            **self.pedestrian_limits(),
         )
         self._compute_ms = (time.perf_counter() - started) * 1000
         now = self._now_s()

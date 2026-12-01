@@ -79,3 +79,23 @@ def test_controller_uses_stage_velocity_and_returns_optimized_speed():
     assert output.command.V1 == pytest.approx(output.debug["u_plan"][1, 0])
     assert 0.0 <= output.command.V1 <= config.V1_rate_max + 5.0e-6
     assert output.debug["solver_status"] in ("solved", "solved inaccurate")
+
+
+@pytest.mark.parametrize('direction', [1, -1])
+@pytest.mark.parametrize('reference_mode', ['planned', 'measured'])
+def test_pedestrian_limit_bounds_every_optimized_speed_and_reference(direction, reference_mode):
+    config = TruckTrailerMpcConfig(N=5)
+    if reference_mode == 'planned':
+        config = replace(config, gamma_reference_mode='planned')
+    path = straight_path_with_velocity(np.full(20, direction*.3))
+    if direction < 0:
+        path = replace(path, x=-path.x)
+    if reference_mode == 'planned':
+        path = replace(path, gamma=np.zeros(path.length))
+    original_velocity = path.velocity.copy()
+    output = TruckTrailerMpcController(config).step(np.zeros(4), np.array([0., direction*.08]),
+        direction*.3, path, measured_V1=direction*.08, speed_limit_mps=.1)
+    assert abs(output.command.V1) <= .1
+    assert np.max(np.abs(output.debug['u_plan'][1])) <= .10001
+    assert np.max(np.abs(output.debug['u_reference'][1])) <= .1
+    np.testing.assert_array_equal(path.velocity, original_velocity)

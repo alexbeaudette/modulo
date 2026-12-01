@@ -38,6 +38,7 @@ endif()
 if(CPP_V5_WITH_ROS)
   find_package(ament_cmake REQUIRED)
   find_package(rclcpp REQUIRED)
+  find_package(truck_hybrid_astar REQUIRED)
   find_package(rcl_interfaces REQUIRED)
   find_package(agilex_msgs REQUIRED)
   find_package(geometry_msgs REQUIRED)
@@ -46,6 +47,7 @@ if(CPP_V5_WITH_ROS)
   find_package(std_msgs REQUIRED)
   find_package(visualization_msgs REQUIRED)
   add_executable(cpp_v5_planner src/node.cpp)
+  target_include_directories(cpp_v5_planner PRIVATE ${truck_hybrid_astar_INCLUDE_DIRS})
   target_link_libraries(cpp_v5_planner PRIVATE
     cpp_v5_robot
     rclcpp::rclcpp

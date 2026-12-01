@@ -31,6 +31,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool, String
+from std_srvs.srv import Trigger
 from truck_mpc.node import TruckMpcNode
 
 
@@ -166,7 +167,8 @@ def test_initial_collision_stays_visible_and_fresh_empty_scene_allows_goal_retry
                 spin_until(lambda: supervisor.last_report['source_fresh'] and not supervisor.runtime.retained)
                 assert 'start pose is in collision' in statuses[-1]
                 assert supervisor.last_report['stop_requested']  # still no route
-                assert not supervisor.last_report['operator_release_required']
+                assert supervisor.last_report['operator_release_required']
+                assert supervisor.release(None, Trigger.Response()).success
                 # Clearance is carried by the supervisor's periodic overlay.
                 # Let it reach the native node before submitting the next goal.
                 deadline = time.monotonic()+.25
@@ -191,7 +193,7 @@ def test_initial_collision_stays_visible_and_fresh_empty_scene_allows_goal_retry
 
 @pytest.mark.parametrize("direction", [1, -1])
 def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction):
-    """Stops retain the path and recover automatically on sustained fresh clearance."""
+    """Stops retain the path until explicit clearance and fresh continuing-route checks."""
     executable = Path(get_package_prefix("truck_hybrid_astar")) / "lib/truck_hybrid_astar/truck_hybrid_astar_node"
     if not executable.is_file():
         pytest.skip("build the native truck planner before running the ROS gate")
@@ -245,6 +247,12 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                         executor.spin_once(timeout_sec=.01)
                         assert process.poll() is None
 
+                def release_hold():
+                    spin_until(lambda: supervisor.last_report is not None and
+                        supervisor.last_report['source_fresh'] and supervisor.last_report['enabled'] and
+                        not supervisor.latest_boxes and abs(model.model.state.velocity) <= .02)
+                    assert supervisor.release(None, Trigger.Response()).success
+
                 spin_until(lambda: goal_pub.get_subscription_count() >= 2)
                 goal = PoseStamped()
                 goal.header.frame_id = "map"
@@ -254,6 +262,7 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                 goal_pub.publish(goal)
                 spin_until(lambda: bool(supervisor.runtime.route) and supervisor.source.snapshot().fresh,
                            timeout=8.)
+                release_hold()
                 spin_until(lambda: direction*model.model.state.x > .2 and
                            direction*model.model.state.velocity > .08, timeout=8.)
                 retained_reference = controller.follower.path.copy()
@@ -273,6 +282,9 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                 np.testing.assert_array_equal(controller.follower.path, retained_reference)
 
                 update_source(people=[])
+                spin_for(.4)
+                assert model.model._speed_target == 0. and supervisor.last_report['operator_release_required']
+                release_hold()
                 spin_until(lambda: direction*(model.model.state.x-held_x) > .1 and
                            direction*model.model.state.velocity > .08, timeout=6.)
                 assert not supervisor.last_report["operator_release_required"]
@@ -291,6 +303,7 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                 spin_until(lambda: abs(model.model.state.velocity) <= .02)
                 near_hold_x = model.model.state.x
                 update_source(people=[])
+                release_hold()
                 spin_until(lambda: direction*(model.model.state.x-near_hold_x) > .1 and
                            direction*model.model.state.velocity > .08)
 
@@ -300,6 +313,7 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                            abs(model.model.state.velocity) <= .02 and model.model._speed_target == 0.)
                 update_source(connected=True)
                 recovered_x = model.model.state.x
+                release_hold()
                 spin_until(lambda: direction*(model.model.state.x-recovered_x) > .1 and
                            direction*model.model.state.velocity > .08)
                 assert not supervisor.last_report["operator_release_required"]
@@ -322,7 +336,7 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                 np.testing.assert_array_equal(controller.follower.path, retained_reference)
 
                 # A replacement supervisor checks the retained route against
-                # fresh observations and recovers without an operator release.
+                # fresh observations and requires explicit operator clearance.
                 supervisor = create_node_class()()
                 nodes.append(supervisor)
                 executor.add_node(supervisor)
@@ -330,6 +344,7 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                 spin_until(lambda: bool(supervisor.runtime.route) and supervisor.source.snapshot().fresh
                            and supervisor.last_report is not None)
                 restart_x = model.model.state.x
+                release_hold()
                 spin_until(lambda: direction*(model.model.state.x-restart_x) > .1 and
                            direction*model.model.state.velocity > .08)
             finally:
@@ -350,7 +365,7 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
 
 @pytest.mark.parametrize('direction', [1, -1])
 @pytest.mark.parametrize('protection', [True, False])
-def test_normal_app_session_launch_enables_protection_and_automatic_recovery(tmp_path, monkeypatch, direction, protection):
+def test_normal_app_session_launch_enables_protection_and_clearance_gate(tmp_path, monkeypatch, direction, protection):
     """App service -> real managed launch files -> native planner/MPC/simulator.
 
     Unlike the lower-level chain, the real session manager owns the inhibit
@@ -382,20 +397,28 @@ def test_normal_app_session_launch_enables_protection_and_automatic_recovery(tmp
         executor.add_node(manager)
         executor.add_node(harness)
         latest = dict(pose=None, command=None, decision=None)
+        history = []
+        def on_decision(msg):
+            report = json.loads(msg.data)
+            latest['decision'] = report
+            entry = (report['state'], report['reason'], report['operator_release_required'])
+            if not history or history[-1] != entry:
+                history.append(entry)
         harness.create_subscription(Odometry, '/localization/kinematic_state',
             lambda msg: latest.update(pose=(msg.pose.pose.position.x, msg.twist.twist.linear.x)), 10)
         harness.create_subscription(Control, '/control/command/control_cmd',
             lambda msg: latest.update(command=msg.longitudinal.velocity), 10)
         harness.create_subscription(String, '/safety/pedestrian/decision',
-            lambda msg: latest.update(decision=json.loads(msg.data)), 10)
+            on_decision, 10)
         client = harness.create_client(SessionCommand, '/agilex/session/command')
         goal_pub = harness.create_publisher(PoseStamped, '/planning/mission_planning/goal', 1)
+        release_client = harness.create_client(Trigger, '/safety/pedestrian/release')
 
         def spin_until(predicate, timeout=12.):
             deadline = time.monotonic()+timeout
             while not predicate() and time.monotonic() < deadline:
                 executor.spin_once(timeout_sec=.01)
-            assert predicate(), f'{manager.message}; last={latest}; logs={manager.session.log_dir}'
+            assert predicate(), f'{manager.message}; history={history}; pose={latest["pose"]}; logs={manager.session.log_dir}'
 
         def command(name, **fields):
             spin_until(client.service_is_ready)
@@ -403,6 +426,18 @@ def test_normal_app_session_launch_enables_protection_and_automatic_recovery(tmp
             spin_until(result.done)
             assert result.result().accepted, result.result().message
             spin_until(lambda: not manager.busy)
+
+        def release_hold():
+            spin_until(lambda: latest['decision'] is not None and latest['decision']['enabled']
+                       and latest['decision']['source_fresh'] and not latest['decision']['retained_boxes']
+                       and abs(latest['pose'][1]) <= .02)
+            spin_until(release_client.service_is_ready)
+            future = release_client.call_async(Trigger.Request())
+            # DDS service replies can lag graph teardown/recreation between
+            # managed sessions. Runtime status is the execution authority.
+            spin_until(lambda: future.done() or not latest['decision']['operator_release_required'])
+            if future.done():
+                assert future.result().success, future.result().message
 
         try:
             command('CONFIGURE', mode='simulation', trailer=False, map=str(tmp_path),
@@ -438,6 +473,7 @@ def test_normal_app_session_launch_enables_protection_and_automatic_recovery(tmp
                 assert not manager.session.processes
                 return
             spin_until(lambda: latest['decision']['requested_speed_mps'] > 0.)
+            release_hold()
             spin_until(lambda: direction*(latest['pose'][0]-start_x) > .1 and direction*latest['pose'][1] > .05)
             update_source(people=[(latest['pose'][0]+direction*.6, -.3)])
             spin_until(lambda: latest['decision']['stop_requested'] and latest['command'] == 0.
@@ -445,6 +481,7 @@ def test_normal_app_session_launch_enables_protection_and_automatic_recovery(tmp
             update_source(people=[])
             held_x = latest['pose'][0]
             assert latest['decision']['enabled'], 'managed simulation must keep publishing session permission'
+            release_hold()
             spin_until(lambda: direction*(latest['pose'][0]-held_x) > .1 and direction*latest['pose'][1] > .05)
             assert not latest['decision']['operator_release_required']
             command('STOP')

@@ -172,6 +172,28 @@ def _pedestrian_truck_body(parameter_file):
     return {'truck_'+name: value for name, value in body.items()}
 
 
+def _pedestrian_rig_body(parameter_file):
+    import yaml
+    from agilex_bringup.pedestrian_runtime import ArticulatedBody, TruckBody
+    data = yaml.safe_load(Path(parameter_file).read_text())
+    if not isinstance(data, dict) or not set(data).issubset({'/**', 'planner', '/planner'}):
+        raise RuntimeError('pedestrian geometry requires /** or /planner parameter sections')
+    values = {}
+    for key in ('/**', 'planner', '/planner'):
+        if key in data:
+            values.update(data[key]['ros__parameters'])
+    # Same explicit defaults as the Hunter V5 adapters, never thesis geometry.
+    l1, l1c, l2 = (values.get(k, v) for k, v in (('l1', .65), ('l1c', .28), ('l2', 2.75)))
+    width, front, rear = (values.get(k, v) for k, v in
+        (('truck_width', .74), ('truck_front_overhang', .30), ('truck_rear_overhang', .15)))
+    tw, tf, tr = (values.get(k, v) for k, v in
+        (('trailer_width', .62), ('trailer_front_overhang', .395), ('trailer_rear_overhang', .51)))
+    ArticulatedBody(TruckBody(l1+front+rear, width, rear), TruckBody(l2+tf+tr, tw, tr), l1c, l2)
+    return dict(truck_length=l1+front+rear, truck_width=width, truck_rear_overhang=rear,
+                hitch_offset=l1c, trailer_wheelbase=l2, trailer_width=tw,
+                trailer_front_overhang=tf, trailer_rear_overhang=tr)
+
+
 def _setup(context) -> list:
     arg = lambda name: LaunchConfiguration(name).perform(context)
     flag = lambda name: arg(name).lower() in ("true", "1", "yes")
@@ -188,6 +210,8 @@ def _setup(context) -> list:
     if pedestrian_config == "disabled":
         pedestrian_config = ""
     pedestrian_enabled = bool(pedestrian_config) and component in ("all", "planning", "control")
+    if not sim and component in ('all', 'planning', 'control') and not pedestrian_enabled:
+        raise RuntimeError('Robot motion requires an explicit pedestrian_config; protection cannot be disabled')
     if component in ("all", "localization", "planning", "visualization") or pedestrian_enabled:
         map_dir = _resolve_map(arg("map"))
     if selected("tf"):
@@ -207,9 +231,8 @@ def _setup(context) -> list:
         raise RuntimeError("truck_hybrid_astar requires trailer:=false")
     if pedestrian_enabled:
         from agilex_bringup.pedestrian_node import load_runtime_config
-        controller_choice = arg("controller")
-        if trailer or planner != "truck_hybrid_astar" or controller_choice not in ("auto", "truck_mpc"):
-            raise RuntimeError("pedestrian control currently requires trailer:=false, truck_hybrid_astar and truck_mpc")
+        if planner not in ('truck_hybrid_astar', 'v5_planner', 'cpp_v5_planner'):
+            raise RuntimeError('pedestrian protection requires Truck Hybrid A*, V5 or C++ V5')
         settings, _ = load_runtime_config(pedestrian_config, map_id=arg("map"),
                                           map_file=map_dir / "lanelet2_map.osm")
         if settings.get("deployment") != ("simulation" if sim else "robot_experiment"):
@@ -238,25 +261,28 @@ def _setup(context) -> list:
             controller = expected[0]
         if controller not in expected:
             raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {' or '.join(expected)}")
+        if pedestrian_enabled:
+            package = planner if planner in ('truck_hybrid_astar', 'cpp_v5_planner') else 'planner'
+            planner_params = arg('planner_param_file') or str(map_dir / f'{planner}.param.yaml')
+            if not Path(planner_params).is_file():
+                planner_params = _share(package, 'config', f'{planner}.param.yaml')
+            body = _pedestrian_rig_body(planner_params) if trailer else _pedestrian_truck_body(planner_params)
+            actions.append(Node(package='agilex_bringup', executable='pedestrian_supervisor',
+                                name='pedestrian_supervisor', output='screen', parameters=[{
+                                    'configuration_file': str(Path(pedestrian_config).resolve()),
+                                    'map_id': arg('map'), 'map_file': str(map_dir / 'lanelet2_map.osm'),
+                                    'trailer': trailer,
+                                    'reference_format': 'agilex' if trailer else 'hybrid_astar', **body}]))
         if trailer:
             package = "thesis_controllers" if controller in thesis_controllers else controller
             actions.append(Node(
                 package=package, executable=controller,
                 name=controller, namespace=controller, output="screen",
                 parameters=[_share(package, "config", "thesis_controllers.param.yaml"
-                                   if controller in thesis_controllers else f"{controller}.param.yaml")],
+                                   if controller in thesis_controllers else f"{controller}.param.yaml"),
+                            {"pedestrian_safety_enabled": pedestrian_enabled}],
             ))
         else:
-            if pedestrian_enabled:
-                planner_params = arg("planner_param_file") or str(map_dir / "truck_hybrid_astar.param.yaml")
-                if not Path(planner_params).is_file():
-                    planner_params = _share("truck_hybrid_astar", "config", "truck_hybrid_astar.param.yaml")
-                body = _pedestrian_truck_body(planner_params)
-                actions.append(Node(package="agilex_bringup", executable="pedestrian_supervisor",
-                                    name="pedestrian_supervisor", output="screen",
-                                    parameters=[{"configuration_file": str(Path(pedestrian_config).resolve()),
-                                                 "map_id": arg("map"), "map_file": str(map_dir / "lanelet2_map.osm"),
-                                                 **body}]))
             actions.append(Node(package=controller, executable=controller, name=controller,
                                 output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
                                     {"reference_format": "hybrid_astar" if planner == "truck_hybrid_astar" else "agilex",

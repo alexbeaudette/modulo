@@ -66,10 +66,11 @@ def test_simulation_observes_before_running_and_stops_controller_first(tmp_path)
     assert not session.processes
 
 
-def test_robot_observation_is_receive_only_and_stop_restores_passive_can(tmp_path):
+def test_robot_observation_is_receive_only_and_stop_restores_passive_can(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "validate_pedestrian_config", lambda *args: None)
     session = FakeSession(tmp_path)
     # Avoid hardware checks; exercise the mode transition itself.
-    session.config = SessionConfig(mode="robot")
+    session.config = SessionConfig(mode="robot", pedestrian_config="/synthetic-validated.json")
     session.log_dir = tmp_path
     for name in session.config.observation_components:
         session._launch(name)
@@ -83,9 +84,10 @@ def test_robot_observation_is_receive_only_and_stop_restores_passive_can(tmp_pat
     assert not session.motion
 
 
-def test_robot_waits_for_restarted_can_before_launching_motion(tmp_path):
+def test_robot_waits_for_restarted_can_before_launching_motion(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "validate_pedestrian_config", lambda *args: None)
     session = FakeSession(tmp_path)
-    session.config = SessionConfig(mode="robot")
+    session.config = SessionConfig(mode="robot", pedestrian_config="/synthetic-validated.json")
     session._launch("can")
 
     def ready():
@@ -100,9 +102,10 @@ def test_robot_waits_for_restarted_can_before_launching_motion(tmp_path):
     assert session.motion
 
 
-def test_robot_feedback_startup_failure_never_launches_motion(tmp_path):
+def test_robot_feedback_startup_failure_never_launches_motion(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "validate_pedestrian_config", lambda *args: None)
     session = FakeSession(tmp_path)
-    session.config = SessionConfig(mode="robot")
+    session.config = SessionConfig(mode="robot", pedestrian_config="/synthetic-validated.json")
     session._launch("can")
 
     def timeout():
@@ -365,7 +368,7 @@ def test_robot_sensor_gap_pauses_without_restarting_and_recovers(manager, monkey
     command(node, "START")
     feedback(node, "Pose", "Steering", "Hitch angle")
     command(node, "ENGAGE")
-    node.session.config = SessionConfig(mode="robot")
+    node.session.config = SessionConfig(mode="robot", pedestrian_config="/synthetic-validated.json")
     now = [time.monotonic()]
     monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
     node.session.motion_since = now[0] - 5.0
@@ -384,6 +387,7 @@ def test_robot_sensor_gap_pauses_without_restarting_and_recovers(manager, monkey
 
     now[0] += 0.1
     feedback(node, *names)
+    node._pedestrian_status(SimpleNamespace(data='{{"schema":"agilex.pedestrian_decision.v1","state":"HOLD","speed_limit_mps":0.0,"stop_requested":true,"source_fresh":true,"map_id":"{}","trailer":true}}'.format(node.session.config.map_name)))
     node._tick()
     assert not gates[-1] and node.session.motion
     assert "Feedback recovered" in node.message
@@ -793,7 +797,8 @@ def test_manager_pedestrian_toggle_is_validated_and_locked_during_session(manage
                     alignment_path=str(alignment), alignment_sha256=hashlib.sha256(alignment.read_bytes()).hexdigest())
     profile = tmp_path / 'pedestrian.json'
     profile.write_text(json.dumps(settings))
-    assert not command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config=str(profile)).accepted  # trailer
+    assert command(node, 'CONFIGURE', mode='simulation', trailer=True, map='lab').accepted
+    assert command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config=str(profile)).accepted
     assert command(node, 'CONFIGURE', mode='simulation', trailer=False, map='lab').accepted
     assert command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config=str(profile)).accepted
     published = []
@@ -826,3 +831,64 @@ def test_disabled_session_arguments_are_accepted_by_real_ros_launch_cli():
     for component in (*config.observation_components, 'can', 'imu', 'lidar', 'localization', 'planning', 'control'):
         parsed = dict(parser(config.arguments(component)))
         assert parsed['pedestrian_config'] == 'disabled'
+
+
+def test_robot_engage_without_protection_never_restarts_can_or_launches_motion(tmp_path):
+    session = FakeSession(tmp_path)
+    session.config = SessionConfig(mode='robot')
+    session._launch('can')
+    session.events.clear()
+    with pytest.raises(RuntimeError, match='Engage blocked'):
+        session.run()
+    assert not session.motion and not session.events
+    assert set(session.processes) == {'can'}
+
+
+def test_robot_engage_service_rejects_missing_protection_before_worker(manager):
+    node, _ = manager
+    command(node, 'START')
+    node.session.config = SessionConfig(mode='robot')
+    feedback(node, *node.required_feedback(node.session.config))
+    node.session.events.clear()
+    response = command(node, 'ENGAGE')
+    assert not response.accepted and 'Engage blocked' in response.message
+    assert not node.session.motion and not node.session.events
+
+
+def test_protected_session_inhibits_missing_malformed_wrong_mode_and_expired_supervisor(manager, monkeypatch):
+    import json
+    import agilex_bringup.session_node as node_module
+    node, _ = manager
+    command(node, 'START')
+    feedback(node, 'Pose', 'Steering', 'Hitch angle')
+    command(node, 'ENGAGE')
+    node.session.config = node.session.config.updated(pedestrian_config='/synthetic.json')
+    gates = []
+    node.inhibit_pub = SimpleNamespace(publish=lambda msg: gates.append(msg.data))
+    now = [time.monotonic()]
+    monkeypatch.setattr(node_module.time, 'monotonic', lambda: now[0])
+    def report(**changes):
+        data = dict(schema='agilex.pedestrian_decision.v1', source_fresh=True,
+                    state='HOLD', speed_limit_mps=0., stop_requested=True,
+                    map_id=node.session.config.map_name, trailer=True)
+        data.update(changes)
+        node._pedestrian_status(SimpleNamespace(data=json.dumps(data)))
+        node._tick()
+    node._tick()
+    assert gates[-1]
+    report()
+    assert not gates[-1]
+    report(trailer=False)
+    assert gates[-1]
+    report(map_id='wrong-map')
+    assert gates[-1]
+    report(source_fresh=False)
+    assert gates[-1]
+    report()
+    assert not gates[-1]
+    now[0] += .31
+    node._tick()
+    assert gates[-1]
+    node._pedestrian_status(SimpleNamespace(data='malformed'))
+    node._tick()
+    assert gates[-1]

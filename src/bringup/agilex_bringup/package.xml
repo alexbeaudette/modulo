@@ -30,6 +30,8 @@
        Keeping them out of this dependency closure permits sensor-only builds.
        scripts/check_launch.py verifies selected runtime packages before launch. -->
 
+  <exec_depend>agilex_safety</exec_depend>
+
   <export>
     <build_type>ament_python</build_type>
   </export>

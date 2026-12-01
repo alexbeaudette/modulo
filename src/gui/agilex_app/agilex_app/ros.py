@@ -261,7 +261,7 @@ class RosBridge:
         """Request explicit operator action; never publish a motion command."""
         latest = self.pedestrian_decision
         data = latest.value
-        if not (latest.fresh(PEDESTRIAN_TIMEOUT) and data and data["enabled"]):
+        if not (latest.fresh(PEDESTRIAN_TIMEOUT) and data and (data["enabled"] or reset_source)):
             self.pedestrian_reply = (False, "Pedestrian supervisor is unavailable.")
             return
         if not reset_source and not (data["stop_requested"] and data["operator_release_required"]):

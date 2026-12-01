@@ -44,7 +44,7 @@ def moving_speed(segment, station, backend):
     return segment.direction * magnitude
 
 
-def stage_reference(segment, station, backend, previous):
+def stage_reference(segment, station, backend, previous, speed_limit_mps=None):
     config = backend.mpc_config
     states, controls, cursor = [], [], float(station)
     old_speed = float(previous[1])
@@ -52,8 +52,12 @@ def stage_reference(segment, station, backend, previous):
         row = segment.sample(cursor)
         states.append([row[3], row[4], row[5], wrap(row[2] - row[5])])
         speed = moving_speed(segment, cursor, backend)
+        if speed_limit_mps is not None:
+            speed = float(np.clip(speed, -speed_limit_mps, speed_limit_mps))
         increment = config.V1_rate_max_mps2 * config.Ts
         speed = float(np.clip(speed, old_speed - increment, old_speed + increment))
+        if speed_limit_mps is not None:
+            speed = float(np.clip(speed, -speed_limit_mps, speed_limit_mps))
         controls.append([float(np.clip(row[7], config.umin, config.umax)), speed])
         old_speed = speed
         cursor = min(
@@ -109,7 +113,7 @@ class ThesisFollower:
         )
         self.reset()
 
-    def step(self, state, measured_steering, *, now_s=None):
+    def step(self, state, measured_steering, *, now_s=None, speed_limit_mps=None, stop_requested=False):
         state = np.asarray(state, dtype=float)
         c = self.config
         if (
@@ -124,7 +128,19 @@ class ThesisFollower:
             or abs(state[4]) > c.max_speed + 1e-6
         ):
             raise ValueError("Measured steering or speed exceeds robot limits")
+        previous_time = self._time
         self._time = self._time + c.dt if now_s is None else float(now_s)
+        if speed_limit_mps is not None and (not np.isfinite(speed_limit_mps) or speed_limit_mps < 0):
+            raise ValueError('invalid pedestrian speed limit')
+        if speed_limit_mps is not None:
+            self.previous = np.array([measured_steering, state[4]], dtype=float)
+        if stop_requested or speed_limit_mps == 0:
+            if self._stopped_since is not None:
+                self._stopped_since += self._time-previous_time
+            self.prediction = None
+            self.backend.reset()
+            self.status = 'pedestrian_hold'
+            return 0.0, float(measured_steering)
         if self.previous is None:
             self.previous = np.array([measured_steering, state[4]], dtype=float)
         if self.finished or not self.segments:
@@ -185,6 +201,8 @@ class ThesisFollower:
         # measured stop gate above latches; endpoint reference speed must not
         # strand the real vehicle short of that gate.
         row[6] = moving_speed(segment, self.station, self.backend)
+        if speed_limit_mps is not None:
+            row[6] = float(np.clip(row[6], -speed_limit_mps, speed_limit_mps))
         if abs(row[6]) < 1e-12:
             # A virtual cursor at the end cannot create a moving zero-speed gain.
             self.status = "reference_end_waiting_stop"
@@ -195,10 +213,11 @@ class ThesisFollower:
             kwargs["path"] = path_reference(segment)
         elif self.backend.name == "thesis_new_mpc":
             kwargs["preview"] = stage_reference(
-                segment, self.station, self.backend, self.previous
+                segment, self.station, self.backend, self.previous, speed_limit_mps
             )
         result = self.backend.evaluate(
-            state, row, self.previous, speed_limit=abs(row[6]), **kwargs
+            state, row, self.previous, speed_limit=abs(row[6]),
+            pedestrian_speed_limit=speed_limit_mps, **kwargs
         )
         if not np.isfinite([result.delta, result.speed]).all():
             raise ValueError("Nonfinite numerical controller command")
@@ -238,6 +257,8 @@ class ThesisFollower:
             )
         )
         speed = segment.direction * max(0.0, speed * segment.direction)
+        if speed_limit_mps is not None:
+            speed = float(np.clip(speed, -speed_limit_mps, speed_limit_mps))
         self.previous = np.array([delta, speed])
         # Independent virtual clock retains longitudinal feedback. Advancement
         # also needs measured motion; a stationary vehicle cannot consume a path.
