@@ -2,7 +2,8 @@
 
 `cpp_v5_planner` is a separate native planner choice for trailer-equipped
 AgileX sessions. Select **Trailer parking (C++ V5)** in the GUI's Planner
-dropdown. Python V5 remains the default and is still selectable.
+dropdown. C++ V5 is the default for trailer sessions and `planner:=auto`.
+Python V5 remains selectable explicitly.
 
 The ROS node, map preparation, articulated solver, physical replay and
 reference conversion are C++17. Python is used by development audits and the

@@ -111,7 +111,7 @@ def test_independent_components_do_not_need_a_map(component, monkeypatch, tmp_pa
     monkeypatch.setattr(launch, "_resolve_map", lambda _: pytest.fail("unrelated map was accessed"))
     monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
     context = LaunchContext()
-    context.launch_configurations.update(dict(component=component, sim="true" if component == "sim" else "false",
+    context.launch_configurations.update(dict(component=component, sim="true" if component in ("sim", "control") else "false",
                                               trailer="true", controller="auto", rviz="false", joy="true", receive_only="true",
                                               can_interface="can0", imu_port="/dev/null"))
     assert launch._setup(context)
@@ -149,7 +149,7 @@ def test_controller_selection_starts_exactly_one_compatible_controller(trailer, 
     launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "controller_launch")
     monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
     context = LaunchContext()
-    context.launch_configurations.update(component="control", sim="false", trailer=str(trailer).lower(),
+    context.launch_configurations.update(component="control", sim="true", trailer=str(trailer).lower(),
                                          controller="auto")
     for selected in ("auto", controller):
         context.launch_configurations["controller"] = selected
@@ -409,7 +409,7 @@ def test_vehicle_geometry_matches_planner_and_mpc():
         assert obstacles[name] == planner[value], name
 
 
-@pytest.mark.parametrize('trailer,package', [(False, 'truck_hybrid_astar'), (True, 'planner')])
+@pytest.mark.parametrize('trailer,package', [(False, 'truck_hybrid_astar'), (True, 'cpp_v5_planner')])
 def test_default_planner_matches_vehicle_and_native_controller_format(trailer, package, monkeypatch, tmp_path):
     from launch import LaunchContext
     from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions

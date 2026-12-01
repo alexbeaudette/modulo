@@ -48,16 +48,22 @@ occupied radius. Existing profiles without that field use 0.30 m automatically.
 Legacy fallback, position-error, motion/age and cloud extent fields remain
 loadable but do not enlarge the person circle; cloud points are no longer
 subscribed to by this supervisor. Braking distance and vehicle tracking margin
-remain separate. Truck-only pedestrian checks use `path_clearance_m`, default
-0.05 m, around the swept vehicle body instead of the former 0.15 m margin.
+remain separate. Coordinated launch resolves the pedestrian body clearance
+from the active planner's `planner.collision_margin` (truck) or
+`collision_margin` (trailer), including map-specific and node overrides.
+Both default to 0.10 m. The supervisor publishes the resolved
+`path_clearance_m` in configuration and decision reports. Legacy profile
+`path_clearance_m` and `tracking_margin_m` do not override that clearance;
+standalone policy use retains its explicit `path_clearance_m` setting.
 Linear translation is enclosed by the endpoint footprints without adding the
 waypoint spacing as extra side padding. Vehicle width and the person radius
 both count when deciding whether the route is occupied. The previous robot
 profile's minimum box was 1.80 m across; the current circle occupies about 9%
 of that box's area.
 
-Execution checks circle-to-swept-rectangle intersections, excluding the corners
-of a square enclosure. Replanning uses up to 16 thin enclosing strips per disk
+Execution checks circle-to-swept-rectangle intersections in each body's axes,
+excluding empty corners of map-aligned enclosures beside rotated bodies.
+Replanning uses up to 16 thin enclosing strips per disk
 through the existing box protocol; the planner grid retains its normal cell
 rounding. The People layer draws the actual circle and its radius. Fresh scenes
 replace the dynamic layer, including empty scenes. Missing input retains the
@@ -76,8 +82,12 @@ agree with Hunter's rearward-hitch geometry. The measured articulation supplies
 the current trailer pose; reference articulation supplies the continuing route.
 
 Both bodies have separate swept enclosures. Between samples these include
-truck translation, truck and trailer rotation, hitch/axle movement and tracking
-allowance. Sparse references are subdivided before enclosure to avoid oversized
+truck translation, truck and trailer rotation, hitch/axle movement and the
+planner's body clearance. Endpoint unions already enclose linear translation;
+only a bounded nonlinear interpolation allowance is added, rather than adding
+waypoint spacing as extra clearance. Reported `forecast_sweeps` bounds remain
+map-aligned display enclosures; collision tests use the oriented rectangles.
+Sparse references are subdivided before enclosure to avoid oversized
 segment bounds. Forecasts cover forward and reverse, reaction plus complete
 braking, and reachable travel at reduced speed. Current person circles
 are checked against the continuing swept route, including at measured rest.
@@ -103,8 +113,11 @@ reliable velocities, persistence is the blockage criterion rather than a
 claim that an individual person's velocity has been measured.
 
 All protected planners suppress ordinary stall recovery, goal-miss recovery and
-segment handoff during yields. After measured rest and the configured delay,
-the supervisor issues a bounded detour generation. Trailer planners copy their
+segment handoff during yields. Truck Hybrid A* also disables its reduced-margin
+fallback and endpoint relaxation in pedestrian mode. Trailer sessions and
+`planner:=auto` now default to C++ V5; explicit Python V5 remains available.
+After measured rest and the configured delay, the supervisor issues a bounded
+detour generation. Trailer planners copy their
 static map and parking metadata, add a conservative dynamic overlay occupying
 every cell touched by the circular overlay's strips, and plan from measured state to the unchanged
 mission goal using their existing full-margin replay checks. Failure keeps the
@@ -202,10 +215,11 @@ tracking allowance remain. The stopping calculation at 0.5 m/s is 0.70 m.
 Reaction allowance is
 used in prediction; it does not cause the controller to wait before stopping.
 
-Tracking allowance covers departures of the actual truck/localization from the
-predicted route corridor. It remains relevant even when a person is positioned
-accurately. Onboard points and legacy uncertainty/age allowances do not enlarge
-the final configured circle.
+The active planner's collision margin is the shared body allowance around the
+predicted route. `tracking_margin_m` still bounds route-progress projection;
+it no longer adds a second collision allowance for trailer supervision.
+Onboard points and legacy uncertainty/age allowances do not enlarge the final
+configured circle.
 
 The supervisor's HTTP poll interval is now 0.05 s, matching the 20 Hz supervisor
 and controller cadence. HTTP response time, source detector rate and scheduling
@@ -233,6 +247,15 @@ and physical chassis stopping. The checks retain earlier-obstacle slowdown,
 source/supervisor dropout, stopped hold, path preservation and explicit release.
 
 ## Validation and limits
+
+The clearance-consistency revision passed a two-package build, native truck
+CTest, 186 policy/geometry/planner/launch/session checks and 114 ROS integration
+and configuration checks on Lyrical. The latter include both trailer planners
+and all seven controllers in both gears with localhost HTTP and an isolated
+ROS domain. Native truck and C++ trailer detours were also checked through the
+execution supervisor at the same 0.10 m margin, including a 0.30 m person
+circle. Rotation tests cover off-body AABB corners and continuous articulated
+corner enclosure. These changes have not been deployed or tested on the Jetson.
 
 Compact-circle checks passed for exact geometry, planner strip enclosures,
 source classification, old profile defaults, GUI rendering, forward/reverse

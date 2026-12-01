@@ -11,7 +11,7 @@ Arguments (all optional):
                   thesis_lqr | thesis_baseline_mpc | thesis_new_mpc
                   must match trailer setting; auto retains the MPC defaults
     planner       auto | truck_hybrid_astar | v5_planner | cpp_v5_planner | planner | straight_line_planner
-                  auto: V5 with trailer, Hybrid A* without trailer
+                  auto: C++ V5 with trailer, Hybrid A* without trailer
     map           map folder name under maps/, or an absolute path
     localization  scan_matching | dead_reckoning     (real robot only)
     rviz_rendering auto | hardware | software   auto: the computer's own OpenGL driver
@@ -157,11 +157,13 @@ def _pedestrian_truck_body(parameter_file):
     if not isinstance(data, dict) or not set(data).issubset({'/**', 'planner', '/planner'}):
         raise RuntimeError('pedestrian geometry requires /** or /planner parameter sections')
     body = {'length': 1.10, 'width': .74, 'rear_overhang': .15}
+    margin = .10
     found = False
     for key in ('/**', 'planner', '/planner'):
         if key not in data:
             continue
         values = data[key]['ros__parameters']
+        margin = values.get('planner.collision_margin', values.get('planner', {}).get('collision_margin', margin))
         found = True
         for name in body:
             body[name] = values.get('vehicle.'+name, values.get('vehicle', {}).get(name, body[name]))
@@ -169,7 +171,9 @@ def _pedestrian_truck_body(parameter_file):
         raise RuntimeError('cannot resolve active planner geometry for pedestrian forecasts')
     from agilex_bringup.pedestrian_runtime import TruckBody
     TruckBody(**body)  # validate before starting any motion process
-    return {'truck_'+name: value for name, value in body.items()}
+    from agilex_bringup.obstacle_layer import finite
+    finite('planner collision margin', margin, minimum=0)
+    return {'planner_collision_margin': float(margin), **{'truck_'+name: value for name, value in body.items()}}
 
 
 def _pedestrian_rig_body(parameter_file):
@@ -189,9 +193,12 @@ def _pedestrian_rig_body(parameter_file):
     tw, tf, tr = (values.get(k, v) for k, v in
         (('trailer_width', .62), ('trailer_front_overhang', .395), ('trailer_rear_overhang', .51)))
     ArticulatedBody(TruckBody(l1+front+rear, width, rear), TruckBody(l2+tf+tr, tw, tr), l1c, l2)
+    from agilex_bringup.obstacle_layer import finite
+    margin = values.get('collision_margin', .10)
+    finite('planner collision margin', margin, minimum=0)
     return dict(truck_length=l1+front+rear, truck_width=width, truck_rear_overhang=rear,
                 hitch_offset=l1c, trailer_wheelbase=l2, trailer_width=tw,
-                trailer_front_overhang=tf, trailer_rear_overhang=tr)
+                trailer_front_overhang=tf, trailer_rear_overhang=tr, planner_collision_margin=float(margin))
 
 
 def _setup(context) -> list:
@@ -224,7 +231,7 @@ def _setup(context) -> list:
             ))
     planner = context.launch_configurations.get("planner", "auto")
     if planner == "auto":
-        planner = "v5_planner" if trailer else "truck_hybrid_astar"
+        planner = "cpp_v5_planner" if trailer else "truck_hybrid_astar"
     if planner not in PLANNERS:
         raise RuntimeError(f"unknown planner {planner}")
     if planner == "truck_hybrid_astar" and trailer:

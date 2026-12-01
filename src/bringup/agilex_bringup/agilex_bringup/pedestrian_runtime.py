@@ -32,7 +32,7 @@ class PedestrianConfig:
     max_replans: int
     # Final occupied radius; legacy extent/age fields must not inflate it.
     person_radius_m: float = .3
-    # Extra pedestrian clearance around the truck-only swept body.
+    # Standalone default; coordinated launch resolves this from the planner.
     path_clearance_m: float = .05
 
     def __post_init__(self):
@@ -158,11 +158,47 @@ def route_from_measured(route, pose, previous_index=0, *, maximum_station=math.i
     return (first, *suffix), index
 
 
+class _OrientedSweep(Bounds):
+    """Body-frame swept rectangle; inherited fields are its display enclosure.
+
+    A map-aligned enclosure alone fills the empty corners beside a turning
+    vehicle. Keep that enclosure for reports, but test occupancy in body axes.
+    """
+
+    def __init__(self, local, origin, yaw):
+        c, s = math.cos(yaw), math.sin(yaw)
+        corners = tuple((origin[0]+c*x-s*y, origin[1]+s*x+c*y)
+                        for x in (local.xmin, local.xmax) for y in (local.ymin, local.ymax))
+        super().__init__(min(x for x, _ in corners), min(y for _, y in corners),
+                         max(x for x, _ in corners), max(y for _, y in corners))
+        object.__setattr__(self, '_local', local)
+        object.__setattr__(self, '_origin', origin)
+        object.__setattr__(self, '_axes', (c, s))
+
+    def intersects(self, other):
+        if not Bounds.intersects(self, other):
+            return False
+        c, s = self._axes
+        def transform(x, y):
+            dx, dy = x-self._origin[0], y-self._origin[1]
+            return c*dx+s*dy, -s*dx+c*dy
+        if isinstance(other, Circle):
+            x, y = transform(other.x, other.y)
+            return Circle(x, y, other.radius_m).intersects(self._local)
+        # The broad phase tests the map axes; these test the body axes (SAT).
+        corners = tuple(transform(x, y) for x in (other.xmin, other.xmax)
+                        for y in (other.ymin, other.ymax))
+        return not (max(x for x, _ in corners) < self._local.xmin
+                    or min(x for x, _ in corners) > self._local.xmax
+                    or max(y for _, y in corners) < self._local.ymin
+                    or min(y for _, y in corners) > self._local.ymax)
+
+
 def route_body_sweeps(route, body, margin):
     """Reference swept enclosures with a positive allowance between samples.
 
-    Endpoint unions enclose linear translation; expansion covers rotation and
-    the articulated body's additional intermediate displacement.
+    Body-frame endpoint unions enclose linear translation; expansion covers
+    nonlinear rotation and the articulated axle's intermediate displacement.
     This encloses every body under continuous linear pose interpolation, unlike
     uninflated point footprints. Tracking error is a separately declared bound.
     This checks a reference corridor; it does not certify physical tracking.
@@ -192,6 +228,8 @@ def route_body_sweeps(route, body, margin):
     route = sampled
     distance = 0.0
     bodies = (('truck', body),) if isinstance(body, TruckBody) else (('truck', body.truck), ('trailer', body.trailer))
+    inflated_bodies = tuple((name, TruckBody(rectangle.length+2*margin, rectangle.width+2*margin,
+                                           rectangle.rear_overhang+margin)) for name, rectangle in bodies)
     def pose(point, name):
         if name == 'truck':
             return point.pose
@@ -201,22 +239,29 @@ def route_body_sweeps(route, body, margin):
     for a, b in zip(route, route[1:]):
         ds = math.hypot(b.x-a.x, b.y-a.y)
         truck_rotation = abs(math.atan2(math.sin(b.yaw-a.yaw), math.cos(b.yaw-a.yaw)))
-        for name, rectangle in bodies:
+        for name, inflated in inflated_bodies:
             pa, pb = pose(a, name), pose(b, name)
             dyaw = abs(math.atan2(math.sin(pb[2]-pa[2]), math.cos(pb[2]-pa[2])))
-            # Trailer axle follows both rotations about the REARWARD hitch.
-            # Bound intermediate translation, including opposing rotations.
-            # Linear translation is already enclosed by the endpoint union.
-            # A truck-only sweep needs just the rotation allowance, avoiding
-            # an extra sample-length padding on both sides of a straight path.
-            translation = (0.0 if isinstance(body, TruckBody) else ds) if name == 'truck' else (
-                ds+body.hitch_offset*truck_rotation+body.trailer_wheelbase*dyaw)
-            yield distance, ds, rectangle.bounds(pa).union(rectangle.bounds(pb)).expanded(
-                margin+translation+rectangle.radius*dyaw), name
+            c, s = math.cos(pa[2]), math.sin(pa[2])
+            dx, dy = pb[0]-pa[0], pb[1]-pa[1]
+            local_b = (c*dx+s*dy, -s*dx+c*dy,
+                       math.atan2(math.sin(pb[2]-pa[2]), math.cos(pb[2]-pa[2])))
+            # Expand in vehicle axes, as the planners do. Rotated map AABBs
+            # otherwise reject paths even when their body clearance is valid.
+            local = inflated.bounds((0., 0., 0.)).union(inflated.bounds(local_b))
+            # Linear interpolation error <= max |f''| / 8. Truck translation
+            # is already enclosed; trailer axle also rotates about the hitch.
+            deviation = inflated.radius*dyaw*dyaw/8
+            if name == 'trailer':
+                deviation += (body.hitch_offset*truck_rotation**2+body.trailer_wheelbase*dyaw**2)/8
+            yield distance, ds, _OrientedSweep(local.expanded(deviation), pa[:2], pa[2]), name
         distance += ds
     if route:
         for name, rectangle in bodies:
-            yield distance, 0.0, rectangle.bounds(pose(route[-1], name)).expanded(margin), name
+            p = pose(route[-1], name)
+            local = Bounds(-rectangle.rear_overhang-margin, -rectangle.width/2-margin,
+                           rectangle.length-rectangle.rear_overhang+margin, rectangle.width/2+margin)
+            yield distance, 0.0, _OrientedSweep(local, p[:2], p[2]), name
 
 
 def route_sweeps(route, body, margin):
@@ -346,8 +391,7 @@ class PedestrianRuntime:
             maximum_station=self._distance_travelled+c.tracking_margin_m)
         if abs(measured_speed) > c.stopped_speed_mps:
             self.index = index
-        clearance = c.path_clearance_m if isinstance(self.body, TruckBody) else c.tracking_margin_m
-        body_sweeps = tuple(route_body_sweeps(route, self.body, clearance))
+        body_sweeps = tuple(route_body_sweeps(route, self.body, c.path_clearance_m))
         sweeps = tuple((d, length, bounds) for d, length, bounds, _ in body_sweeps)
         distance = obstruction_distance(sweeps, self.retained)
         speed = max((abs(p.speed) for p in route), default=0.0)
@@ -402,6 +446,7 @@ class PedestrianRuntime:
                       obstacle_distance_m=distance, nominal_conflict=nominal,
                       slowed_conflict=slowed_conflict, forecast_horizon_s=horizon,
                       requested_speed_mps=speed,
+                      path_clearance_m=c.path_clearance_m,
                       forecast_sweeps=[dict(distance_m=distance, length_m=length,
                           body=name, bounds=asdict(bounds)) for distance, length, bounds, name in body_sweeps],
                       replan_generation=self.generation, replan_state=self.replan_state,

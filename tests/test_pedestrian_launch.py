@@ -135,7 +135,23 @@ def test_wildcard_geometry_and_node_override_match_actual_parameters(launch_modu
     module, _, directory = launch_module
     path = directory / 'params.yaml'
     path.write_text('/**:\n  ros__parameters:\n    vehicle:\n      length: 1.4\n      width: 0.8\n/planner:\n  ros__parameters:\n    vehicle.width: 0.9\n')
-    assert module._pedestrian_truck_body(path) == dict(truck_length=1.4, truck_width=.9, truck_rear_overhang=.15)
+    assert module._pedestrian_truck_body(path) == dict(truck_length=1.4, truck_width=.9, truck_rear_overhang=.15,
+                                                     planner_collision_margin=.10)
     path.write_text('/unknown_namespace/planner:\n  ros__parameters: {}\n')
     with pytest.raises(RuntimeError, match='parameter sections'):
         module._pedestrian_truck_body(path)
+
+
+@pytest.mark.parametrize('trailer', [False, True])
+def test_supervisor_uses_selected_planner_margin_including_node_overrides(launch_module, trailer):
+    module, Node, directory = launch_module
+    path = directory / 'custom.yaml'
+    key = 'collision_margin' if trailer else 'planner.collision_margin'
+    path.write_text(f'/**:\n  ros__parameters:\n    {key}: 0.08\n/planner:\n  ros__parameters:\n    {key}: 0.12\n')
+    nodes = [a for a in module._setup(configured_context(trailer=str(trailer).lower(),
+        planner='auto', planner_param_file=str(path))) if isinstance(a, Node)]
+    assert nodes[0].parameters[0]['planner_collision_margin'] == .12
+    if trailer:
+        planning = [a for a in module._setup(configured_context(component='planning', trailer='true',
+                    planner='auto', planner_param_file=str(path))) if isinstance(a, Node)]
+        assert planning[0].package == 'cpp_v5_planner'

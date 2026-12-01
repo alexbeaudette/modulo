@@ -11,7 +11,10 @@ import pytest
 pytest.importorskip('rclpy', reason='the planner adapter requires the built ROS environment')
 
 from agilex_safety.planner import overlay_polygons
-from agilex_bringup.obstacle_layer import Circle
+from agilex_bringup.obstacle_layer import Bounds, Circle
+from agilex_bringup.pedestrian_runtime import PedestrianRuntime, RoutePoint
+from test_pedestrian_runtime import config
+from test_pedestrian_trailer import rig
 from planner.lanelet2_map import LaneletYardMap
 from planner.v5_adapter import RobotV5Planner, V5RobotSettings, StartState, GoalPose
 
@@ -40,10 +43,11 @@ def write_map(path, obstacles):
 
 
 @pytest.mark.parametrize('backend', ['v5_planner', 'cpp_v5_planner'])
-@pytest.mark.parametrize('shape', ['rectangle', 'circle'])
+@pytest.mark.parametrize('shape', ['rectangle', 'circle', 'circle_30cm'])
 def test_dynamic_overlay_detours_or_reports_bounded_circle_search_failure(tmp_path, backend, shape):
+    radius = .30 if shape == 'circle_30cm' else .20
     boxes = (tuple((b.xmin, b.ymin, b.xmax, b.ymax)
-                   for b in Circle(3.1, .55, .2).enclosing_strips()) if shape == 'circle' else BOXES)
+                   for b in Circle(3.1, .55, radius).enclosing_strips()) if shape != 'rectangle' else BOXES)
     overlay = overlay_polygons(boxes, .05)
     if backend == 'v5_planner':
         yard = LaneletYardMap((FREE,), (), ())
@@ -53,7 +57,7 @@ def test_dynamic_overlay_detours_or_reports_bounded_circle_search_failure(tmp_pa
         detour_planner = RobotV5Planner(replace(yard, obstacles=overlay), settings=settings)
         original = original_planner.plan(StartState(0., 0., 0.), GoalPose(7., 0., 0.))
         replacement = detour_planner.plan(StartState(0., 0., 0.), GoalPose(7., 0., 0.))
-        if shape == 'circle' and not replacement.success:
+        if shape != 'rectangle' and not replacement.success:
             # Python V5 can exhaust its bounded search on this disk geometry.
             # It must return no executable reference; runtime retains the hold.
             assert original.success
@@ -85,3 +89,17 @@ def test_dynamic_overlay_detours_or_reports_bounded_circle_search_failure(tmp_pa
         assert max(abs(float(p['truck_y'])) for p in paths[0]) < .01
         assert max(abs(float(p['truck_y'])) for p in paths[1]) > .1
         assert abs(float(paths[1][-1]['trailer_x'])-7.) < .3
+        # A detour must clear execution's corridor too, with the same 10 cm
+        # body margin. Native replay alone previously missed this mismatch.
+        people = (Circle(3.1, .55, radius),) if shape != 'rectangle' else tuple(Bounds(*b) for b in BOXES)
+        policy = PedestrianRuntime(replace(config(), path_clearance_m=.10, tracking_margin_m=.15), rig())
+        for segment in sorted({p['segment'] for p in paths[1]}):
+            rows = [p for p in paths[1] if p['segment'] == segment]
+            direction = 1 if next(float(p['velocity_mps']) for p in rows if float(p['velocity_mps'])) > 0 else -1
+            route = tuple(RoutePoint(float(p['truck_x']), float(p['truck_y']), float(p['truck_yaw']),
+                                    float(p['velocity_mps']), direction, float(p['trailer_yaw'])) for p in rows)
+            policy.set_route(route)
+            first = route[0]
+            report, _ = policy.step(float(segment), (*first.pose, first.trailer_yaw), 0., fresh=True, boxes=people)
+            assert report['obstacle_distance_m'] is None, report
+            assert not report['stop_requested'], report

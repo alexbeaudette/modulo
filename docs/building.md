@@ -36,9 +36,10 @@ Rebuild after pulling the new packages, then run
 or run under ROS on the Windows development machine.
 
 The simulation build also includes `cpp_v5_planner`, selectable as **Trailer
-parking (C++ V5)** in the GUI with the trailer enabled. Python V5 remains the
-default. Run `./scripts/test_software.sh planner` after building; it includes
-native CTest and isolated forward/reverse ROS contract checks. The new planner
+parking (C++ V5)** in the GUI with the trailer enabled. It is the trailer
+default; Python V5 remains selectable. Run `./scripts/test_software.sh planner`
+after building; it includes native CTest and isolated forward/reverse ROS
+contract checks. The new planner
 uses the existing AgileX message types and does not require a Python planning
 process. See [its package documentation](../src/planning/cpp_v5_planner/README.md).
 

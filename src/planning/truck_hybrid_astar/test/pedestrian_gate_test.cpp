@@ -1,6 +1,7 @@
 // ROS-free executable checks: packet health, conservative overlays and actual detour planning.
 #include <cmath>
 #include <iostream>
+#include <iomanip>
 #include <limits>
 #include <stdexcept>
 
@@ -14,7 +15,7 @@ void check(bool value, const char * reason)
   if (!value) {throw std::runtime_error(reason);}
 }
 
-int main()
+int main(int argc, char ** argv)
 {
   tha::PedestrianGate gate;
   check(gate.holding(10.0), "missing source must hold");
@@ -78,4 +79,22 @@ int main()
     "detour retains original rear-axle goal");
   check(map->grid.occupancy() != live->grid.occupancy(), "live layer must add occupied cells");
   std::cout << "pedestrian packet, overlay and full-margin detour checks passed\n";
+  if (argc > 1 && std::string(argv[1]) == "--dump-reference") {
+    // Feed the real native detour to the Python execution supervisor regression.
+    std::cout << std::setprecision(17) << "reference=[";
+    auto pose = detour.path.start;
+    bool first = true;
+    for (const auto & piece : detour.path.pieces) {
+      const int count = std::max(1, static_cast<int>(std::ceil(std::abs(piece.length) / .025)));
+      const int direction = piece.length >= 0 ? 1 : -1;
+      for (int i = 0; i <= count; ++i) {
+        const auto p = tha::advance(pose, piece.kappa, piece.length * i / count);
+        if (!first) {std::cout << ',';}
+        first = false;
+        std::cout << '[' << p.x << ',' << p.y << ',' << p.yaw << ',' << direction << ']';
+      }
+      pose = tha::advance(pose, piece.kappa, piece.length);
+    }
+    std::cout << "]\n";
+  }
 }

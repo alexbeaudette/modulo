@@ -1,5 +1,5 @@
 """Live truck/trailer pedestrian supervisor; does not publish actuator commands."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import json
 import math
@@ -69,11 +69,14 @@ def create_node_class():
                                   'hitch_offset': .28, 'trailer_wheelbase': 2.75,
                                   'trailer_width': .62, 'trailer_front_overhang': .395,
                                   'trailer_rear_overhang': .51,
+                                  'planner_collision_margin': .10,
                                   'reference_format': 'hybrid_astar'}.items():
                 self.declare_parameter(name, default)
             p = lambda name: self.get_parameter(name).value
             self.settings, policy = load_runtime_config(p('configuration_file'), map_id=p('map_id'),
                                                         map_file=p('map_file'))
+            # Use the active planner's body clearance for both vehicle modes.
+            policy = replace(policy, path_clearance_m=p('planner_collision_margin'))
             self.trailer = bool(p('trailer'))
             self.reference_format = p('reference_format')
             body = TruckBody(p('truck_length'), p('truck_width'), p('truck_rear_overhang'))
@@ -125,6 +128,7 @@ def create_node_class():
             self.configuration_pub.publish(String(data=json.dumps({
                 'schema': 'agilex.pedestrian_configuration.v1', 'settings': self.settings,
                 'body': asdict(self.runtime.body), 'qualified_clear': False,
+                'path_clearance_m': policy.path_clearance_m,
                 'pedestrian_geometry': dict(shape='circle', radius_m=policy.person_radius_m),
                 'source_sha256': {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
                                   for name in ('pedestrian_node.py', 'pedestrian_runtime.py',

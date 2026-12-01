@@ -29,7 +29,7 @@ The code also runs on Humble/Jazzy; it was developed and tested on the
 robot's Jetson (Humble), and the Python parts were also tested under numpy 2.
 
 ```
-                planner  (v5_planner | your plan() slot | straight_line_planner)
+                planner  (cpp_v5_planner | v5_planner | your plan() slot | straight_line_planner)
                    │  /planning/planner/trajectory + /planning/planner/trailer_path
                    ▼
    trailer:=true   truck_trailer_mpc | truck_trailer_lqr
@@ -51,7 +51,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | Path | Package | What it is |
 |---|---|---|
 | `src/planning/truck_trailer_hybrid_astar` | `planner`, `planner_core` | V5 truck-trailer planner: ROS adapters and the vendored planning algorithms together. |
-| `src/planning/cpp_v5_planner` | `cpp_v5_planner` | Native C++ V5 trailer planner, robot/map adapter and ROS node; a separate GUI Planner option. |
+| `src/planning/cpp_v5_planner` | `cpp_v5_planner` | Default native C++ V5 trailer planner, robot/map adapter and ROS node. |
 | `src/planning/truck_hybrid_astar` | `truck_hybrid_astar` | Truck-only C++ Hybrid A* planner, native signed-speed trajectory and rear-axle goals. |
 | `src/control/truck_trailer_mpc` | `truck_trailer_mpc` | Truck-trailer MPC (OSQP), with its math in the internal `core` subpackage. |
 | `src/control/truck_mpc` | `truck_mpc` | Truck-only steering/acceleration MPC with a signed-velocity ROS adapter (`trailer:=false`), replacing the `truck_controller` placeholder. See its [integration notes](src/control/truck_mpc/README.md). |
@@ -202,7 +202,7 @@ goal preview; the MPC's predicted horizon is pink.*
 
    | Trailer | Controller | Default planner |
    |---|---|---|
-   | on | Truck-trailer MPC | Trailer parking (V5) |
+   | on | Truck-trailer MPC | Trailer parking (C++ V5) |
    | off | Truck MPC | Truck parking (Hybrid A*) |
 
    Robot mode adds the CAN interface and IMU port.
@@ -356,7 +356,7 @@ Hardware, all into the laptop:
 
 ```bash
 ./scripts/can_up.sh can0
-ros2 launch agilex_bringup agilex.launch.py                 # trailer + V5 planner + scan matching
+ros2 launch agilex_bringup agilex.launch.py                 # trailer + C++ V5 planner + scan matching
 ros2 launch agilex_bringup agilex.launch.py trailer:=false planner:=straight_line_planner
 ros2 launch agilex_bringup agilex.launch.py localization:=dead_reckoning
 ros2 launch agilex_bringup agilex.launch.py joy:=true       # gamepad: hold LB to drive manually

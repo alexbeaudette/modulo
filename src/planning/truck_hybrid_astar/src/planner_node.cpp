@@ -125,6 +125,12 @@ public:
     s.slow_clearance = declare_parameter<double>("speed.slow_clearance", s.slow_clearance);
     s.slow_speed = declare_parameter<double>("speed.slow_speed", s.slow_speed);
 
+    if (pedestrian_safety_enabled_) {
+      // Search with the same clearance that execution checks. A reduced-margin
+      // fallback would produce a replacement the supervisor cannot release.
+      p.fallback_margin_scale = 1.0;
+      p.relaxed_margin_radius = 0.0;
+    }
     planner_ = std::make_unique<tha::Planner>(vehicle_, params_);
 
     const auto latched = rclcpp::QoS(1).reliable().transient_local();
@@ -347,9 +353,9 @@ private:
           tha::pedestrianOverlay(*static_map_, pedestrian_gate_.boxes())));
     }
     const tha::PlanResult r = planner_->plan(pose_, goal_);
-    // The ordinary planner's fallback may reduce margin. A pedestrian detour
-    // must independently retain the configured full collision margin.
-    const std::string audit = r.success && pedestrian_replan ?
+    // Every protected route must independently retain the full margin,
+    // including the initial plan as well as pedestrian replacements.
+    const std::string audit = r.success && pedestrian_safety_enabled_ ?
       (planner_->poseCollides(r.path.start, params_.collision_margin) ? "start pose lacks full margin" :
       planner_->validate(r.path, params_.collision_margin)) : "";
     if (!r.success || !audit.empty()) {

@@ -54,7 +54,7 @@ SENSOR_COMPONENTS = ("tf", "can", "lidar", "imu")  # as ./launch_terminals.sh ma
 
 
 def default_planner(trailer):
-    return "v5_planner" if trailer else "truck_hybrid_astar"
+    return "cpp_v5_planner" if trailer else "truck_hybrid_astar"
 
 
 def planner_options(mode, trailer):
@@ -100,7 +100,7 @@ class SessionConfig:
     mode: str = "simulation"
     trailer: bool = True
     map_name: str = DEFAULT_MAP
-    planner: str = "v5_planner"
+    planner: str = "cpp_v5_planner"
     controller: str = ""          # empty: the controller for the trailer setting
     can_interface: str = "can0"
     imu_port: str = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"

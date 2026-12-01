@@ -132,6 +132,8 @@ def test_launch_failure_cleans_up_all_started_components(tmp_path, monkeypatch):
 
 
 def test_choices_follow_the_mode_and_trailer():
+    assert SessionConfig().planner == 'cpp_v5_planner'
+    assert SessionConfig(trailer=False, planner='truck_hybrid_astar').updated(trailer=True).planner == 'cpp_v5_planner'
     assert planner_options("robot", True) == ["v5_planner", "cpp_v5_planner", "planner"]
     assert planner_options("simulation", False) == ["truck_hybrid_astar", "planner", "straight_line_planner"]
     assert controller_options(True) == ["truck_trailer_mpc", "truck_trailer_lqr",
@@ -540,9 +542,9 @@ def test_custom_recording_names_and_collisions(tmp_path, monkeypatch):
     assert commands[-1][6] == str(session.recording_path)
     session.stop_recording()
     monkeypatch.setattr(session_module.time, "strftime", lambda *args: "fixed")
-    (tmp_path / "rosbags/run_fixed_simulation_v5_planner").mkdir()
+    (tmp_path / "rosbags/run_fixed_simulation_cpp_v5_planner").mkdir()
     session.start_recording()
-    assert session.recording_path.name == "run_fixed_simulation_v5_planner_2"
+    assert session.recording_path.name == "run_fixed_simulation_cpp_v5_planner_2"
 
 
 class BlockingCheck:
