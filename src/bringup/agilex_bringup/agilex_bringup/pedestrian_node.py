@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 
 from .pedestrian_runtime import ArticulatedBody, PedestrianConfig, PedestrianRuntime, RoutePoint, TruckBody
+from .obstacle_layer import Circle
 from .pedestrian_source import HttpPedestrianSource, PedestrianDecoder, endpoint_url, estimate_person_bounds
 
 
@@ -54,12 +55,10 @@ def create_node_class():
     from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
     from nav_msgs.msg import Odometry, Path as RosPath
     from agilex_msgs.msg import Trajectory as AgilexTrajectory, TrailerState
-    from sensor_msgs.msg import PointCloud2
     from std_msgs.msg import Float64MultiArray, String
     from std_srvs.srv import Trigger
     from geometry_msgs.msg import PoseStamped
     from truck_hybrid_astar.msg import Trajectory
-    from tf2_ros import Buffer, TransformListener
 
     class PedestrianNode(Node):
         def __init__(self):
@@ -93,14 +92,12 @@ def create_node_class():
             self.cloud = ()
             self.cloud_at = -math.inf
             self.cloud_stamp_s = -math.inf
-            self.cloud_reason = 'no_onboard_cloud_using_fallback'
+            self.cloud_reason = 'fixed_person_circle_no_cloud_inflation'
             self.latest_boxes = ()
             self.enabled = True
             self.inhibit = True
             self.inhibit_at = -math.inf
             self.last_report = None
-            self.tf = Buffer()
-            self.listener = TransformListener(self.tf, self)
             from rclpy.duration import Duration
             heartbeat_qos = QoSProfile(depth=1, lifespan=Duration(seconds=.3))
             self.decision_pub = self.create_publisher(String, '/safety/pedestrian/decision', heartbeat_qos)
@@ -119,8 +116,6 @@ def create_node_class():
                 self.create_subscription(RosPath, '/planning/planner/trailer_path', self.on_trailer_path, latched)
                 self.create_subscription(TrailerState, '/vehicle/trailer_state', self.on_hitch, 1)
             self.create_subscription(PoseStamped, '/planning/mission_planning/goal', self.on_goal, 1)
-            self.create_subscription(PointCloud2, '/perception/obstacle_points', self.on_cloud,
-                                     qos_profile_sensor_data)
             self.create_subscription(String, '/safety/pedestrian/planner_status', self.on_result, 1)
             # This is observation only: session remains the sole inhibit owner.
             from std_msgs.msg import Bool
@@ -130,9 +125,10 @@ def create_node_class():
             self.configuration_pub.publish(String(data=json.dumps({
                 'schema': 'agilex.pedestrian_configuration.v1', 'settings': self.settings,
                 'body': asdict(self.runtime.body), 'qualified_clear': False,
+                'pedestrian_geometry': dict(shape='circle', radius_m=policy.person_radius_m),
                 'source_sha256': {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
                                   for name in ('pedestrian_node.py', 'pedestrian_runtime.py',
-                                               'pedestrian_source.py', 'yield_supervisor.py')},
+                                               'pedestrian_source.py', 'yield_supervisor.py', 'obstacle_layer.py')},
                 'configuration_sha256': hashlib.sha256(Path(p('configuration_file')).read_bytes()).hexdigest(),
             }, allow_nan=False)))
             self.source.start()
@@ -234,46 +230,13 @@ def create_node_class():
             except (ValueError, KeyError, TypeError):
                 self.runtime.invalidate()
 
-        def on_cloud(self, msg):
-            # Exact acquisition-time TF; latest-pose transforms would misregister
-            # clouds on a moving robot and are deliberately not substituted.
-            try:
-                from sensor_msgs_py.point_cloud2 import read_points
-                stamp = rclpy.time.Time.from_msg(msg.header.stamp)
-                age = (self.get_clock().now()-stamp).nanoseconds*1e-9
-                if not 0 <= age <= self.settings['cloud']['max_age_s'] or not msg.header.frame_id:
-                    raise ValueError('stale or unframed onboard cloud')
-                transform = self.tf.lookup_transform('map', msg.header.frame_id, stamp).transform
-                q, t = transform.rotation, transform.translation
-                # Full quaternion rotation preserves height gates with non-planar mounting.
-                rotation = ((1-2*(q.y*q.y+q.z*q.z), 2*(q.x*q.y-q.z*q.w), 2*(q.x*q.z+q.y*q.w)),
-                            (2*(q.x*q.y+q.z*q.w), 1-2*(q.x*q.x+q.z*q.z), 2*(q.y*q.z-q.x*q.w)),
-                            (2*(q.x*q.z-q.y*q.w), 2*(q.y*q.z+q.x*q.w), 1-2*(q.x*q.x+q.y*q.y)))
-                points = []
-                for point in read_points(msg, field_names=('x', 'y', 'z'), skip_nans=True):
-                    xyz = tuple(float(v) for v in point)
-                    points.append(tuple(sum(row[j]*xyz[j] for j in range(3))+offset
-                                        for row, offset in zip(rotation, (t.x, t.y, t.z))))
-                self.cloud, self.cloud_at = tuple(points), time.monotonic()
-                self.cloud_stamp_s = stamp.nanoseconds*1e-9
-                self.cloud_reason = 'fresh_stamped_onboard_extent'
-            except Exception as error:
-                self.cloud, self.cloud_at = (), -math.inf
-                self.cloud_reason = 'fallback_extent:'+str(error)
-
         def current(self, now):
             snapshot = self.source.snapshot(now)
-            cloud_settings = self.settings['cloud']
-            cloud_age = self.get_clock().now().nanoseconds*1e-9-self.cloud_stamp_s
-            cloud = self.cloud if (now-self.cloud_at <= cloud_settings['max_age_s']
-                                  and 0 <= cloud_age <= cloud_settings['max_age_s']) else ()
-            if not cloud:
-                self.cloud_reason = 'no_fresh_onboard_cloud_using_fallback'
             c = self.runtime.config
-            boxes = tuple(estimate_person_bounds(xy, cloud, fallback_radius_m=c.fallback_radius_m,
-                **{k: v for k, v in cloud_settings.items() if k != 'max_age_s'}).expanded(
-                    c.position_uncertainty_m+c.person_speed_bound_mps*c.acquisition_age_bound_s)
-                for xy in snapshot.xy)
+            # Fixed final geometry at each classified person's reported centre.
+            # Nearby walls/cloud points and legacy age allowances cannot grow it.
+            boxes = tuple(Circle(x, y, c.person_radius_m) for x, y in snapshot.xy)
+            self.cloud_reason = 'fixed_person_circle_no_cloud_inflation'
             self.latest_boxes = boxes
             fresh = snapshot.fresh and 0 <= now-self.odom_at <= .5
             if self.trailer:
@@ -296,7 +259,7 @@ def create_node_class():
         def reset_source(self, request, response):
             self.runtime.invalidate()
             self.source.reset()
-            response.success, response.message = True, 'source continuity reset; wait for fresh data, then confirm route clearance'
+            response.success, response.message = True, 'source continuity reset; waiting for fresh data and automatic route clearance'
             return response
 
         def tick(self):
@@ -323,7 +286,8 @@ def create_node_class():
                     map_xy=snapshot.xy,
                     alignment_sha256=snapshot.alignment_sha256, cloud_stamp_s=(
                         self.cloud_stamp_s if math.isfinite(self.cloud_stamp_s) else None),
-                    boxes=[asdict(b) for b in boxes]), allow_nan=False)))
+                    boxes=[asdict(b.bounds) for b in boxes],
+                    circles=[asdict(b) for b in boxes]), allow_nan=False)))
             except Exception as error:
                 self.runtime.invalidate()
                 report = dict(schema='agilex.pedestrian_decision.v1', state='HOLD', speed_limit_mps=0.,

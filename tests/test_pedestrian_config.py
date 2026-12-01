@@ -9,7 +9,7 @@ import pytest
 
 from agilex_bringup.pedestrian_node import create_node_class, load_runtime_config
 from agilex_bringup.pedestrian_runtime import PedestrianRuntime, RoutePoint, TruckBody
-from agilex_bringup.pedestrian_source import PedestrianSnapshot
+from agilex_bringup.pedestrian_source import PedestrianDecoder, PedestrianSnapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "src/bringup/agilex_bringup/config/pedestrian.example.json"
@@ -129,7 +129,6 @@ def bare_node(files, node_class):
     node.settings = settings
     node.trailer = False
     node.runtime = PedestrianRuntime(config, TruckBody(1.1, .74, .15))
-    node.runtime.release(fresh=True, measured_speed=0., current_boxes=())
     node.runtime.set_route((RoutePoint(0., 0., 0., .3, 1), RoutePoint(3., 0., 0., .3, 1)))
     node.odom, node.odom_at = (0., 0., 0., 0.), 100.
     node.inhibit, node.inhibit_at = False, 100.
@@ -154,6 +153,34 @@ def test_fresh_empty_source_tick_allows_route_without_manual_clearance(files, no
     assert node.published['planner'][-1].data[1] == 0.
 
 
+def test_only_sensor_person_class_creates_runtime_boxes_and_motion_hold(files, node_class, monkeypatch):
+    from test_human_presence import batch, sender
+
+    node = bare_node(files, node_class)
+    # Source (0, 0) maps to (2, 3), directly inside the current truck body.
+    node.odom = (2., 3., 0., 0.)
+    node.runtime.set_route((RoutePoint(2., 3., 0., .3, 1), RoutePoint(5., 3., 0., .3, 1)))
+    state = sender.DetectionState('ground_aligned_3')
+    decoder = PedestrianDecoder(files[2], 'generated/current')
+    for now, label, stop in ((100., 0, False), (100.1, 6, True),
+                             (100.2, 1, True), (101.1, 1, False)):
+        monkeypatch.setattr('agilex_bringup.pedestrian_node.time.monotonic', lambda: now)
+        node.odom_at = node.inhibit_at = now
+        message = batch(stamp=now-90., people=((0., 0.),))
+        message.feature_objects[0].object.semantic.type = label
+        assert state.observe(message, now-90.+.01, received_at=now)
+        snapshot = decoder.decode(json.dumps(state.snapshot('nonce', now)).encode(), 'nonce', now, now)
+        assert snapshot.fresh
+        node.source = NS(snapshot=lambda timestamp: snapshot)
+        node.tick()
+        report = json.loads(node.published['decision'][-1].data)
+        assert report['source_fresh'] and report['stop_requested'] is stop
+        assert bool(report['retained_boxes']) is (label == 6)
+        assert len(node.published['planner'][-1].data) == (67 if label == 6 else 3)
+        assert bool(report['retained_circles']) is (label == 6)
+        assert not report['operator_release_required']
+
+
 def test_missing_source_tick_holds_and_immediately_invalidates_planner(files, node_class, monkeypatch):
     monkeypatch.setattr("agilex_bringup.pedestrian_node.time.monotonic", lambda: 100.)
     node = bare_node(files, node_class)
@@ -161,7 +188,7 @@ def test_missing_source_tick_holds_and_immediately_invalidates_planner(files, no
     node.tick()
     report = json.loads(node.published["decision"][-1].data)
     assert report["stop_requested"] and report["speed_limit_mps"] == 0.
-    assert not report["source_fresh"] and report['operator_release_required']
+    assert not report["source_fresh"] and not report['operator_release_required']
     assert node.published["planner"][-1].data == [0.]
 
 
@@ -179,17 +206,42 @@ def test_tick_exception_never_publishes_a_valid_empty_overlay(files, node_class,
     assert node.published["planner"][-1].data == [0.]
 
 
-def test_stale_onboard_cloud_uses_fallback_and_reports_actual_extent_source(files, node_class):
+def test_person_circle_stays_small_with_clouds_and_legacy_padding(files, node_class):
     node = bare_node(files, node_class)
     node.source = NS(snapshot=lambda now: PedestrianSnapshot(available=True, xy=((1., 2.),)))
     node.cloud = ((1.75, 2., 1.),)*8
     node.cloud_at, node.cloud_stamp_s = 100., 100.
     _, fresh, boxes = node.current(100.)
-    assert fresh and boxes[0].xmax > 2.4
+    assert fresh and boxes[0].radius_m == .3
+    assert boxes[0].bounds.xmax == pytest.approx(1.3)
+    original = boxes
     node.cloud_at = 99.
     _, fresh, boxes = node.current(100.)
-    assert fresh and boxes[0].xmax == pytest.approx(2.4)
-    assert "fallback" in node.cloud_reason
+    assert fresh and boxes == original
+    assert node.cloud_reason == 'fixed_person_circle_no_cloud_inflation'
+
+
+def test_saved_profile_without_radius_uses_compact_circle(files):
+    del files[3]['policy']['person_radius_m']
+    write_settings(files)
+    _, policy = load(files)
+    assert policy.person_radius_m == .3
+
+
+@pytest.mark.parametrize('radius', [0, -1, True, float('nan'), float('inf')])
+def test_invalid_final_person_radius_is_rejected(files, radius):
+    files[3]['policy']['person_radius_m'] = radius
+    write_settings(files)
+    with pytest.raises(ValueError):
+        load(files)
+
+
+def test_requested_circle_area_is_under_one_quarter_of_previous_robot_box():
+    draft = json.loads(TEMPLATE.with_name('pedestrian.robot-draft.json').read_text())['policy']
+    previous_radius = (draft['fallback_radius_m']+draft['position_uncertainty_m']
+                       +draft['person_speed_bound_mps']*draft['acquisition_age_bound_s'])
+    assert draft['person_radius_m'] == .3
+    assert 3.141592653589793*draft['person_radius_m']**2 < (2*previous_radius)**2/4
 
 
 def test_app_binds_current_map_alignment_and_endpoint_without_environment(files, tmp_path):

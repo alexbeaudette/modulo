@@ -2,8 +2,8 @@
 
 Fresh XY detections are useful occupancy evidence, but this protocol supplies
 neither acquisition health nor verified visibility. Empty snapshots are current
-observations, not certified clearance. The runtime requires explicit operator clearance and fresh continuing-route
-checks with a clear dwell before resuming after a stop.
+observations, not certified clearance. The runtime uses fresh continuing-route
+checks with a clear dwell before automatically resuming after a stop.
 """
 from dataclasses import dataclass, replace
 import hashlib

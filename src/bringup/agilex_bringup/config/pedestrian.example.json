@@ -7,6 +7,8 @@
   "alignment_sha256": "REPLACE_WITH_ALIGNMENT_SHA256",
   "source_url": "http://LAB_IP:8765",
   "policy": {
+    "person_radius_m": 0.3,
+    "path_clearance_m": 0.05,
     "max_deceleration_mps2": 0.25,
     "reaction_time_s": 0.5,
     "stopping_margin_m": 0.2,

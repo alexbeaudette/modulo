@@ -39,6 +39,47 @@ def test_person_empty_silence_and_recovery():
     assert decode(state, 101.1).display(200.1)[0] == "Person detected"
 
 
+@pytest.mark.parametrize('tracked', [False, True])
+@pytest.mark.parametrize('object_type', [0, 1, 2, 3, 4, 5, 7, 255])
+def test_nonperson_semantic_types_are_ignored(tracked, object_type):
+    state = sender.DetectionState('ground_aligned_3')
+    message = batch(people=((0., 0.),))
+    message.feature_objects[0].object.semantic.type = object_type
+    if tracked:
+        message.objects = [item.object for item in message.feature_objects]
+        del message.feature_objects
+    assert state.observe(message, 10.05, 100.)
+    result = state.snapshot('nonce', 100.1)
+    assert result['human_present'] is False
+    assert result['pedestrian_count'] == 0 and result['pedestrians'] == []
+
+
+@pytest.mark.parametrize('tracked', [False, True])
+def test_mixed_objects_forward_only_person_then_clear_when_only_other_types_remain(tracked):
+    state = sender.DetectionState('ground_aligned_3')
+
+    def mixed(stamp):
+        message = batch(stamp, ((1., 2.), (3., 4.), (5., 6.)))
+        for item, label in zip(message.feature_objects, (0, 6, 1)):
+            item.object.semantic.type = label
+        if tracked:
+            message.objects = [item.object for item in message.feature_objects]
+            del message.feature_objects
+        return message
+
+    message = mixed(10.)
+    assert state.observe(message, 10.05, 100.)
+    result = state.snapshot('nonce', 100.1)
+    assert result['human_present'] is True
+    assert result['pedestrian_count'] == 1 and result['pedestrians'] == [dict(x=3., y=4.)]
+    message = mixed(10.1)
+    objects = message.objects if tracked else [item.object for item in message.feature_objects]
+    objects[1].semantic.type = 0
+    assert state.observe(message, 10.15, 100.1)
+    result = state.snapshot('nonce', 100.2)
+    assert result['human_present'] is False and result['pedestrians'] == []
+
+
 def test_scope_is_explicit_and_roi_uses_the_configured_frame():
     state = sender.DetectionState("ground_aligned_3", (0., 0., 2., 3.))
     state.observe(batch(people=((10., 2.),)), 10.05, 100.)

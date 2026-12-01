@@ -676,7 +676,7 @@ def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
     panel.close()
 
 
-def test_live_pedestrian_controls_require_fresh_runtime_and_explicit_release(app):
+def test_live_pedestrian_controls_automatically_resume_with_legacy_release_support(app):
     from agilex_app.panel import Panel
 
     bridge = FakeBridge()
@@ -715,6 +715,73 @@ def test_live_pedestrian_controls_require_fresh_runtime_and_explicit_release(app
     assert not panel.pedestrian_release.isEnabled()
     assert "unavailable" in panel.pedestrian_runtime_detail.text()
     panel.close()
+    view.close()
+
+
+def test_pedestrian_collision_box_is_drawn_from_runtime_with_map_and_mode_checks(app):
+    bridge = FakeBridge()
+    bridge.pedestrian_decision = Latest()
+    view = MapView(bridge)
+    view._lanelet_name, view.trailer = 'lab', False
+    box = dict(xmin=-.4, ymin=-.6, xmax=.8, ymax=.6)
+    bridge.pedestrian_decision.set(dict(map_id='lab', trailer=False, retained_boxes=[box]))
+    assert view.pedestrian_collision_boxes() == (box,)
+    # Exercise the painter at two scales without requiring the separate HTTP
+    # presence client/alignment; the bounds come from the active supervisor.
+    view.resize(600, 400)
+    view.show()
+    app.processEvents()
+    for scale in (30., 100.):
+        view.scale = scale
+        image = view.grab().toImage()
+        edge = view.world_transform().map(QtCore.QPointF(box['xmin'], .3))
+        colors = [image.pixelColor(round(edge.x())+dx, round(edge.y())) for dx in (-1, 0, 1)]
+        assert any(c.red() > 150 and c.green() > 70 and c.blue() < 100 for c in colors)
+    bridge.pedestrian_decision.value['map_id'] = 'other'
+    assert not view.pedestrian_collision_boxes()
+    bridge.pedestrian_decision.value['map_id'] = 'lab'
+    view.trailer = True
+    assert not view.pedestrian_collision_boxes()
+    view.trailer = False
+    bridge.pedestrian_decision.at -= 1.
+    assert not view.pedestrian_collision_boxes()
+    bridge.pedestrian_decision.set(dict(map_id='lab', trailer=False, retained_boxes=[box]))
+    view.layers['People'] = False
+    assert not view.pedestrian_collision_boxes()
+    view.close()
+
+
+def test_person_circle_is_drawn_at_real_radius_without_square_corners(app):
+    bridge = FakeBridge()
+    bridge.pedestrian_decision = Latest()
+    view = MapView(bridge)
+    view._lanelet_name, view.trailer = 'lab', False
+    view._ways = [(np.array([[-5., -5.], [-5., 5.]]), 'line')]
+    circle = dict(x=0., y=0., radius_m=.2)
+    bridge.pedestrian_decision.set(dict(map_id='lab', trailer=False,
+        retained_circles=[circle], retained_boxes=[dict(xmin=-.2, ymin=-.2, xmax=.2, ymax=.2)]))
+    assert view.pedestrian_collision_circles() == (circle,)
+    assert not view.pedestrian_collision_boxes()
+    view.resize(600, 400)
+    view.show()
+    app.processEvents()
+    for scale in (30., 100.):
+        view.scale = scale
+        image = view.grab().toImage()
+        edge = view.world_transform().map(QtCore.QPointF(.2, 0.))
+        colors = [image.pixelColor(round(edge.x())+dx, round(edge.y())) for dx in (-1, 0, 1)]
+        assert any(c.red() > 150 and c.green() > 70 and c.blue() < 100 for c in colors)
+        corner = view.world_transform().map(QtCore.QPointF(.2, -.2))
+        color = image.pixelColor(round(corner.x()), round(corner.y()))
+        assert color.red() < 100  # no rectangular enclosure is painted
+    view.trailer = True
+    assert not view.pedestrian_collision_circles()
+    view.trailer = False
+    bridge.pedestrian_decision.value['map_id'] = 'other'
+    assert not view.pedestrian_collision_circles()
+    bridge.pedestrian_decision.value['map_id'] = 'lab'
+    bridge.pedestrian_decision.at -= 1.
+    assert not view.pedestrian_collision_circles()
     view.close()
 
 

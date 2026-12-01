@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip('rclpy', reason='the planner adapter requires the built ROS environment')
 
 from agilex_safety.planner import overlay_polygons
+from agilex_bringup.obstacle_layer import Circle
 from planner.lanelet2_map import LaneletYardMap
 from planner.v5_adapter import RobotV5Planner, V5RobotSettings, StartState, GoalPose
 
@@ -39,8 +40,11 @@ def write_map(path, obstacles):
 
 
 @pytest.mark.parametrize('backend', ['v5_planner', 'cpp_v5_planner'])
-def test_dynamic_overlay_produces_different_replay_valid_trailer_route(tmp_path, backend):
-    overlay = overlay_polygons(BOXES, .05)
+@pytest.mark.parametrize('shape', ['rectangle', 'circle'])
+def test_dynamic_overlay_detours_or_reports_bounded_circle_search_failure(tmp_path, backend, shape):
+    boxes = (tuple((b.xmin, b.ymin, b.xmax, b.ymax)
+                   for b in Circle(3.1, .55, .2).enclosing_strips()) if shape == 'circle' else BOXES)
+    overlay = overlay_polygons(boxes, .05)
     if backend == 'v5_planner':
         yard = LaneletYardMap((FREE,), (), ())
         settings = replace(V5RobotSettings(), total_seconds=8., direct_time_budget_s=6.,
@@ -49,6 +53,13 @@ def test_dynamic_overlay_produces_different_replay_valid_trailer_route(tmp_path,
         detour_planner = RobotV5Planner(replace(yard, obstacles=overlay), settings=settings)
         original = original_planner.plan(StartState(0., 0., 0.), GoalPose(7., 0., 0.))
         replacement = detour_planner.plan(StartState(0., 0., 0.), GoalPose(7., 0., 0.))
+        if shape == 'circle' and not replacement.success:
+            # Python V5 can exhaust its bounded search on this disk geometry.
+            # It must return no executable reference; runtime retains the hold.
+            assert original.success
+            assert 'time_limit_exceeded' in replacement.failure_reason
+            assert not replacement.states and not replacement.segments
+            return
         assert original.success and replacement.success, replacement.failure_reason
         assert detour_planner.verify_real_world(original.states)  # old route is blocked
         assert detour_planner.verify_real_world(replacement.states) == ''

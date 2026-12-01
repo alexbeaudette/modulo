@@ -306,6 +306,24 @@ class MapView(QtWidgets.QWidget):
         return alignment.apply(points)
 
     def _people(self, painter):
+        circles = self.pedestrian_collision_circles()
+        for circle in circles:
+            x, y, radius = circle['x'], circle['y'], circle['radius_m']
+            rect = self.world_transform().mapRect(QtCore.QRectF(x-radius, y-radius, 2*radius, 2*radius))
+            painter.setPen(pen(theme.WARN, 2.0))
+            painter.setBrush(theme.color(theme.WARN, 28))
+            painter.drawEllipse(rect)
+            painter.setPen(theme.color(theme.WARN))
+            painter.drawText(rect.topLeft()+QtCore.QPointF(0, -5), f"Person · {radius:.2f} m radius")
+        # Older supervisors can still report rectangular geometry.
+        for box in self.pedestrian_collision_boxes():
+            rect = self.world_transform().mapRect(QtCore.QRectF(
+                box['xmin'], box['ymin'], box['xmax']-box['xmin'], box['ymax']-box['ymin']))
+            painter.setPen(pen(theme.WARN, 2.0))
+            painter.setBrush(theme.color(theme.WARN, 28))
+            painter.drawRect(rect)
+            painter.setPen(theme.color(theme.WARN))
+            painter.drawText(rect.topLeft()+QtCore.QPointF(0, -5), "Person collision box")
         # Fixed pixel size keeps both the silhouette and its tag readable at any zoom.
         for x, y in self.pedestrian_points():
             position = self.world_transform().map(QtCore.QPointF(x, y))
@@ -313,7 +331,8 @@ class MapView(QtWidgets.QWidget):
             painter.translate(position)
             painter.setPen(pen(theme.WARN, 2.5))
             painter.setBrush(theme.color(theme.WINDOW))
-            painter.drawEllipse(QtCore.QPointF(0, 0), 13, 13)
+            if not circles:
+                painter.drawEllipse(QtCore.QPointF(0, 0), 13, 13)
             painter.setBrush(theme.color(theme.WARN))
             painter.drawEllipse(QtCore.QPointF(0, -6), 3, 3)
             for ax, ay, bx, by in ((0, -2, 0, 4), (-5, 1, 5, 1), (0, 4, -4, 9), (0, 4, 4, 9)):
@@ -325,6 +344,25 @@ class MapView(QtWidgets.QWidget):
             painter.setPen(theme.color(theme.TEXT))
             painter.drawText(tag, QtCore.Qt.AlignCenter, "Person")
             painter.restore()
+
+    def _pedestrian_collision_data(self):
+        """Applied geometry, only for this map and vehicle selection."""
+        latest = getattr(self.bridge, 'pedestrian_decision', None)
+        data = latest.value if latest is not None and latest.fresh(.3) else None
+        if (self.frame != 'map' or not self.layers['People'] or not data
+                or data.get('map_id') != self._lanelet_name
+                or data.get('trailer') != self.trailer):
+            return {}
+        return data
+
+    def pedestrian_collision_circles(self):
+        return tuple(self._pedestrian_collision_data().get('retained_circles', ()))
+
+    def pedestrian_collision_boxes(self):
+        data = self._pedestrian_collision_data()
+        if data.get('retained_circles'):
+            return ()
+        return tuple(data.get('retained_boxes', ()))
 
     def _map_layers(self, painter):
         overlays = getattr(self.bridge, 'pose_overlays_visible', True)

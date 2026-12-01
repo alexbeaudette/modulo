@@ -182,9 +182,9 @@ class Panel(QtWidgets.QScrollArea):
         self._header(layout)
         self._session(layout)
         self._sensors(layout)
+        self._goal(layout)
         self._presence(layout)
         self._vehicle(layout)
-        self._goal(layout)
         self._view(layout)
         self._hitch_calibration(layout)
         note = QtWidgets.QLabel("Software stop only: the robot's e-stop stays independent.")
@@ -659,7 +659,7 @@ class Panel(QtWidgets.QScrollArea):
         summary = QtWidgets.QLabel(f"Map: {bindings['map_id']}\nAlignment: {bindings['alignment_path']}\n"
                                   f"Sensor: {bindings['source_url']}\n"
                                   f"Session: {'Robot' if bindings['mode'] == 'robot' else 'Simulation'}\n"
-                                  "Review policy and cloud bounds below. Robot draft values are provisional "
+                                  "person_radius_m sets the final circle radius in metres. Robot draft values are provisional "
                                   "assumptions, not measurements; simulation examples are for Simulation. "
                                   "Alignment must be verified.")
         summary.setWordWrap(True)
@@ -754,7 +754,8 @@ class Panel(QtWidgets.QScrollArea):
             try:
                 settings = json.loads(Path(session.pedestrian_config).read_text())
                 config_detail = (f"Map: {settings['map_id']} · {settings['deployment']}\n"
-                                 f"Sensor: {settings['source_url']}\nAlignment: {settings['alignment_path']}")
+                                 f"Sensor: {settings['source_url']}\nAlignment: {settings['alignment_path']}\n"
+                                 f"Person circle radius: {settings['policy'].get('person_radius_m', .3):.2f} m")
                 assumptions = settings.get('assumptions')
                 if isinstance(assumptions, dict) and assumptions.get('status') == 'draft_unvalidated':
                     config_detail += "\nDraft assumptions · physical bounds unvalidated"

@@ -35,14 +35,33 @@ alignment bytes are checked. Repeated batches cannot refresh expiry. A source
 restart/reorder requires explicit source reset. Acquisition age and detection
 coverage remain unknown: `qualified_clear=false`.
 
-Fresh onboard `/perception/obstacle_points` are transformed at acquisition time.
-Associated points enlarge each conservative person box; sparse/stale clouds,
-TF failures and missing matches retain the fallback box. This is conservative
-association, not segmentation or verified clearance. Person motion uses an
-explicit isotropic bound; array indices are not track identities. Fresh scenes
+The ROS 1 node's object classification is available as `object.semantic.type`.
+The lab helper filters `/node3/lidar_euclidean/objects` to pedestrian type `6`
+before creating the HTTP `pedestrians` array; other types, including unknown,
+do not create pedestrian footprints, yields or detours. The HTTP payload carries
+only the filtered positions, not all source objects. Ordinary
+map/LiDAR collision avoidance and source/state watchdogs remain independent.
+
+Each classified person occupies a **circle of radius 0.30 m (0.60 m diameter)**
+centred on the reported map position. `policy.person_radius_m` is the final
+occupied radius. Existing profiles without that field use 0.30 m automatically.
+Legacy fallback, position-error, motion/age and cloud extent fields remain
+loadable but do not enlarge the person circle; cloud points are no longer
+subscribed to by this supervisor. Braking distance and vehicle tracking margin
+remain separate. Truck-only pedestrian checks use `path_clearance_m`, default
+0.05 m, around the swept vehicle body instead of the former 0.15 m margin.
+Linear translation is enclosed by the endpoint footprints without adding the
+waypoint spacing as extra side padding. Vehicle width and the person radius
+both count when deciding whether the route is occupied. The previous robot
+profile's minimum box was 1.80 m across; the current circle occupies about 9%
+of that box's area.
+
+Execution checks circle-to-swept-rectangle intersections, excluding the corners
+of a square enclosure. Replanning uses up to 16 thin enclosing strips per disk
+through the existing box protocol; the planner grid retains its normal cell
+rounding. The People layer draws the actual circle and its radius. Fresh scenes
 replace the dynamic layer, including empty scenes. Missing input retains the
-last layer and forces a hold. The separate clearance latch prevents disappearing
-detections from authorizing motion.
+last geometry and forces a hold. Array indices are not track identities.
 
 The supervisor resolves body dimensions from the active planner parameter file.
 Hunter defaults are a 0.65 m truck wheelbase, 1.10 m by 0.74 m truck body,
@@ -58,10 +77,13 @@ the current trailer pose; reference articulation supplies the continuing route.
 
 Both bodies have separate swept enclosures. Between samples these include
 truck translation, truck and trailer rotation, hitch/axle movement and tracking
-allowance. Forecasts cover forward and reverse, reaction plus complete braking,
-and changed arrival envelopes at reduced speed. The continuing route remains
-assessed at measured rest. Nearby geometric crossings cannot consume distant
-route progress.
+allowance. Sparse references are subdivided before enclosure to avoid oversized
+segment bounds. Forecasts cover forward and reverse, reaction plus complete
+braking, and reachable travel at reduced speed. Current person circles
+are checked against the continuing swept route, including at measured rest.
+There is no multi-second isotropic walking-radius expansion: a person whose
+circle does not intersect the route does not slow or hold the vehicle. Nearby
+geometric crossings cannot consume distant route progress.
 
 ## Controller and planner behavior
 
@@ -72,17 +94,25 @@ by magnitude. A hold freezes progress, gear/endpoint/presteer state and holds
 measured steering. Applied/measured input history remains consistent with the
 bounded command; optimizer reset does not discard the retained route.
 
+An occupied upcoming route reduces speed to at most `approach_fraction` of
+the route speed (0.5 in the supplied profiles). The distance-based braking
+envelope can impose a lower limit and requests a stop when necessary. A person
+crossing out of the corridor allows travel to continue; persistent occupancy
+keeps the vehicle stopped. Since this feed has no stable track identities or
+reliable velocities, persistence is the blockage criterion rather than a
+claim that an individual person's velocity has been measured.
+
 All protected planners suppress ordinary stall recovery, goal-miss recovery and
 segment handoff during yields. After measured rest and the configured delay,
 the supervisor issues a bounded detour generation. Trailer planners copy their
 static map and parking metadata, add a conservative dynamic overlay occupying
-every cell touched by the boxes, and plan from measured state to the unchanged
+every cell touched by the circular overlay's strips, and plan from measured state to the unchanged
 mission goal using their existing full-margin replay checks. Failure keeps the
 previous reference. No search runs against missing/stale supervisor permission.
 
 A successful result never authorizes motion. The supervisor waits for the
-replacement reference, checks it against current observations, and retains the
-clearance gate. An obstacle arriving during search, failed/timed-out search,
+replacement reference, checks it against current observations, and requires a
+fresh clear dwell at measured rest. An obstacle arriving during search, failed/timed-out search,
 source loss or unavailable state keeps the appropriate hold. Retry/cooldown and
 timeout bounds remain in the supervisor, independent of controller choice.
 
@@ -139,46 +169,49 @@ passed 71 tests, including file-picker selection and cancellation.
 
 ## Clearance and restart
 
-Every supervisor starts held. At fresh measured rest in an engaged, healthy
-session, the operator checks the **entire continuing route and surroundings**
-and selects **Confirm route clear / release hold**. The service records that
-assertion; it cannot bypass current route conflicts, pending planning, measured
-rest or the fresh clear dwell. With no route, the hold persists while the goal
-is retried. Empty unqualified detections alone never release a stop.
+Pedestrian mode requires no extra approval after Engage or after a yield.
+A healthy initial route can run directly. After a stop, the vehicle must reach
+measured rest and the continuing route must remain clear in fresh observations
+for `clear_hold_s`. A valid detour can resume automatically while the person
+remains outside the replacement corridor. Pending searches, missing routes,
+source/state loss and session inhibition retain the hold; a successful planner
+status alone cannot release it. The legacy `/safety/pedestrian/release` service
+remains compatible, but is not needed for normal operation and cannot bypass
+these checks. `operator_release_required` is always false.
 
-A new conflict, source/state loss, session inhibition or detour request revokes
-the assertion. Recovered source data, replacement planning success, new goals
-and supervisor replacement do not establish clearance. Repeat the explicit
-clearance step after the fault/blockage is resolved. Source reset acknowledges
-continuity only; the app permits it during an inhibited source-fault hold.
+Source reset still acknowledges a source restart/reorder; the app permits it
+during an inhibited source-fault hold. Fresh data and route checks then govern
+automatic recovery. Empty snapshots are treated as current scene observations,
+not certified free space; this automatic policy cannot resolve undetected or
+occluded people.
 Normal manual priority, chassis feedback stops, e-stop and explicit CAN
 re-engagement remain in force. The supervisor never engages the chassis.
 
 ### Robot draft assumptions
 
-The November 30 operator requested a 0.30 m fallback person radius, 1.0 m/s
-person motion bound, and estimated 0.10 m position uncertainty. These are saved
-as assumptions in the robot draft. The draft uses 0.5 m/s² braking, matching
+The current operator-requested person footprint is a final 0.30 m circle.
+The earlier 0.30 m fallback, 1.0 m/s motion bound and 0.10 m position-error
+estimate remain legacy profile fields and no longer grow this footprint.
+The draft uses 0.5 m/s² braking, matching
 the existing Truck MPC numerical acceleration limit; this is not a measurement
 of chassis braking. A reported roughly 0.05 m physical stop without measured
 initial speed/delay is insufficient to calculate a guaranteed braking bound.
 At 0.5 m/s, the draft braking term alone is 0.25 m. Existing 0.5 s reaction
 allowance, 0.5 s acquisition-age assumption, 0.20 m stopping margin and 0.15 m
-tracking allowance remain. The stopping calculation at 0.5 m/s is 0.70 m before
-additional body/person uncertainty and motion forecasts. Reaction allowance is
+tracking allowance remain. The stopping calculation at 0.5 m/s is 0.70 m.
+Reaction allowance is
 used in prediction; it does not cause the controller to wait before stopping.
 
 Tracking allowance covers departures of the actual truck/localization from the
 predicted route corridor. It remains relevant even when a person is positioned
-accurately. Onboard associated LiDAR points may enlarge the 0.30 m fallback;
-they never shrink it or qualify missing detections as clear. Position error and
-person motion during observation age are added separately.
+accurately. Onboard points and legacy uncertainty/age allowances do not enlarge
+the final configured circle.
 
 The supervisor's HTTP poll interval is now 0.05 s, matching the 20 Hz supervisor
 and controller cadence. HTTP response time, source detector rate and scheduling
 add latency. This changes polling responsiveness, not the assumed stopping
 allowance. Repeated batches still cannot extend expiry, and source/supervisor
-loss and manual release gates remain enforced.
+loss stops and fresh clear-dwell recovery remain enforced.
 
 The current helper emits `acquisition_age_s: null`. To measure true age, preserve
 the original LiDAR acquisition timestamp through detection/transport, synchronize
@@ -200,6 +233,25 @@ and physical chassis stopping. The checks retain earlier-obstacle slowdown,
 source/supervisor dropout, stopped hold, path preservation and explicit release.
 
 ## Validation and limits
+
+Compact-circle checks passed for exact geometry, planner strip enclosures,
+source classification, old profile defaults, GUI rendering, forward/reverse
+closed-loop stops and resumption, managed app launches, all seven controllers
+in both gears, and native circular-obstacle trailer detours. No hardware was
+operated. The Python V5 trailer detour fixture can exhaust its search budget
+with the circular overlay (observed at both 8 and 20 seconds); it returns no
+executable reference and the existing failed-search hold remains in effect.
+Truck Hybrid A* and the native C++ V5 checks passed.
+
+The route-scoped automatic-recovery revision passed 273 checks on ROS Humble:
+policy/geometry, forward/reverse simulated follower slowing and stops, bounded
+replans and automatic clear-detour recovery, HTTP source handling, launch and
+watchdog contracts, GUI collision-box rendering at two zoom levels, managed app
+sessions, and all seven controllers in both gears through the applied simulator
+command. Runs used an isolated ROS domain, localhost HTTP and the repository's
+single-thread numerical settings; no hardware drivers were started. Existing
+NumPy/SciPy and OSQP warnings remain. These checks do not measure hardware
+braking or validate sensor coverage.
 
 November 30, 2026, Linux/ROS Lyrical software validation:
 
@@ -241,12 +293,13 @@ replacement search and latest-occupancy validation are separate phases.
 The Hunter integration retains these contracts with its own geometry and
 controllers. Both trailer planners recheck the full candidate against a new
 occupancy snapshot and reject a changed measured start before publication.
-The supervisor separately assesses the published route and keeps its release
-latch. Unlike the reference's complete simulated ground truth, the live HTTP
-feed cannot establish clearance, so operator assertion remains necessary.
+The supervisor separately assesses the published route and requires fresh
+observations and a clear dwell at measured rest. The live HTTP feed lacks the
+reference's complete simulated ground truth and cannot certify clearance.
 
 Software simulator checks do not validate physical braking, sensor coverage,
 occlusion, acquisition latency, hitch calibration or hardware behavior. No
 physical operation was performed or authorized by this change. The source still
-cannot certify clearance. Previously recorded truck-only automatic-clearance
-results do not establish compliance with the current explicit-clearance policy.
+cannot certify clearance. Historical validation counts above describe earlier
+revisions, including the superseded manual-release policy; rerun the updated
+automatic-recovery tests for this revision.

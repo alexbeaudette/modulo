@@ -36,6 +36,22 @@ def parse_pedestrian_decision(raw):
             raise ValueError(f"Invalid pedestrian {name}")
     if "trailer" in data and type(data["trailer"]) is not bool:
         raise ValueError("Invalid pedestrian vehicle mode")
+    boxes = data.get("retained_boxes", [])
+    if not isinstance(boxes, list):
+        raise ValueError("Invalid pedestrian collision boxes")
+    for box in boxes:
+        if (not isinstance(box, dict) or any(type(box.get(key)) not in (int, float)
+                or not math.isfinite(box[key]) for key in ("xmin", "ymin", "xmax", "ymax"))
+                or box["xmin"] >= box["xmax"] or box["ymin"] >= box["ymax"]):
+            raise ValueError("Invalid pedestrian collision box")
+    circles = data.get('retained_circles', [])
+    if not isinstance(circles, list):
+        raise ValueError('Invalid pedestrian circles')
+    for circle in circles:
+        if (not isinstance(circle, dict) or any(type(circle.get(key)) not in (int, float)
+                or not math.isfinite(circle[key]) for key in ('x', 'y', 'radius_m'))
+                or circle['radius_m'] <= 0):
+            raise ValueError('Invalid pedestrian circle')
     return data
 
 

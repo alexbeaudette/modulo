@@ -11,10 +11,12 @@
     "braking": "0.5 m/s^2 matches the existing Truck MPC limit; not measured chassis braking. Operator estimates roughly 0.05 m stopping distance, without a recorded initial speed or timing.",
     "timing": "Reaction and acquisition-age bounds are provisional 0.5 s assumptions. The feed does not report acquisition age. Reaction allowance does not add a wait before commanding a stop.",
     "position": "0.10 m is the operator's estimate of combined person-position error, not a physical calibration result. Alignment verification remains required.",
-    "tracking": "0.15 m retains the existing illustrative allowance for localization and departures from the predicted truck route; it is not a measured tracking-error bound.",
-    "person": "Operator-selected minimum radius 0.30 m and motion bound 1.0 m/s. Associated onboard LiDAR points can enlarge the fallback extent; uncertainty and observation age enlarge it separately."
+    "tracking": "Operator-requested truck-only pedestrian clearance is 0.05 m around the swept body. The legacy 0.15 m tracking margin remains for route projection and attached operation.",
+    "person": "Operator-requested compact circular footprint: final radius 0.30 m. Cloud extent, position uncertainty and observation-age motion are not added to this radius. Legacy extent/motion settings remain recorded for compatibility."
   },
   "policy": {
+    "person_radius_m": 0.3,
+    "path_clearance_m": 0.05,
     "max_deceleration_mps2": 0.5,
     "reaction_time_s": 0.5,
     "stopping_margin_m": 0.2,

@@ -13,7 +13,6 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool, String
-from std_srvs.srv import Trigger
 from agilex_msgs.msg import Control
 from agilex_bringup.pedestrian_node import create_node_class
 from agilex_sim.sim_node import SimNode
@@ -79,7 +78,6 @@ def test_all_controller_holds_reach_applied_sim_target(tmp_path, selection, dire
             commands = []
             harness.create_subscription(Control, '/control/command/control_cmd',
                 lambda msg: commands.append(msg.longitudinal.velocity), 10)
-            release = harness.create_client(Trigger, '/safety/pedestrian/release')
 
             def spin_until(predicate, timeout=8.):
                 deadline = time.monotonic()+timeout
@@ -92,13 +90,9 @@ def test_all_controller_holds_reach_applied_sim_target(tmp_path, selection, dire
                 while time.monotonic() < deadline:
                     executor.spin_once(timeout_sec=.005)
 
-            def clear_at_rest():
+            def wait_for_clear_route():
                 spin_until(lambda: supervisor.last_report is not None and supervisor.last_report['source_fresh']
-                           and not supervisor.latest_boxes and abs(sim.model.state.velocity) <= .02)
-                spin_until(release.service_is_ready)
-                future = release.call_async(Trigger.Request())
-                spin_until(future.done)
-                assert future.result().success, future.result().message
+                           and not supervisor.last_report['stop_requested'])
 
             rows = [ReferencePoint(direction*x, 0., 0., direction*x-3.03, 0., 0.,
                                    direction*.3 if x < 4. else 0.) for x in np.linspace(0., 4., 81)]
@@ -106,9 +100,7 @@ def test_all_controller_holds_reach_applied_sim_target(tmp_path, selection, dire
             truck_pub.publish(truck)
             trailer_pub.publish(trailer_path)
             spin_until(lambda: bool(supervisor.runtime.route) and supervisor.last_report is not None)
-            spin_for(.4)
-            assert commands and commands[-1] == 0. and sim.model._speed_target == 0.
-            clear_at_rest()
+            wait_for_clear_route()
             spin_until(lambda: direction*sim.model.state.velocity > .04)
             # The person touches only the trailer when attached.
             x = sim.model.state.x-3.03 if trailer else sim.model.state.x
@@ -127,23 +119,20 @@ def test_all_controller_holds_reach_applied_sim_target(tmp_path, selection, dire
                 controller._on_timer()
                 assert (follower.index, follower.station) == progress
                 controller._odometry_s = odometry_stamp
-            update(people=[])
-            spin_for(.65)
-            assert supervisor.last_report['operator_release_required']
+            spin_for(.3)
+            assert not supervisor.last_report['operator_release_required']
             assert commands[-1] == 0. and sim.model._speed_target == 0.
             after = (follower.index, follower.station) if follower else controller._search_start_idx
             assert after == progress
-            clear_at_rest()
+            update(people=[])
+            wait_for_clear_route()
             spin_until(lambda: direction*sim.model.state.velocity > .04)
-            # Source dropout and recovery cannot authorize automatic movement.
+            # Source dropout stops; recovery requires fresh route checks and dwell.
             update(connected=False)
             spin_until(lambda: not supervisor.last_report['source_fresh'] and sim.model._speed_target == 0.
                        and abs(sim.model.state.velocity) <= .02)
             update(connected=True)
-            spin_until(lambda: supervisor.last_report['source_fresh'])
-            spin_for(.4)
-            assert commands[-1] == 0. and sim.model._speed_target == 0.
-            clear_at_rest()
+            wait_for_clear_route()
             spin_until(lambda: direction*sim.model.state.velocity > .04)
             # Loss of the actual supervisor reaches the applied actuator target.
             supervisor.source.close()

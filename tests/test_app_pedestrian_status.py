@@ -31,6 +31,20 @@ def test_malformed_runtime_status_is_rejected(overrides):
         parse_pedestrian_decision(json.dumps(decision(**overrides)))
 
 
+@pytest.mark.parametrize('boxes', [None, {}, [dict(xmin=0., ymin=0., xmax=0., ymax=1.)],
+    [dict(xmin=0., ymin=0., xmax=float('nan'), ymax=1.)], [dict(xmin=True, ymin=0., xmax=1., ymax=1.)], [{}]])
+def test_malformed_collision_boxes_are_rejected(boxes):
+    with pytest.raises(ValueError):
+        parse_pedestrian_decision(json.dumps(decision(retained_boxes=boxes)))
+
+
+@pytest.mark.parametrize('circles', [None, {}, [{}], [dict(x=0., y=0., radius_m=0.)],
+    [dict(x=float('nan'), y=0., radius_m=.2)], [dict(x=0., y=True, radius_m=.2)]])
+def test_malformed_person_circles_are_rejected(circles):
+    with pytest.raises(ValueError):
+        parse_pedestrian_decision(json.dumps(decision(retained_circles=circles)))
+
+
 def bridge():
     b = object.__new__(RosBridge)
     b.pedestrian_decision, b.pedestrian_reply = Latest(), None

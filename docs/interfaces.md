@@ -183,10 +183,19 @@ generation increases request one stopped same-goal detour. String JSON
 neither event authorizes motion. `/safety/pedestrian/observations` and latched
 `/safety/pedestrian/configuration` retain source/geometry/configuration evidence.
 `/safety/pedestrian/release` and `/safety/pedestrian/reset_source` are Trigger
-services. The former records explicit operator clearance at fresh measured rest without
-bypassing continuing-route checks or the clear dwell. Empty detections cannot
-automatically release a hold.
-The latter resets source continuity while fresh-data recovery retains the hold. See
+services. The former is a legacy observation refresh at fresh measured rest;
+normal recovery automatically checks the continuing route and clear dwell.
+`operator_release_required` is false. Decision `retained_circles` contains map
+`{x, y, radius_m}` disks checked by execution and drawn by the People layer.
+The final radius defaults to 0.30 m, including for older saved profiles.
+Truck-only pedestrian checks add 0.05 m of path clearance around the vehicle
+body; the person circle and vehicle width are included separately.
+`retained_boxes` remains a compatibility enclosure and is not drawn when circles
+are present. Planner packets use thin enclosing strips to rasterize the disks
+through the existing box protocol. Observation JSON also includes `circles`;
+configuration evidence records the resolved `pedestrian_geometry`.
+The latter resets source continuity; fresh data and a clear-route dwell are
+required before automatic recovery. See
 [setup and constraints](PEDESTRIAN_RUNTIME.md).
 
 The controller-independent `agilex_safety` guard is used by all seven supported

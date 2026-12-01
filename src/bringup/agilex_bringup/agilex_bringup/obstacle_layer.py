@@ -36,6 +36,8 @@ class Bounds:
                 and self.xmax >= other.xmax and self.ymax >= other.ymax)
 
     def intersects(self, other):
+        if isinstance(other, Circle):
+            return other.intersects(self)
         return not (self.xmax < other.xmin or other.xmax < self.xmin
                     or self.ymax < other.ymin or other.ymax < self.ymin)
 
@@ -51,6 +53,46 @@ class Bounds:
     def union(self, other):
         return Bounds(min(self.xmin, other.xmin), min(self.ymin, other.ymin),
                       max(self.xmax, other.xmax), max(self.ymax, other.ymax))
+
+
+@dataclass(frozen=True)
+class Circle:
+    """Map-frame disk; rectangle intersection excludes its bounding-box corners."""
+
+    x: float
+    y: float
+    radius_m: float
+
+    def __post_init__(self):
+        finite('circle x', self.x)
+        finite('circle y', self.y)
+        finite('circle radius', self.radius_m, minimum=0)
+        if self.radius_m == 0:
+            raise ValueError('circle radius must be positive')
+
+    @property
+    def bounds(self):
+        r = self.radius_m
+        return Bounds(self.x-r, self.y-r, self.x+r, self.y+r)
+
+    def intersects(self, bounds):
+        dx = self.x-max(bounds.xmin, min(self.x, bounds.xmax))
+        dy = self.y-max(bounds.ymin, min(self.y, bounds.ymax))
+        return dx*dx+dy*dy <= self.radius_m*self.radius_m+1e-12
+
+    def enclosing_strips(self, count=16):
+        """Tight outer approximation for existing rectangular planner packets.
+
+        Each strip encloses its portion of the disk. All planners can rasterize
+        the circular occupancy without filling the corners of one large box.
+        """
+        r = self.radius_m
+        for index in range(count):
+            low = -r+2*r*index/count
+            high = -r+2*r*(index+1)/count
+            nearest = max(low, min(0., high))
+            half_width = (max(0., r*r-nearest*nearest))**.5
+            yield Bounds(self.x-half_width, self.y+low, self.x+half_width, self.y+high)
 
 
 @dataclass(frozen=True)
