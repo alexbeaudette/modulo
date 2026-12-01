@@ -85,8 +85,6 @@ def create_node_class():
             self.inhibit = True
             self.inhibit_at = -math.inf
             self.last_report = None
-            self.segment_index = None
-            self.segment_count = None
             self.tf = Buffer()
             self.listener = TransformListener(self.tf, self)
             from rclpy.duration import Duration
@@ -123,13 +121,11 @@ def create_node_class():
         def on_inhibit(self, msg):
             self.inhibit, self.inhibit_at = msg.data, time.monotonic()
             if msg.data:
-                self.runtime.authorized = False
+                self.runtime.invalidate()
 
         def on_goal(self, msg):
             self.runtime.new_goal()
             self.runtime.set_route(())
-            self.segment_index = None
-            self.segment_count = None
 
         def on_odom(self, msg):
             now = time.monotonic()
@@ -142,10 +138,10 @@ def create_node_class():
             if (msg.header.frame_id != 'map' or msg.child_frame_id != 'base_link'
                     or not all(math.isfinite(v) for v in values) or not 0 <= age <= .5):
                 self.odom_at = -math.inf
-                self.runtime.authorized = False
+                self.runtime.invalidate()
                 return
             if self.odom is not None and math.hypot(values[0]-self.odom[0], values[1]-self.odom[1]) > 1.:
-                self.runtime.authorized = False
+                self.runtime.invalidate()
             self.odom, self.odom_at = values, now
 
         def on_route(self, msg):
@@ -153,11 +149,7 @@ def create_node_class():
                 if msg.header.frame_id != 'map':
                     raise ValueError('route frame must be map')
                 route = tuple(RoutePoint(p.x, p.y, p.yaw, p.velocity, int(p.direction)) for p in msg.points)
-                handoff = (self.segment_index is not None and msg.segment_index == self.segment_index+1
-                           and msg.segment_count == self.segment_count)
-                self.runtime.set_route(route, reset_authorization=not handoff)
-                self.segment_index = msg.segment_index
-                self.segment_count = msg.segment_count
+                self.runtime.set_route(route)
             except (ValueError, TypeError, OverflowError):
                 self.runtime.set_route(())
 
@@ -167,7 +159,7 @@ def create_node_class():
                 if result['schema'] == 'agilex.pedestrian_planner.v1':
                     self.runtime.planner_result(result['generation'], result['state'])
             except (ValueError, KeyError, TypeError):
-                self.runtime.authorized = False
+                self.runtime.invalidate()
 
         def on_cloud(self, msg):
             # Exact acquisition-time TF; latest-pose transforms would misregister
@@ -227,9 +219,9 @@ def create_node_class():
             return response
 
         def reset_source(self, request, response):
-            self.runtime.authorized = False
+            self.runtime.invalidate()
             self.source.reset()
-            response.success, response.message = True, 'source continuity reset; hold retained; wait for fresh data then confirm route clear'
+            response.success, response.message = True, 'source continuity reset; wait for fresh data and automatic clear-route checks'
             return response
 
         def tick(self):
@@ -239,8 +231,8 @@ def create_node_class():
                 pose = self.odom[:3] if self.odom else (0., 0., 0.)
                 speed = self.odom[3] if self.odom else 0.
                 # A terminal-only launch has no session inhibit publisher. In that
-                # mode command ownership still remains in MPC/CAN, but clearance
-                # release deliberately requires the normal session owner.
+                # mode command ownership still remains in MPC/CAN; execution
+                # permission requires the normal session owner.
                 enabled = not self.inhibit and now-self.inhibit_at <= .3
                 report, overlay = self.runtime.step(now, pose, speed, fresh=fresh, boxes=boxes, enabled=enabled)
                 if not fresh:
@@ -256,10 +248,10 @@ def create_node_class():
                         self.cloud_stamp_s if math.isfinite(self.cloud_stamp_s) else None),
                     boxes=[asdict(b) for b in boxes]), allow_nan=False)))
             except Exception as error:
-                self.runtime.authorized = False
+                self.runtime.invalidate()
                 report = dict(schema='agilex.pedestrian_decision.v1', state='HOLD', speed_limit_mps=0.,
                               stop_requested=True, reason='supervisor_error:'+str(error), enabled=True,
-                              source_fresh=False, operator_release_required=True)
+                              source_fresh=False, operator_release_required=False)
                 # Do not replace the live layer with an empty one on failure.
                 # Invalidating its heartbeat immediately retains the planner hold.
                 overlay = [0.]

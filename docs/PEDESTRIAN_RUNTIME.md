@@ -37,9 +37,11 @@ segmentation or tracking claim. The cloud does not prove that a missing person
 has cleared the route. Person motion is represented by a configured isotropic
 bound, not an invented measured velocity or array-index identity.
 
-`pedestrian_runtime.py` retains unresolved occupied enclosures, growing them with
-elapsed time and the explicit motion bound. It reuses `YieldSupervisor`'s speed
-envelope and measured-stop/clear dwell. It compares nominal and reduced-speed
+`pedestrian_runtime.py` replaces its dynamic obstacle layer with each fresh
+snapshot, including an empty one. It does not accumulate or indefinitely expand
+past detections. Unavailable observations retain the last layer and force a
+stop. It reuses `YieldSupervisor`'s speed envelope and measured-stop/clear dwell.
+It compares nominal and reduced-speed
 reachable corridors, including reaction and complete braking time. The Python
 rectangle enclosure is equivalent to the active native planner's rear-axle
 rectangle (same front/rear/width); it does not propagate another vehicle model.
@@ -61,7 +63,7 @@ plans from measured state to the unchanged mission goal. Detours require the
 full configured collision margin and dense replay. Failure retains the old
 reference/hold. The supervisor bounds retries/cooldown and times out missing
 results. Source loss immediately invalidates planner permission. A successful
-planning result never releases the vehicle. Fresh observations assess every
+planning result alone never releases the vehicle. Fresh observations assess every
 replacement, including new obstacles introduced while search was running.
 
 ## Configure the experiment
@@ -206,27 +208,39 @@ source/supervisor dropout, stopped hold, path preservation and explicit release.
 
 ## Clearance and restart
 
-The current source always reports `qualified_clear=false`. An empty list,
-disappearing marker, source reconnect, accepted detour or fresh heartbeat cannot
-authorize restarting. At the initial held route and after each stop, check the
-route physically, then use **Confirm route clear / release hold** in the app.
-It calls `/safety/pedestrian/release` (Trigger). Release requires fresh source,
-fresh measured rest, no pending search, and an engaged managed session.
-Current detections remain occupied; only unresolved historical boxes
-are discarded by this explicit assertion. Route/forecast checks and the clear
-dwell must still pass. A legitimate next gear segment preserves clearance;
-new goals and replacement routes require release again.
+A fresh empty scene permits normal route execution without a manual pedestrian
+release. Detected people slow or stop the truck when their current enlarged
+footprints or motion forecasts conflict with its continuing swept route. People
+outside those envelopes do not inhibit motion merely because they are detected.
+Position, observation-age, tracking and braking margins still apply.
 
-If initial planning failed and no route exists, **Confirm clear before retrying
-goal** clears historical detections after the operator's route check, while
-keeping execution held. Resend the goal to retry planning, then check and release
-the resulting route separately. Planning failures remain visible during a
-pedestrian hold. A persistent start collision after clearance also needs the
-static map, measured pose/alignment and current detections checked.
+After a stop, the truck commits to measured rest, then resumes automatically
+only after fresh observations show no continuing-route conflict for
+`clear_hold_s`. A returning conflict, unavailable data or session inhibition
+interrupts clearance. New goals, gear legs and replacement paths undergo the
+same collision checks without requiring an operator-clear assertion. Pending
+detour searches retain the hold until a result or timeout. Missing or stale
+source data, odometry, session permission or supervisor heartbeat still stops
+execution. The supervisor does not engage the chassis itself.
 
-Use **Reset pedestrian source** after a source restart/reorder. This resets
-source continuity only; it does not erase obstacles, release the hold, engage
-the chassis or resume motion. Wait for fresh data and check/release separately.
+The source still reports `qualified_clear=false`: the lab protocol does not
+certify acquisition health or detection coverage. Automatic recovery uses
+current detections and a clear dwell under the configured experiment assumptions;
+it is not a physical collision-freedom claim. This policy replaces the former
+per-route manual clearance and indefinitely growing historical occupancy.
+
+If initial planning failed and no route exists, fresh observations automatically
+clear obsolete dynamic occupancy. Resend the goal to retry planning. Planning
+failures remain visible, and a persistent start collision still needs the static
+map, measured pose/alignment and current detections checked.
+
+Use **Reset pedestrian source** after a source restart/reorder. It resets source
+continuity; motion remains held until fresh observations, measured rest and the
+clear dwell pass. `/safety/pedestrian/release` remains a compatibility service
+for refreshing observations at fresh measured rest in an engaged session. It
+cannot override current obstacles, pending planning or the clear dwell, and is
+not required for normal driving. The app hides the manual-release button when
+the supervisor does not request it.
 
 ## Recorded evidence and checks
 
@@ -257,7 +271,19 @@ cannot validate ROS type generation, DDS/QoS communication, launch behavior or
 the C++ ROS node. Hardware stopping distances, calibration, communication and
 occlusion/detection coverage remain physical experiment prerequisites.
 
-Validation on 30 November 2026 on Linux/ROS Humble: **341 passed, no skips** in
+Automatic-clearance validation on 30 November 2026 on Linux/ROS Lyrical: the
+affected planner, interfaces, MPC, bringup, app and simulator rebuilt successfully.
+All seven localhost HTTP/ROS chain tests passed, including the normal managed
+app launch in both gears with protection on and off, collision holds, automatic
+clearance, source dropout/recovery and supervisor replacement. The native CTest
+gate passed. Offline runtime/configuration/yield and GUI status tests passed,
+as did the launch/controller/obstacle guards. The broader GUI suite's four
+mouse/Enter save-button tests could not run because `PySide6.QtTest` is absent;
+one unrelated GUI test skipped for an optional dependency. Physical hardware
+stopping and detection coverage were not tested by these simulator checks.
+
+Historical validation before automatic clearance on 30 November 2026 on
+Linux/ROS Humble: **341 passed, no skips** in
 82.73 s, plus the native CTest gate passed. The affected interfaces, app,
 bringup, native truck planner, Truck MPC and simulator built successfully.
 The combined scope includes source/runtime/configuration/launch checks, Qt

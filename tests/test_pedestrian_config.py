@@ -141,6 +141,17 @@ def bare_node(files, node_class):
     return node
 
 
+def test_fresh_empty_source_tick_allows_route_without_manual_clearance(files, node_class, monkeypatch):
+    monkeypatch.setattr("agilex_bringup.pedestrian_node.time.monotonic", lambda: 100.)
+    node = bare_node(files, node_class)
+    node.source = NS(snapshot=lambda now: PedestrianSnapshot(available=True, xy=()))
+    node.tick()
+    report = json.loads(node.published["decision"][-1].data)
+    assert report['source_fresh'] and not report['stop_requested']
+    assert report['speed_limit_mps'] == .3 and not report['operator_release_required']
+    assert node.published['planner'][-1].data[1] == 0.
+
+
 def test_missing_source_tick_holds_and_immediately_invalidates_planner(files, node_class, monkeypatch):
     monkeypatch.setattr("agilex_bringup.pedestrian_node.time.monotonic", lambda: 100.)
     node = bare_node(files, node_class)
@@ -148,7 +159,7 @@ def test_missing_source_tick_holds_and_immediately_invalidates_planner(files, no
     node.tick()
     report = json.loads(node.published["decision"][-1].data)
     assert report["stop_requested"] and report["speed_limit_mps"] == 0.
-    assert not report["source_fresh"] and not node.runtime.authorized
+    assert not report["source_fresh"] and not report['operator_release_required']
     assert node.published["planner"][-1].data == [0.]
 
 

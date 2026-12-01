@@ -771,6 +771,7 @@ class Panel(QtWidgets.QScrollArea):
                                         "Confirm route clear / release hold")
         self.pedestrian_release.setEnabled(bool(enabled and data["stop_requested"]
                                                and data["operator_release_required"]))
+        self.pedestrian_release.setVisible(bool(enabled and data["operator_release_required"]))
         self.pedestrian_reset.setEnabled(bool(enabled and not data["source_fresh"]))
         if enabled:
             label = f"Pedestrian control: {data['state']} · limit {data['speed_limit_mps']:.2f} m/s"
@@ -780,6 +781,8 @@ class Panel(QtWidgets.QScrollArea):
             if data["operator_release_required"]:
                 detail += (" · Check the route, confirm clear, then resend the goal." if waiting_for_route else
                            " · Check the route and confirm clear to resume.")
+            elif data["state"] == "CLEARING":
+                detail += " · Resuming automatically after the route stays clear."
             tone = "warn" if data["stop_requested"] or not data["source_fresh"] else "good"
         else:
             label = "Protection requested · waiting for Engage" if configured else "Pedestrian protection OFF · display only"

@@ -704,6 +704,12 @@ def test_live_pedestrian_controls_require_fresh_runtime_and_explicit_release(app
     panel._show_presence()
     assert 'retrying goal' in panel.pedestrian_release.text()
     assert 'resend the goal' in panel.pedestrian_runtime_detail.text()
+    bridge.pedestrian_decision.value.update(reason='confirming_clear_route', state='CLEARING',
+                                            operator_release_required=False)
+    panel._show_presence()
+    assert panel.pedestrian_release.isHidden()
+    assert not panel.pedestrian_release.isEnabled()
+    assert 'Resuming automatically' in panel.pedestrian_runtime_detail.text()
     bridge.pedestrian_decision.at -= 1.
     panel._show_presence()
     assert not panel.pedestrian_release.isEnabled()

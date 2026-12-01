@@ -303,7 +303,7 @@ private:
         if (!have_goal_) {
           pedestrianHold("waiting for a goal");
         } else if (!plan_failure_.empty() && traj_.empty()) {
-          pedestrianHold("no reference; confirm route clear, then resend the goal to retry");
+          pedestrianHold("no reference; waiting for clear observations; resend the goal to retry");
         } else {
           pedestrianHold(traj_.empty() ? "no current reference" : "retaining goal and current reference");
         }

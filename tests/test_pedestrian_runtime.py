@@ -46,10 +46,6 @@ def apply(policy, now, speed=0., pose=(0., 0., 0.), boxes=(), fresh=True, enable
     return policy.step(now, pose, speed, fresh=fresh, boxes=boxes, enabled=enabled)[0]
 
 
-def authorize(policy):
-    assert policy.release(fresh=True, measured_speed=0., current_boxes=())[0]
-
-
 @pytest.mark.parametrize("yaw,expected", [
     (0., (9.7, 19.5, 11.7, 20.5)),
     (math.pi/2, (9.5, 19.7, 10.5, 21.7)),
@@ -62,29 +58,46 @@ def test_rear_axle_body_enclosure_matches_active_rectangle(yaw, expected):
     assert (actual.xmin, actual.ymin, actual.xmax, actual.ymax) == pytest.approx(expected)
 
 
-def test_empty_and_missing_frames_keep_expanding_unresolved_occupancy_until_release():
+@pytest.mark.parametrize('direction', [1, -1])
+def test_fresh_empty_scene_and_new_routes_need_no_operator_release(direction):
+    policy = runtime()
+    policy.set_route(route(direction))
+    for now in (0., 1., 30.):
+        report = apply(policy, now)
+        assert not report['stop_requested'] and report['speed_limit_mps'] == .3
+        assert not report['operator_release_required']
+    policy.new_goal()
+    policy.set_route(route(-direction))
+    assert not apply(policy, 30.1)['stop_requested']
+
+
+def test_current_off_path_detection_never_accumulates_into_a_ghost_obstacle():
+    policy = runtime(person_speed_bound_mps=1.)
+    box = Bounds(1., 3., 1.2, 3.2)
+    for now in (0., 1., 10., 60.):
+        report, overlay = policy.step(now, (0., 0., 0.), .3, fresh=True, boxes=(box,))
+        assert not report['stop_requested'] and report['speed_limit_mps'] == .3
+        assert report['obstacle_distance_m'] is None and not report['nominal_conflict']
+        assert policy.retained == (box,)
+        assert overlay[1] == 0. and len(overlay) == 7
+
+
+def test_empty_snapshot_clears_obstacles_but_missing_data_holds_until_recovery_dwell():
     policy = runtime(person_speed_bound_mps=.2)
-    authorize(policy)
     original = Bounds(8., 8., 9., 9.)
     apply(policy, 0., boxes=(original,))
-    apply(policy, 2., boxes=())
-    assert policy.retained == (original.expanded(.4),)
+    apply(policy, 2., boxes=(), fresh=False)
+    assert policy.retained == (original,)
     assert not apply(policy, 3., fresh=False)["source_fresh"]
-    expected = original.expanded(.6)
-    assert (policy.retained[0].xmin, policy.retained[0].ymin,
-            policy.retained[0].xmax, policy.retained[0].ymax) == pytest.approx(
-                (expected.xmin, expected.ymin, expected.xmax, expected.ymax))
     assert apply(policy, 4., fresh=True)["stop_requested"]
-    assert not policy.authorized
-    authorize(policy)
     assert policy.retained == ()
     assert apply(policy, 4.1)["stop_requested"]  # independent clear dwell
     assert not apply(policy, 4.31)["stop_requested"]
 
 
-def test_initial_manual_release_requires_fresh_measured_rest_and_keeps_current_boxes():
+def test_legacy_release_requires_fresh_measured_rest_and_cannot_override_current_obstacles():
     policy = runtime()
-    assert apply(policy, 0.)["stop_requested"]
+    assert not apply(policy, 0.)["stop_requested"]
     assert not policy.release(fresh=False, measured_speed=0., current_boxes=())[0]
     assert not policy.release(fresh=True, measured_speed=.03, current_boxes=())[0]
     with pytest.raises(ValueError):
@@ -92,10 +105,10 @@ def test_initial_manual_release_requires_fresh_measured_rest_and_keeps_current_b
     box = Bounds(.3, -.2, .7, .2)
     assert policy.release(fresh=True, measured_speed=0., current_boxes=(box,))[0]
     assert apply(policy, .1, boxes=(box,))["stop_requested"]
-    assert policy.retained == (box,) and not policy.authorized
+    assert policy.retained == (box,)
 
 
-def test_clearance_without_route_clears_only_history_and_keeps_execution_held():
+def test_missing_route_stays_held_and_retry_recovers_automatically():
     policy = runtime()
     historical = Bounds(.3, -.2, .7, .2)
     apply(policy, 0., boxes=(historical,))
@@ -103,24 +116,18 @@ def test_clearance_without_route_clears_only_history_and_keeps_execution_held():
     assert apply(policy, .1)["reason"] == 'waiting_for_route'
     assert not policy.release(fresh=False, measured_speed=0., current_boxes=())[0]
     assert not policy.release(fresh=True, measured_speed=.03, current_boxes=())[0]
-    assert policy.retained == (historical,)
-    current = Bounds(2., 2., 3., 3.)
-    accepted, message = policy.release(fresh=True, measured_speed=0., current_boxes=(current,))
-    assert accepted and 'resend the goal' in message
-    assert policy.retained == (current,) and not policy.authorized
+    assert policy.retained == ()
     report, overlay = policy.step(.2, (0., 0., 0.), 0., fresh=True, boxes=())
-    assert report['stop_requested'] and report['operator_release_required']
+    assert report['stop_requested'] and not report['operator_release_required']
     assert report['speed_limit_mps'] == 0. and overlay[1] == 1.
     policy.set_route(route())
-    assert apply(policy, .3)['stop_requested']  # a successful retry needs its own release
-    authorize(policy)
+    assert apply(policy, .3)['stop_requested']  # measured-stop clear dwell
     assert apply(policy, .4)['stop_requested']
     assert not apply(policy, .61)['stop_requested']
 
 
-def test_replan_persistence_begins_after_stop_and_no_result_releases_motion():
+def test_replan_persistence_begins_after_stop_and_result_cannot_override_obstacle():
     policy = runtime()
-    authorize(policy)
     box = Bounds(.5, -.2, .8, .2)
     for t in (0., .5, 1.):
         apply(policy, t, speed=.2, boxes=(box,))
@@ -135,14 +142,13 @@ def test_replan_persistence_begins_after_stop_and_no_result_releases_motion():
     assert policy.pending_since is not None
     policy.planner_result(generation, 'failed')
     assert policy.pending_since is None and policy.replan_state == 'failed'
-    assert apply(policy, 2., boxes=())["stop_requested"]
-    assert policy.retained and not policy.authorized
+    assert apply(policy, 2., boxes=(box,))["stop_requested"]
+    assert policy.retained
     assert apply(policy, 10., boxes=(box,))["replan_attempts"] == 1
 
 
-def test_late_success_after_timeout_and_new_replacement_never_release_hold():
+def test_late_success_after_timeout_cannot_override_obstacle_on_replacement():
     policy = runtime(replan_delay_s=0.)
-    authorize(policy)
     box = Bounds(.5, -.2, .8, .2)
     apply(policy, 0., boxes=(box,))
     generation = policy.generation
@@ -150,28 +156,65 @@ def test_late_success_after_timeout_and_new_replacement_never_release_hold():
     policy.planner_result(generation, 'accepted')
     assert policy.replan_state == 'timeout'
     policy.set_route(route(-1))
-    assert apply(policy, .5)["stop_requested"] and not policy.authorized
+    assert apply(policy, .5, boxes=(box,))["stop_requested"]
+    assert apply(policy, .6)["stop_requested"]
+    assert not apply(policy, .81)["stop_requested"]
 
 
-def test_disabling_never_starts_replan_and_same_mission_handoff_requires_valid_permission():
+def test_clear_detour_resumes_after_checks_while_person_remains_off_new_route():
     policy = runtime(replan_delay_s=0.)
-    authorize(policy)
+    box = Bounds(1.1, -.2, 1.3, .2)
+    assert apply(policy, 0., boxes=(box,))['stop_requested']
+    assert policy.pending_since is not None
+    policy.set_route(route(-1))
+    assert apply(policy, .1, boxes=(box,))['stop_requested']  # search still pending
+    policy.planner_result(policy.generation, 'accepted')
+    assert apply(policy, .2, boxes=(box,))['stop_requested']  # clear dwell
+    report = apply(policy, .41, boxes=(box,))
+    assert not report['stop_requested'] and not report['operator_release_required']
+    assert policy.retained == (box,) and report['obstacle_distance_m'] is None
+
+
+def test_disabling_never_starts_replan_and_recovery_checks_current_route():
+    policy = runtime(replan_delay_s=0.)
     apply(policy, 0.)
-    policy.set_route(route(-1), reset_authorization=False)
-    assert policy.authorized
+    policy.set_route(route(-1))
+    assert not apply(policy, .05)['stop_requested']
     apply(policy, .1, fresh=False)
-    policy.set_route(route(), reset_authorization=False)
-    assert not policy.authorized
+    policy.set_route(route())
     box = Bounds(.5, -.2, .8, .2)
     assert apply(policy, .2, boxes=(box,), enabled=False)["stop_requested"]
     assert policy.replans == 0
     policy.new_goal()
-    assert not policy.authorized
+    assert apply(policy, .3)['stop_requested']
+    assert not apply(policy, .51)['stop_requested']
+
+
+def test_invalidation_between_ticks_still_requires_stop_and_sustained_clearance():
+    policy = runtime()
+    assert not apply(policy, 0.)['stop_requested']
+    policy.invalidate()
+    assert apply(policy, .1, speed=.2)['stop_requested']
+    assert apply(policy, .2, speed=.1)['stop_requested']
+    assert apply(policy, .3)['stop_requested']
+    assert not apply(policy, .51)['stop_requested']
+
+
+def test_obstacle_moving_off_route_and_returning_restarts_clear_dwell():
+    policy = runtime(max_replans=0)
+    on_route = Bounds(.3, -.2, .7, .2)
+    off_route = Bounds(.3, 3., .7, 3.4)
+    assert apply(policy, 0., boxes=(on_route,))['stop_requested']
+    assert apply(policy, .1, boxes=(off_route,))['stop_requested']
+    assert policy.retained == (off_route,)
+    assert apply(policy, .25, boxes=(on_route,))['stop_requested']
+    assert apply(policy, .3, boxes=(off_route,))['stop_requested']
+    assert apply(policy, .49, boxes=(off_route,))['stop_requested']
+    assert not apply(policy, .51, boxes=(off_route,))['stop_requested']
 
 
 def test_reduced_speed_with_unresolved_crossing_enclosure_is_rejected():
     policy = runtime(person_speed_bound_mps=.4)
-    authorize(policy)
     # Off the present physical footprint, but can enter the continuing corridor
     # before either the nominal or reduced arrival under the person speed bound.
     box = Bounds(.9, .5, 1.1, .7)
@@ -193,7 +236,6 @@ def test_crossing_cannot_skip_remote_route_and_sparse_projection_never_returns_o
     assert index == 0
     assert min(p.x for p in remaining) == 1.
     policy = runtime()
-    authorize(policy)
     apply(policy, 0.)
     apply(policy, .1, speed=.2, pose=(.3,0.,0.))
     before = policy.index
@@ -203,7 +245,6 @@ def test_crossing_cannot_skip_remote_route_and_sparse_projection_never_returns_o
 
 def test_report_contains_regenerable_applied_corridor_and_requested_speed():
     policy = runtime()
-    authorize(policy)
     report = apply(policy, 0.)
     assert report['requested_speed_mps'] == .3
     saved = report['forecast_sweeps']
@@ -215,7 +256,7 @@ def test_report_contains_regenerable_applied_corridor_and_requested_speed():
 
 
 @pytest.mark.parametrize('direction', [1, -1])
-def test_applied_follower_and_delayed_chassis_stop_hold_manual_release_and_finish(direction):
+def test_applied_follower_and_delayed_chassis_stop_automatic_clear_dwell_and_finish(direction):
     policy = PedestrianRuntime(config(), TruckBody(1., .5, .2))
     original = route(direction)
     policy.set_route(original)
@@ -225,7 +266,6 @@ def test_applied_follower_and_delayed_chassis_stop_hold_manual_release_and_finis
     points = np.array([[p.x, p.y, p.yaw, p.speed] for p in original])
     follower.set_path(points)
     model = TruckTrailerModel(ModelParams(trailer_enabled=False))
-    authorize(policy)
     previous = 0.
 
     def tick(boxes=()):
@@ -258,10 +298,10 @@ def test_applied_follower_and_delayed_chassis_stop_hold_manual_release_and_finis
             break
     assert stopped_station is not None
     for _ in range(12):
-        assert tick()['stop_requested']  # disappearance does not qualify clearance
+        assert tick((box,))['stop_requested']
         assert follower.station == stopped_station and policy.index == stopped_index
     np.testing.assert_array_equal(follower.path, points)
-    assert policy.release(fresh=True, measured_speed=model.state.velocity, current_boxes=())[0]
+    assert tick()['stop_requested']  # no release service; clear dwell still applies
     for _ in range(350):
         tick()
         if follower.finished:

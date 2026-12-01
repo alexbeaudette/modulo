@@ -74,8 +74,8 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 
 An opt-in pedestrian runtime now connects the lab HTTP positions to **Truck
 Hybrid A* + Truck MPC**: checked slowdown, committed stop, retained mission,
-bounded obstacle detours and explicit clearance release. Onboard obstacle-cloud
-points can enlarge person footprints. It requires a map-bound configuration and
+bounded obstacle detours and automatic recovery after a fresh clear-route dwell.
+Onboard obstacle-cloud points can enlarge person footprints. It requires a map-bound configuration and
 verified alignment; ordinary launches retain their existing behaviour. See
 [pedestrian runtime setup](docs/PEDESTRIAN_RUNTIME.md). Trailer/controller variants
 are rejected when this option is selected. Linux/ROS and physical qualification

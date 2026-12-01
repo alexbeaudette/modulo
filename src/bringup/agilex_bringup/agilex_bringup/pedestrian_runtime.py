@@ -1,7 +1,8 @@
 """Truck pedestrian execution policy, independent of ROS and the GUI.
 
-The current lab source cannot certify clear space. An operator must explicitly
-release each stop. Empty arrays never erase retained obstacle enclosures.
+Fresh snapshots replace the dynamic obstacle layer, including empty snapshots.
+Route conflicts gate motion; recovery requires measured rest and a clear dwell.
+The lab source does not certify detection coverage or collision freedom.
 Geometry comes from the active planner; no thesis/CarSim dimensions live here.
 """
 from dataclasses import asdict, dataclass, replace
@@ -175,7 +176,7 @@ def forecast_conflict(sweeps, boxes, *, measured_speed, cap, config, horizon):
 
 
 class PedestrianRuntime:
-    """Retains the mission, requires explicit unqualified-clear release, retries bounded detours."""
+    """Assess the continuing mission against current observations and retry bounded detours."""
 
     def __init__(self, config, body):
         self.config, self.body = config, body
@@ -183,7 +184,6 @@ class PedestrianRuntime:
         self.route = ()
         self.index = 0
         self.retained = ()
-        self.authorized = False
         self.generation = 0
         self.replans = 0
         self.pending_since = None
@@ -191,12 +191,11 @@ class PedestrianRuntime:
         self.blocked_since = None
         self.replan_state = 'idle'
         self._last_now = None
-        self._last_fresh = False
-        self._last_stop_requested = True
+        self._invalidated = False
         self._projection_pose = None
         self._distance_travelled = 0.0
 
-    def set_route(self, route, *, reset_authorization=True):
+    def set_route(self, route):
         route = tuple(route)
         if not all(isinstance(p, RoutePoint) for p in route):
             raise ValueError('expected validated route points')
@@ -204,30 +203,27 @@ class PedestrianRuntime:
         if route != self.route:
             self.route, self.index = route, 0
             self._projection_pose, self._distance_travelled = None, 0.0
-            # Only the owner can identify a legitimate same-mission gear leg.
-            # Pending/failed/stale stops never inherit a preceding permission.
-            if (reset_authorization or not route or self._last_stop_requested or
-                    not self._last_fresh or self.pending_since is not None):
-                self.authorized = False
+
+    def invalidate(self):
+        """Force a stop on the next tick, even if feedback recovers between ticks."""
+        self._invalidated = True
 
     def new_goal(self):
         self.replans = 0
         self.pending_since = None
         self.blocked_since = None
         self.replan_state = 'idle'
-        self.authorized = False
 
     def planner_result(self, generation, state):
         if generation == self.generation and self.pending_since is not None:
             self.pending_since = None
             self.replan_state = state
-            self.authorized = False  # a planner return never releases a stop
 
     def release(self, *, fresh, measured_speed, current_boxes):
-        """Explicit operator assertion of observed clear space, at measured rest.
+        """Compatibility service: refresh observations without bypassing route checks.
 
-        Erases only unresolved historical detections. Present observations stay.
-        A source restart requires source.reset() separately and fresh recovery.
+        Normal engagement and recovery do not require this service. A source
+        restart still requires source.reset() separately and fresh recovery.
         """
         finite('release measured speed', measured_speed)
         current_boxes = tuple(current_boxes)
@@ -239,46 +235,26 @@ class PedestrianRuntime:
             return False, 'wait for planning completion'
         self.retained = current_boxes
         if not self.route:
-            # Initial planning can fail inside a retained enclosure. Requiring
-            # a route here would make that stop impossible to clear. This only
-            # clears history: a new goal and a separate route release follow.
-            self.authorized = False
-            return True, 'historical detections cleared; hold retained; resend the goal to retry planning, then confirm the new route clear'
-        self.authorized = True
-        return True, 'operator clearance accepted; route checks and clear dwell still apply'
+            return True, 'observations refreshed; waiting for a route; resend the goal to retry planning'
+        return True, 'observations refreshed; route checks and automatic clear dwell still apply'
 
     def step(self, now, pose, measured_speed, *, fresh, boxes, enabled=True):
         finite('clock', now, minimum=0)
         if self._last_now is not None and now < self._last_now:
             raise ValueError('execution clock reversed')
-        elapsed = 0.0 if self._last_now is None else now-self._last_now
         for value in (*pose, measured_speed):
             finite('measured state', value)
         boxes = tuple(boxes)
         if not all(isinstance(box, Bounds) for box in boxes):
             raise ValueError('expected conservative map bounds')
         self._last_now = now
-        self._last_fresh = bool(fresh)
         c = self.config
-        # No tracking identities or qualified visibility: a missing historical
-        # person can move throughout the elapsed interval, indefinitely until
-        # an explicit operator clearance discards that unresolved occupancy.
-        self.retained = tuple(box.expanded(c.person_speed_bound_mps*elapsed) for box in self.retained)
-        if not fresh or not enabled:
-            self.authorized = False
+        # A fresh batch is the current dynamic scene, not additional permanent
+        # occupancy. Otherwise one old detection eventually expands over the
+        # whole map. Unavailable data keeps the last layer and forces a stop;
+        # it must never be interpreted as an empty, clear snapshot.
         if fresh:
-            # No identities/coverage: conservatively retain every observed space.
-            # Coalesce intersecting enclosures to bound memory without erasing space.
-            retained = list(self.retained)
-            for box in boxes:
-                keep = []
-                for old in retained:
-                    if box.intersects(old):
-                        box = box.union(old)
-                    else:
-                        keep.append(old)
-                retained = [*keep, box]
-            self.retained = tuple(retained)
+            self.retained = boxes
         if self._projection_pose is not None:
             self._distance_travelled += math.hypot(pose[0]-self._projection_pose[0], pose[1]-self._projection_pose[1])
         self._projection_pose = tuple(pose)
@@ -296,7 +272,8 @@ class PedestrianRuntime:
         candidate = speed*c.approach_fraction
         slowed_conflict = forecast_conflict(sweeps, self.retained, measured_speed=measured_speed,
                                             cap=candidate, config=c, horizon=horizon)
-        available = bool(fresh and route and self.authorized and self.pending_since is None)
+        invalidated, self._invalidated = self._invalidated, False
+        available = bool(fresh and route and not invalidated and self.pending_since is None)
         decision = self.policy.step(now, measured_speed, speed, available=available,
                                     obstacle_distance_m=distance,
                                     predicted_conflict=nominal and slowed_conflict, enabled=enabled)
@@ -309,8 +286,6 @@ class PedestrianRuntime:
                                       cap=decision.speed_limit_mps, config=c, horizon=horizon)):
             decision = self.policy.step(now, measured_speed, speed, available=available,
                                         obstacle_distance_m=distance, predicted_conflict=True, enabled=enabled)
-        if decision.stop_requested and (distance is not None or nominal):
-            self.authorized = False
         blocked = fresh and bool(route) and (distance is not None or nominal)
         if enabled and blocked and abs(measured_speed) <= c.stopped_speed_mps:
             if self.blocked_since is None:
@@ -328,7 +303,6 @@ class PedestrianRuntime:
             self.replans += 1
             self.last_replan = self.pending_since = now
             self.replan_state = 'requested'
-            self.authorized = False
             decision = replace(decision, state='HOLD', speed_limit_mps=0, stop_requested=True,
                                reason='persistent_obstacle_replan')
         reason = decision.reason
@@ -336,11 +310,11 @@ class PedestrianRuntime:
             reason = 'source_unavailable'
         elif not route:
             reason = 'waiting_for_route'
-        elif not self.authorized and self.pending_since is None:
-            reason = 'operator_clearance_required'
+        elif invalidated:
+            reason = 'feedback_invalidated'
         report = dict(schema='agilex.pedestrian_decision.v1', **asdict(decision))
         report.update(reason=reason, enabled=enabled, source_fresh=bool(fresh),
-                      qualified_clear=False, operator_release_required=not self.authorized,
+                      qualified_clear=False, operator_release_required=False,
                       obstacle_distance_m=distance, nominal_conflict=nominal,
                       slowed_conflict=slowed_conflict, forecast_horizon_s=horizon,
                       requested_speed_mps=speed,
@@ -356,5 +330,4 @@ class PedestrianRuntime:
             # Same conservative uncertainty/motion enclosure as execution.
             b = b.expanded(c.person_speed_bound_mps*horizon)
             overlay.extend((b.xmin, b.ymin, b.xmax, b.ymax))
-        self._last_stop_requested = decision.stop_requested
         return report, overlay

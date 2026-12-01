@@ -1,8 +1,9 @@
 """Qt/ROS-independent reader for the existing node 3 HTTP observation feed.
 
 Fresh XY detections are useful occupancy evidence, but this protocol supplies
-neither acquisition health nor verified visibility. Empty snapshots therefore
-never qualify clearance. The runtime owns retained occupancy and release policy.
+neither acquisition health nor verified visibility. Empty snapshots are current
+observations, not certified clearance. The runtime owns automatic route checks
+and the clear dwell before resuming after a stop.
 """
 from dataclasses import dataclass, replace
 import hashlib
@@ -209,7 +210,7 @@ class PedestrianDecoder:
         if not all(math.isfinite(v) for p in xy for v in p):
             raise ValueError("Nonfinite map coordinates")
         self.session_id, self.sequence, self.source_stamp, self._batch = session, sequence, stamp, batch
-        self.latest = PedestrianSnapshot(True, xy, "fresh_xy_clearance_unqualified", session,
+        self.latest = PedestrianSnapshot(True, xy, "fresh_xy", session,
                                          sequence, stamp, expiry, self.alignment_sha256,
                                          self.source_frame, self.map_id)
         return self.latest

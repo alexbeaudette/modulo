@@ -183,8 +183,9 @@ generation increases request one stopped same-goal detour. String JSON
 neither event authorizes motion. `/safety/pedestrian/observations` and latched
 `/safety/pedestrian/configuration` retain source/geometry/configuration evidence.
 `/safety/pedestrian/release` and `/safety/pedestrian/reset_source` are Trigger
-services. The former is an explicit operator-clear assertion at fresh measured
-rest; the latter resets source continuity while retaining the hold. See
+services. The former refreshes observations at fresh measured rest without
+bypassing route checks; normal motion and clear-dwell recovery are automatic.
+The latter resets source continuity while fresh-data recovery retains the hold. See
 [setup and constraints](PEDESTRIAN_RUNTIME.md).
 
 `truck_mpc` uses the same inputs as the former truck controller slot, with no
