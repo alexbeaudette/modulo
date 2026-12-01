@@ -34,7 +34,7 @@ import rclpy
 from rclpy.node import Node
 
 from .session import CONTROLLERS, DEFAULT_MAP, PLANNERS, SENSORS, MapMaker, SensorCheck, Session, \
-    SessionConfig, controller_options, map_names, mapping_bags, planner_options, terminate
+    SessionConfig, controller_options, map_names, mapping_bags, planner_options, terminate, validate_pedestrian_config
 
 STATUS_PERIOD_S = 0.25
 STALE_AFTER_S = 0.5
@@ -69,7 +69,8 @@ class SessionManager(Node):
         self.bags = mapping_bags(self.root)
         self._files_s = time.monotonic()
         self.config = SessionConfig(map_name=DEFAULT_MAP if DEFAULT_MAP in self.maps or not self.maps
-                                    else self.maps[0])
+                                    else self.maps[0],
+                                    pedestrian_config=os.environ.get("AGILEX_PEDESTRIAN_CONFIG", ""))
         self.busy = self.stopping = False
         self.message = "Choose a setup, then Start."
         self.seen = {}
@@ -285,6 +286,15 @@ class SessionManager(Node):
             self.message = "Ready to start." if self.config.map_name in self.maps else \
                 f"Map {self.config.map_name} not found under maps/."
             return self.message
+        if request.command == C.SET_PEDESTRIAN_CONFIG:
+            if active:
+                raise RuntimeError("Stop the session before changing pedestrian protection")
+            updated = self.config.updated(pedestrian_config=request.pedestrian_config)
+            validate_pedestrian_config(updated, self.root)
+            self.config = updated
+            self.message = ("Pedestrian protection configured; Start then Engage."
+                            if updated.pedestrian_config else "Pedestrian protection OFF; detections are display only.")
+            return self.message
         if request.command == C.SET_SIM_STEERING_DELAY:
             if self.config.mode != "simulation":
                 raise RuntimeError("Steering delay is a simulation setting")
@@ -479,9 +489,10 @@ class SessionManager(Node):
         session = self.session
         active = bool(session.processes)
         failures = session.failures() if active and not self.busy else []
-        if active and session.config.mode == "robot":
+        if active and (session.config.mode == "robot" or session.config.pedestrian_config):
             # Enforce the stop at command arbitration: publishing zeros alone
             # races with the controller's own commands during a sensor pause.
+            # Protected simulation needs the same session heartbeat for release.
             inhibit = self.busy or not session.motion or not self.ready() or bool(failures)
             self.inhibit_pub.publish(self._Bool(data=inhibit))
         if not session.motion or self.busy:
@@ -558,6 +569,7 @@ class SessionManager(Node):
         msg.planner, msg.controller = config.planner, config.controller
         msg.can_interface, msg.imu_port = config.can_interface, config.imu_port
         msg.steer_delay_s = config.steer_delay_s
+        msg.pedestrian_config = config.pedestrian_config
         msg.maps = self.maps
         msg.planners = planner_options(config.mode, config.trailer)
         msg.planner_labels = [PLANNERS[name][0] for name in msg.planners]

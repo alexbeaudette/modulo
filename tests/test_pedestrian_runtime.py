@@ -95,6 +95,29 @@ def test_initial_manual_release_requires_fresh_measured_rest_and_keeps_current_b
     assert policy.retained == (box,) and not policy.authorized
 
 
+def test_clearance_without_route_clears_only_history_and_keeps_execution_held():
+    policy = runtime()
+    historical = Bounds(.3, -.2, .7, .2)
+    apply(policy, 0., boxes=(historical,))
+    policy.set_route(())  # initial planning failed; there is no reference
+    assert apply(policy, .1)["reason"] == 'waiting_for_route'
+    assert not policy.release(fresh=False, measured_speed=0., current_boxes=())[0]
+    assert not policy.release(fresh=True, measured_speed=.03, current_boxes=())[0]
+    assert policy.retained == (historical,)
+    current = Bounds(2., 2., 3., 3.)
+    accepted, message = policy.release(fresh=True, measured_speed=0., current_boxes=(current,))
+    assert accepted and 'resend the goal' in message
+    assert policy.retained == (current,) and not policy.authorized
+    report, overlay = policy.step(.2, (0., 0., 0.), 0., fresh=True, boxes=())
+    assert report['stop_requested'] and report['operator_release_required']
+    assert report['speed_limit_mps'] == 0. and overlay[1] == 1.
+    policy.set_route(route())
+    assert apply(policy, .3)['stop_requested']  # a successful retry needs its own release
+    authorize(policy)
+    assert apply(policy, .4)['stop_requested']
+    assert not apply(policy, .61)['stop_requested']
+
+
 def test_replan_persistence_begins_after_stop_and_no_result_releases_motion():
     policy = runtime()
     authorize(policy)

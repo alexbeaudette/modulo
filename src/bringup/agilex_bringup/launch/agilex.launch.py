@@ -183,6 +183,10 @@ def _setup(context) -> list:
     actions = []
     map_dir = None
     pedestrian_config = LaunchConfiguration("pedestrian_config", default=os.environ.get("AGILEX_PEDESTRIAN_CONFIG", "")).perform(context)
+    # Humble's ros2 launch CLI rejects empty argument values. Managed sessions
+    # use this explicit sentinel to override an inherited environment setting.
+    if pedestrian_config == "disabled":
+        pedestrian_config = ""
     pedestrian_enabled = bool(pedestrian_config) and component in ("all", "planning", "control")
     if component in ("all", "localization", "planning", "visualization") or pedestrian_enabled:
         map_dir = _resolve_map(arg("map"))
@@ -335,7 +339,7 @@ def generate_launch_description() -> LaunchDescription:
         "can_interface": ("can0", "SocketCAN interface of the PCAN-USB adapter"),
         "imu_port": ("/dev/ttyUSB0", "WT905 serial port"),
         "planner_param_file": ("", "override the planner parameter file"),
-        "pedestrian_config": (os.environ.get("AGILEX_PEDESTRIAN_CONFIG", ""), "explicit map-bound pedestrian JSON; empty disables integration"),
+        "pedestrian_config": (os.environ.get("AGILEX_PEDESTRIAN_CONFIG", ""), "map-bound pedestrian JSON; disabled explicitly turns protection off"),
         "use_sim_time": ("false", "true when replaying a bag with --clock"),
     }
     blas = [SetEnvironmentVariable(name, "1") for name in

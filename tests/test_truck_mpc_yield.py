@@ -161,3 +161,23 @@ def test_adapter_compute_passes_stale_stop_without_resetting_route(node_type):
     node.follower.station = .2
     assert node.compute() == (0., .12)
     assert node.follower.station == .2 and node.follower.index == 0
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_supervisor_loss_during_compute_forces_final_applied_command_to_zero(node_type, direction):
+    node = node_type.__new__(node_type)
+    clock = [10.]
+    node.pedestrian_safety_enabled = True
+    node._pedestrian_decision = PedestrianDecisionInput(clock=lambda: clock[0])
+    node._pedestrian_decision.receive(payload())
+    assert not node._pedestrian_decision.current().stop_requested
+    node.max_speed_mps, node.max_steer_rad = .5, .4
+    node.steering = SimpleNamespace(steering_tire_angle=.17)
+    node._control_type = lambda: SimpleNamespace(lateral=SimpleNamespace(), longitudinal=SimpleNamespace())
+    node.get_clock = lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: 123))
+    published = []
+    node._control_pub = SimpleNamespace(publish=published.append)
+    clock[0] += .31  # heartbeat expires after compute, before command publication
+    node._publish((direction*.4, -.3))
+    assert published[-1].longitudinal.velocity == 0.
+    assert published[-1].lateral.steering_tire_angle == .17

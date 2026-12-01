@@ -687,19 +687,304 @@ def test_live_pedestrian_controls_require_fresh_runtime_and_explicit_release(app
     view = MapView(bridge)
     panel = Panel(bridge, view)
     assert not panel.pedestrian_release.isEnabled()
-    assert "do not slow or stop" in panel.pedestrian_runtime.text()
+    assert "OFF" in panel.pedestrian_runtime.text()
+    bridge.status.set(SimpleNamespace(state=3, map="lab", trailer=False, pedestrian_config="/selected.json"))
     bridge.pedestrian_decision.set(dict(enabled=True, state="HOLD", speed_limit_mps=0.,
         stop_requested=True, operator_release_required=True, source_fresh=True,
         reason="person_on_route", replan_state="idle"))
     panel._show_presence()
     assert "HOLD" in panel.pedestrian_runtime.text()
     assert panel.pedestrian_release.isEnabled()
+    assert panel.pedestrian_release.parentWidget() is panel.pedestrian_motion
+    assert not panel.pedestrian_motion.isHidden()
     panel.pedestrian_release.click()
     assert requested == [dict(reset_source=False)]
     assert not bridge.sent and not bridge.poses
+    bridge.pedestrian_decision.value['reason'] = 'waiting_for_route'
+    panel._show_presence()
+    assert 'retrying goal' in panel.pedestrian_release.text()
+    assert 'resend the goal' in panel.pedestrian_runtime_detail.text()
     bridge.pedestrian_decision.at -= 1.
     panel._show_presence()
     assert not panel.pedestrian_release.isEnabled()
     assert "unavailable" in panel.pedestrian_runtime_detail.text()
+    panel.close()
+    view.close()
+
+
+def test_pedestrian_toggle_uses_current_display_bindings_and_server_ack(app, tmp_path, monkeypatch):
+    import json
+    from agilex_app.panel import Panel
+    from agilex_app.pedestrian_alignment import load_alignment
+
+    monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
+    monkeypatch.delenv('AGILEX_MAPS', raising=False)
+    map_file = tmp_path / 'maps/lab/lanelet2_map.osm'
+    map_file.parent.mkdir(parents=True)
+    map_file.write_text('<osm version="0.6"/>')
+    alignment = tmp_path / 'alignment.json'
+    alignment.write_text(json.dumps(dict(schema='agilex.pedestrian_alignment.v1', target_frame='map',
+        map_name='lab', source_frame='ground_aligned_3', x=0., y=0., yaw=0., rmse_m=.01,
+        max_error_m=.02, physical_validation='verified')))
+    profile = ROOT / 'src/bringup/agilex_bringup/config/pedestrian.example.json'
+    bridge = FakeBridge()
+    status = SimpleNamespace(state=0, mode='simulation', map='lab', trailer=False,
+                             planner='truck_hybrid_astar', controller='truck_mpc', pedestrian_config='')
+    bridge.status.set(status)
+    view = MapView(bridge)
+    view._lanelet_name = 'lab'
+    panel = Panel(bridge, view)
+    panel._presence_settings = QtCore.QSettings(str(tmp_path / 'app.ini'), QtCore.QSettings.IniFormat)
+    panel._presence_settings.setValue(panel._presence_alignment_key('lab'), str(alignment))
+    panel._presence_settings.setValue('pedestrian_profile', str(profile))
+    panel._restore_presence_alignment()
+    panel.lab_address.setText('current-sensor:8765')
+    panel._show_presence()
+    panel.pedestrian_enable.click()
+    command, fields = bridge.sent[-1]
+    assert command == 'SET_PEDESTRIAN_CONFIG'
+    data = json.loads(Path(fields['pedestrian_config']).read_text())
+    assert data['map_id'] == 'lab' and data['source_url'] == 'http://current-sensor:8765/human-presence'
+    assert data['alignment_path'] == str(tmp_path / 'maps/lab/pedestrian_alignment.json')
+    assert not panel.pedestrian_enable.isChecked()  # no optimistic safety indication
+    status.pedestrian_config = fields['pedestrian_config']
+    panel._show_presence()
+    assert panel.pedestrian_enable.isChecked()
+    assert 'current-sensor' in panel.pedestrian_configuration.text()
+    panel.pedestrian_enable.click()
+    assert bridge.sent[-1] == ('SET_PEDESTRIAN_CONFIG', dict(pedestrian_config=''))
+    status.state = 3
+    panel._show_presence()
+    assert not panel.pedestrian_enable.isEnabled() and not panel.pedestrian_configure.isEnabled()
+    assert 'fault' in panel.pedestrian_runtime.text()
+    assert not panel.pedestrian_release.isEnabled()
+    assert view.pedestrian_alignment == load_alignment(alignment)
+    panel.close()
+    view.close()
+
+
+@pytest.mark.parametrize('mode,profile_name,expected', [
+    ('simulation', None, 'unverified candidate'),
+    ('robot', 'pedestrian.example.json', 'simulation example'),
+    ('robot', None, 'unverified candidate'),
+])
+def test_pedestrian_configuration_dialog_reports_save_failures(app, tmp_path, monkeypatch, mode, profile_name, expected):
+    import json
+    from agilex_app.panel import Panel
+
+    monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
+    monkeypatch.delenv('AGILEX_MAPS', raising=False)
+    map_file = tmp_path / 'maps/lab/lanelet2_map.osm'
+    map_file.parent.mkdir(parents=True)
+    map_file.write_text('<osm version="0.6"/>')
+    alignment = tmp_path / 'candidate.json'
+    alignment.write_text(json.dumps(dict(schema='agilex.pedestrian_alignment.v1', target_frame='map',
+        map_name='lab', source_frame='ground_aligned_3', x=0., y=0., yaw=0., rmse_m=.01,
+        max_error_m=.02, physical_validation='not_performed')))
+    bridge = FakeBridge()
+    bridge.status.set(SimpleNamespace(state=0, mode=mode, map='lab', trailer=False,
+        planner='truck_hybrid_astar', controller='truck_mpc', pedestrian_config=''))
+    view = MapView(bridge)
+    view._lanelet_name = 'lab'
+    panel = Panel(bridge, view)
+    panel._presence_settings = QtCore.QSettings(str(tmp_path / 'app.ini'), QtCore.QSettings.IniFormat)
+    panel._presence_settings.setValue(panel._presence_alignment_key('lab'), str(alignment))
+    if profile_name:
+        panel._presence_settings.setValue('pedestrian_profile',
+            str(ROOT / 'src/bringup/agilex_bringup/config' / profile_name))
+    panel.lab_address.setText('sensor:8765')
+    results = []
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'warning', lambda *args: warnings.append(args[-1]))
+
+    def inspect_and_save():
+        dialog = app.activeModalWidget()
+        try:
+            editor = dialog.findChild(QtWidgets.QPlainTextEdit)
+            data = json.loads(editor.toPlainText())
+            deployment = 'robot_experiment' if mode == 'robot' and not profile_name else 'simulation'
+            assert data['deployment'] == deployment
+            if mode == 'robot' and not profile_name:
+                assert data['assumptions']['status'] == 'draft_unvalidated'
+            assert 'lab' in dialog.findChildren(QtWidgets.QLabel)[0].text()
+            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+            buttons.button(QtWidgets.QDialogButtonBox.Save).click()
+            assert dialog.isVisible()
+            assert any(expected in label.text() for label in dialog.findChildren(QtWidgets.QLabel))
+            assert len(warnings) == 1 and expected in warnings[0]
+            assert not bridge.sent
+            results.append(True)
+        finally:
+            dialog.reject()
+
+    QtCore.QTimer.singleShot(0, inspect_and_save)
+    panel._configure_pedestrian_protection()
+    assert results == [True]
+    panel.close()
+    view.close()
+
+
+def test_alignment_travels_with_map_and_restores_without_app_settings(app, tmp_path, monkeypatch):
+    import json
+    from agilex_app.panel import Panel
+    from agilex_app.pedestrian_alignment import Alignment
+
+    monkeypatch.setenv('AGILEX_MAPS', str(tmp_path / 'maps'))
+    map_dir = tmp_path / 'maps/generated/lab'
+    map_dir.mkdir(parents=True)
+    (map_dir / 'lanelet2_map.osm').write_text('<osm/>')
+    original = tmp_path / 'candidate.json'
+    raw = json.dumps(Alignment('generated/lab', 'ground_aligned_3', 1., 2., .1, .04, .08).as_dict())
+    original.write_text(raw)
+    saved = {}
+    settings = SimpleNamespace(value=lambda key, default='': saved.get(key, default),
+                               setValue=lambda key, value: saved.__setitem__(key, value))
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view.refresh('generated/lab')
+    panel = Panel(bridge, view)
+    panel._presence_settings = settings
+    # Migrate the old per-map preference without changing validation metadata.
+    saved[panel._presence_alignment_key('generated/lab')] = str(original)
+    panel._restore_presence_alignment()
+    portable = map_dir / 'pedestrian_alignment.json'
+    assert portable.read_text() == raw
+    assert panel._presence_alignment_path == str(portable)
+    assert panel.view.pedestrian_alignment.physical_validation == 'not_performed'
+    original.unlink()
+    saved.clear()  # a new computer/user has no QSettings entry
+    panel.close()
+    view.close()
+    view = MapView(bridge)
+    view.refresh('generated/lab')
+    panel = Panel(bridge, view)
+    panel._presence_settings = settings
+    panel._restore_presence_alignment()
+    assert panel.view.pedestrian_alignment.map_name == 'generated/lab'
+    assert panel._presence_alignment_path == str(portable)
+    assert portable.read_text() == raw
+    view.refresh('generated/different_map')
+    panel._restore_presence_alignment()
+    assert panel.view.pedestrian_alignment is None
+    panel.close()
+    view.close()
+
+
+@pytest.mark.parametrize('trigger', ['mouse', 'enter'])
+@pytest.mark.parametrize('mode', ['simulation', 'robot'])
+def test_pedestrian_save_button_saves_without_file_picker(app, tmp_path, monkeypatch, trigger, mode):
+    import importlib
+    import json
+    from agilex_app.panel import Panel
+
+    QTest = importlib.import_module(qt.BINDING + '.QtTest').QTest
+    monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
+    monkeypatch.delenv('AGILEX_MAPS', raising=False)
+    map_file = tmp_path / 'maps/lab/lanelet2_map.osm'
+    map_file.parent.mkdir(parents=True)
+    map_file.write_text('<osm/>')
+    alignment = tmp_path / 'alignment.json'
+    alignment.write_text(json.dumps(dict(schema='agilex.pedestrian_alignment.v1', target_frame='map',
+        map_name='lab', source_frame='ground_aligned_3', x=0., y=0., yaw=0., rmse_m=.01,
+        max_error_m=.02, physical_validation='verified')))
+    profile = tmp_path / 'settings.json'
+    settings = json.loads((ROOT / 'src/bringup/agilex_bringup/config/pedestrian.example.json').read_text())
+    settings['deployment'] = 'simulation' if mode == 'simulation' else 'robot_experiment'
+    profile.write_text(json.dumps(settings))
+    bridge = FakeBridge()
+    bridge.status.set(SimpleNamespace(state=0, mode=mode, map='lab', trailer=False,
+        planner='truck_hybrid_astar', controller='truck_mpc', pedestrian_config=''))
+    view = MapView(bridge)
+    view._lanelet_name = 'lab'
+    panel = Panel(bridge, view)
+    panel._presence_settings = QtCore.QSettings(str(tmp_path / 'app.ini'), QtCore.QSettings.IniFormat)
+    panel._presence_settings.setValue(panel._presence_alignment_key('lab'), str(alignment))
+    panel._presence_settings.setValue('pedestrian_profile', str(profile))
+    panel.lab_address.setText('sensor:8765')
+    opened, warnings, results = [], [], []
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', lambda *args:
+                        (opened.append(True) or ('', '')))
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'warning', lambda *args: warnings.append(args[-1]))
+
+    def save():
+        dialog = app.activeModalWidget()
+        try:
+            button = dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Save)
+            if trigger == 'mouse':
+                QTest.mouseClick(button, QtCore.Qt.LeftButton)
+            else:
+                QTest.keyClick(dialog, QtCore.Qt.Key_Return)
+            results.append(dialog.result())
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    QtCore.QTimer.singleShot(0, save)
+    panel._configure_pedestrian_protection()
+    assert results == [QtWidgets.QDialog.Accepted]
+    assert not opened and not warnings
+    assert len(bridge.sent) == 1 and bridge.sent[0][0] == 'SET_PEDESTRIAN_CONFIG'
+    saved = Path(bridge.sent[0][1]['pedestrian_config'])
+    assert saved.is_file()
+    assert json.loads(saved.read_text())['deployment'] == settings['deployment']
+    panel.close()
+    view.close()
+
+
+@pytest.mark.parametrize('accept', [True, False])
+def test_alignment_picker_appears_inside_app_and_loads_or_cancels(app, tmp_path, monkeypatch, accept):
+    import json
+    from agilex_app.panel import Panel
+    from agilex_app.pedestrian_alignment import Alignment, load_alignment
+
+    monkeypatch.setenv('AGILEX_MAPS', str(tmp_path / 'maps'))
+    map_dir = tmp_path / 'maps/lab'
+    map_dir.mkdir(parents=True)
+    (map_dir / 'lanelet2_map.osm').write_text('<osm/>')
+    current = map_dir / 'pedestrian_alignment.json'
+    old = Alignment('lab', 'ground_aligned_3', 0., 0., 0., .01, .02)
+    current.write_text(json.dumps(old.as_dict()))
+    replacement = tmp_path / 'checked_alignment.json'
+    checked = Alignment('lab', 'ground_aligned_3', .1, .2, 0., .01, .02,
+                        method='global_raster_search_then_robust_planar_icp',
+                        physical_validation='verified')
+    replacement.write_text(json.dumps(checked.as_dict()))
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view.refresh('lab')
+    panel = Panel(bridge, view)
+    panel._presence_settings = QtCore.QSettings(str(tmp_path / 'app.ini'), QtCore.QSettings.IniFormat)
+    panel._restore_presence_alignment()
+    panel.show()
+    results = []
+
+    def select():
+        dialog = app.activeModalWidget()
+        try:
+            assert isinstance(dialog, QtWidgets.QFileDialog)
+            assert dialog.isVisible()
+            assert dialog.testOption(QtWidgets.QFileDialog.DontUseNativeDialog)
+            assert dialog.parentWidget() == panel.window()
+            assert Path(dialog.directory().absolutePath()) == map_dir
+            results.append(True)
+            if accept:
+                dialog.selectFile(str(replacement))
+                buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+                buttons.button(QtWidgets.QDialogButtonBox.Open).click()
+            else:
+                dialog.reject()
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    QtCore.QTimer.singleShot(0, select)
+    panel.load_presence_alignment.click()
+    assert results == [True]
+    expected = checked if accept else old
+    assert load_alignment(current) == expected
+    assert view.pedestrian_alignment == expected
+    if accept:
+        assert 'verified' in panel.presence_alignment.text()
+    assert not bridge.sent and not bridge.poses
     panel.close()
     view.close()

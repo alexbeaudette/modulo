@@ -767,3 +767,62 @@ def test_robot_does_not_accept_or_launch_sim_delay(manager):
     assert command(node, 'CONFIGURE', mode='robot').accepted
     assert not command(node, 'SET_SIM_STEERING_DELAY', steer_delay_s=0.3).accepted
     assert not any(arg.startswith('steer_delay_s:=') for arg in node.config.arguments('can'))
+
+
+def test_protection_path_reaches_both_launches_and_off_overrides_environment(monkeypatch):
+    monkeypatch.setenv('AGILEX_PEDESTRIAN_CONFIG', '/inherited.json')
+    config = SessionConfig(trailer=False, planner='truck_hybrid_astar', pedestrian_config='/selected.json')
+    for component in ('planning', 'control'):
+        assert 'pedestrian_config:=/selected.json' in config.arguments(component)
+        assert 'pedestrian_config:=disabled' in config.updated(pedestrian_config='').arguments(component)
+
+
+def test_manager_pedestrian_toggle_is_validated_and_locked_during_session(manager, tmp_path, monkeypatch):
+    import hashlib
+    import json
+    node, _ = manager
+    monkeypatch.delenv('AGILEX_MAPS', raising=False)
+    map_file = tmp_path / 'maps/lab/lanelet2_map.osm'
+    map_file.write_text('<osm version="0.6"/>')
+    alignment = tmp_path / 'alignment.json'
+    alignment.write_text(json.dumps(dict(schema='agilex.pedestrian_alignment.v1', target_frame='map',
+        map_name='lab', source_frame='ground_aligned_3', x=0., y=0., yaw=0., rmse_m=.01,
+        max_error_m=.02, physical_validation='verified')))
+    settings = json.loads((ROOT / 'src/bringup/agilex_bringup/config/pedestrian.example.json').read_text())
+    settings.update(map_id='lab', map_sha256=hashlib.sha256(map_file.read_bytes()).hexdigest(),
+                    alignment_path=str(alignment), alignment_sha256=hashlib.sha256(alignment.read_bytes()).hexdigest())
+    profile = tmp_path / 'pedestrian.json'
+    profile.write_text(json.dumps(settings))
+    assert not command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config=str(profile)).accepted  # trailer
+    assert command(node, 'CONFIGURE', mode='simulation', trailer=False, map='lab').accepted
+    assert command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config=str(profile)).accepted
+    published = []
+    node.status_pub = SimpleNamespace(publish=published.append)
+    node.publish_status(force=True)
+    assert published[-1].pedestrian_config == str(profile)
+    assert command(node, 'START').accepted
+    assert node.session.processes
+    assert not command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config='').accepted
+    assert node.session.config.pedestrian_config == str(profile)
+    assert command(node, 'STOP').accepted
+    assert command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config='').accepted
+    assert node.config.pedestrian_config == ''
+    map_file.write_text('<osm changed="true"/>')
+    assert not command(node, 'SET_PEDESTRIAN_CONFIG', pedestrian_config=str(profile)).accepted
+    assert node.config.pedestrian_config == ''
+
+
+def test_invalid_protection_prevents_starting_any_process(tmp_path):
+    session = FakeSession(tmp_path)
+    config = SessionConfig(trailer=False, planner='truck_hybrid_astar', pedestrian_config='/missing.json')
+    with pytest.raises(OSError):
+        session.start(config)
+    assert not session.processes and not session.events
+
+
+def test_disabled_session_arguments_are_accepted_by_real_ros_launch_cli():
+    parser = pytest.importorskip('ros2launch.api.api').parse_launch_arguments
+    config = SessionConfig(trailer=False, planner='truck_hybrid_astar')
+    for component in (*config.observation_components, 'can', 'imu', 'lidar', 'localization', 'planning', 'control'):
+        parsed = dict(parser(config.arguments(component)))
+        assert parsed['pedestrian_config'] == 'disabled'

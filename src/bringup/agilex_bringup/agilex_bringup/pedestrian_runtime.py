@@ -235,9 +235,15 @@ class PedestrianRuntime:
             raise ValueError('expected conservative map bounds')
         if not fresh or abs(measured_speed) > self.config.stopped_speed_mps:
             return False, 'fresh source and measured rest are required'
-        if self.pending_since is not None or not self.route:
-            return False, 'wait for a retained/replacement route and planning completion'
+        if self.pending_since is not None:
+            return False, 'wait for planning completion'
         self.retained = current_boxes
+        if not self.route:
+            # Initial planning can fail inside a retained enclosure. Requiring
+            # a route here would make that stop impossible to clear. This only
+            # clears history: a new goal and a separate route release follow.
+            self.authorized = False
+            return True, 'historical detections cleared; hold retained; resend the goal to retry planning, then confirm the new route clear'
         self.authorized = True
         return True, 'operator clearance accepted; route checks and clear dwell still apply'
 

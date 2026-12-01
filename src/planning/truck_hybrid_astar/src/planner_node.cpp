@@ -143,7 +143,7 @@ public:
         "/safety/pedestrian/planner", rclcpp::QoS(1).reliable(),
         [this](std_msgs::msg::Float64MultiArray::ConstSharedPtr msg) {
           if (!pedestrian_gate_.ingest(msg->data, steadySeconds())) {
-            setStatus("pedestrian hold: invalid supervisor packet");
+            pedestrianHold("invalid supervisor packet");
           }
         });
     }
@@ -224,6 +224,7 @@ private:
     }
     goal_ = {msg.pose.position.x, msg.pose.position.y, yawOf(msg.pose.orientation)};
     have_goal_ = true;
+    plan_failure_.clear();
     replans_ = 0;
     clearPlan();  // stop before planning the new goal
     state_ = State::kPlan;
@@ -281,7 +282,7 @@ private:
       const double tick = steadySeconds();
       if (!pedestrian_gate_.fresh(tick)) {
         pedestrian_was_holding_ = true;
-        setStatus("pedestrian hold: supervisor missing, invalid or stale");
+        pedestrianHold("supervisor missing, invalid or stale");
         return;
       }
       const bool holding = pedestrian_gate_.holding(tick);
@@ -299,7 +300,13 @@ private:
       // supervisor can assess the route. A hold never authorizes execution.
       if (holding && state_ != State::kPlan) {
         pedestrian_was_holding_ = true;
-        setStatus("pedestrian hold: retaining goal and current reference");
+        if (!have_goal_) {
+          pedestrianHold("waiting for a goal");
+        } else if (!plan_failure_.empty() && traj_.empty()) {
+          pedestrianHold("no reference; confirm route clear, then resend the goal to retry");
+        } else {
+          pedestrianHold(traj_.empty() ? "no current reference" : "retaining goal and current reference");
+        }
         return;
       }
       if (!holding && pedestrian_was_holding_) {
@@ -351,11 +358,13 @@ private:
         clearPlan();
       }
       const std::string reason = audit.empty() ? r.message : "full-margin replay: " + audit;
-      setStatus("planning failed: " + reason);
+      plan_failure_ = "planning failed: " + reason;
+      setStatus(plan_failure_);
       pedestrianStatus("failed", reason);
       RCLCPP_WARN(get_logger(), "planning failed after %.0f ms: %s", r.stats.time_ms, reason.c_str());
       return;
     }
+    plan_failure_.clear();
     traj_ = tha::buildTrajectory(r.path, vehicle_, speed_, [this](const tha::Pose2D & q) {
           return planner_->bodyClearance(q);
         });
@@ -579,6 +588,11 @@ private:
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   }
 
+  void pedestrianHold(const std::string & reason)
+  {
+    setStatus((plan_failure_.empty() ? "" : plan_failure_ + "; ") + "pedestrian hold: " + reason);
+  }
+
   void pedestrianStatus(const std::string & state, const std::string & reason)
   {
     if (!pedestrian_status_pub_) {return;}
@@ -633,7 +647,7 @@ private:
   size_t seg_{0};
   uint32_t seg_count_{0};
   int replans_{0};
-  std::string last_status_;
+  std::string last_status_, plan_failure_;
 
   rclcpp::Publisher<tha::msg::Trajectory>::SharedPtr traj_pub_;
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;

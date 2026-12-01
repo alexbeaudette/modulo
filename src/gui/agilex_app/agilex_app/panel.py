@@ -1,5 +1,6 @@
 """The AgileX panel, as in RViz (src/gui/agilex_rviz): session, sensors, vehicle, pose and goal, view."""
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -11,7 +12,8 @@ import numpy as np
 from . import theme
 from .human_presence import PresenceClient
 from .map_view import LAYERS
-from .pedestrian_alignment import load_alignment
+from .pedestrian_alignment import load_alignment, store_map_alignment
+from .pedestrian_configuration import bind_configuration
 from .qt import QtCore, QtGui, QtWidgets
 
 MOVING_SPEED = 0.02   # [m/s]
@@ -30,6 +32,15 @@ def set_tone(widget, tone):
         widget.setProperty("tone", tone)
         widget.style().unpolish(widget)
         widget.style().polish(widget)
+
+
+def select_json_file(parent, title, initial_path):
+    # Keep the picker owned by the app window. Desktop/native picker plugins
+    # can fail to appear or open behind the app on the robot's Linux desktop.
+    path, _ = QtWidgets.QFileDialog.getOpenFileName(
+        parent.window(), title, str(initial_path), "JSON (*.json)", "",
+        QtWidgets.QFileDialog.DontUseNativeDialog)
+    return path
 
 
 def set_chip(label, text, tone):
@@ -346,6 +357,11 @@ class Panel(QtWidgets.QScrollArea):
             chips.addWidget(chip)
         chips.addStretch()
         session.addLayout(chips)
+        self.pedestrian_motion = QtWidgets.QWidget()
+        self.pedestrian_motion_layout = QtWidgets.QVBoxLayout(self.pedestrian_motion)
+        self.pedestrian_motion_layout.setContentsMargins(0, 0, 0, 0)
+        self.pedestrian_motion.hide()
+        session.addWidget(self.pedestrian_motion)
 
     def _sensors(self, layout):
         sensors = self._card(layout, "SENSORS AND MAPPING")
@@ -524,6 +540,7 @@ class Panel(QtWidgets.QScrollArea):
         self._presence_endpoint = ""
         self._presence_error = ""
         self._presence_alignment_map = None
+        self._presence_alignment_path = ""
         self._presence_alignment_error = ""
         self._presence_settings = QtCore.QSettings("agilex_stack", "app")
         self.lab_address = QtWidgets.QLineEdit()
@@ -553,29 +570,163 @@ class Panel(QtWidgets.QScrollArea):
         self.load_presence_alignment = QtWidgets.QPushButton("Load map alignment…")
         self.load_presence_alignment.clicked.connect(self._load_presence_alignment)
         card.addWidget(self.load_presence_alignment)
-        note = QtWidgets.QLabel("Lab detections do not slow or stop the robot")
+        self.pedestrian_enable = ToggleSwitch()
+        self.pedestrian_enable.setAccessibleName("Pedestrian protection")
+        self.pedestrian_enable.clicked.connect(self._toggle_pedestrian_protection)
+        card.addWidget(self._row("Pedestrian protection", self.pedestrian_enable))
+        self.pedestrian_configure = QtWidgets.QPushButton("Configure protection…")
+        self.pedestrian_configure.clicked.connect(self._configure_pedestrian_protection)
+        card.addWidget(self.pedestrian_configure)
+        self.pedestrian_configuration = QtWidgets.QLabel()
+        self.pedestrian_configuration.setWordWrap(True)
+        self.pedestrian_configuration.setObjectName("muted")
+        card.addWidget(self.pedestrian_configuration)
+        note = QtWidgets.QLabel("Pedestrian protection OFF · display only")
         note.setObjectName("chip")
         set_tone(note, "warn")
         note.setWordWrap(True)
-        card.addWidget(note)
+        self.pedestrian_motion_layout.addWidget(note)
         self.pedestrian_runtime = note
         self.pedestrian_runtime_detail = QtWidgets.QLabel()
         self.pedestrian_runtime_detail.setObjectName("muted")
         self.pedestrian_runtime_detail.setWordWrap(True)
-        card.addWidget(self.pedestrian_runtime_detail)
+        self.pedestrian_motion_layout.addWidget(self.pedestrian_runtime_detail)
         self.pedestrian_release = QtWidgets.QPushButton("Confirm route clear / release hold")
         self.pedestrian_release.setEnabled(False)
         self.pedestrian_release.setToolTip(
             "Check the entire continuing route and surroundings before confirming. "
-            "The supervisor checks fresh detections and measured rest before accepting.")
+            "The supervisor checks fresh detections and measured rest before accepting. "
+            "Without a route, this clears historical detections while keeping the hold; resend the goal to retry.")
         self.pedestrian_release.clicked.connect(lambda: self._pedestrian_action(False))
-        card.addWidget(self.pedestrian_release)
+        self.pedestrian_motion_layout.addWidget(self.pedestrian_release)
         self.pedestrian_reset = QtWidgets.QPushButton("Reset pedestrian source")
         self.pedestrian_reset.setEnabled(False)
         self.pedestrian_reset.setToolTip(
             "Acknowledge a restarted or reordered source. This does not release the vehicle hold.")
         self.pedestrian_reset.clicked.connect(lambda: self._pedestrian_action(True))
         card.addWidget(self.pedestrian_reset)
+
+    def _protection_bindings(self):
+        status = self.bridge.status.value
+        if not self.bridge.connected() or status.state != IDLE:
+            raise ValueError("Stop the session before configuring pedestrian protection")
+        if status.trailer or status.planner != "truck_hybrid_astar" or status.controller != "truck_mpc":
+            raise ValueError("Select Trailer off, Truck Hybrid A* and Truck MPC")
+        self._restore_presence_alignment()
+        if self.view._lanelet_name != status.map:
+            raise ValueError("Wait for the selected map to load")
+        alignment = self._presence_alignment_path
+        if not alignment:
+            raise ValueError("Load map alignment first")
+        root = Path(os.environ.get("AGILEX_STACK_ROOT", ".")).resolve()
+        maps = Path(os.environ.get("AGILEX_MAPS") or root / "maps")
+        return dict(map_id=status.map, map_file=maps / status.map / "lanelet2_map.osm",
+                    alignment_path=alignment, source_url=self.lab_address.text().strip(), mode=status.mode,
+                    directory=root / "config/pedestrian/app")
+
+    def _bind_pedestrian_profile(self, settings):
+        path = bind_configuration(settings, **self._protection_bindings())
+        self._presence_settings.setValue("pedestrian_profile", path)
+        self.bridge.send("SET_PEDESTRIAN_CONFIG", pedestrian_config=path)
+
+    def _toggle_pedestrian_protection(self, on):
+        # Reflect the requested state only after the session manager accepts it.
+        if not on:
+            self.bridge.send("SET_PEDESTRIAN_CONFIG", pedestrian_config="")
+        else:
+            status = self.bridge.status.value
+            profile = (getattr(status, "pedestrian_config", "") or
+                       self._presence_settings.value("pedestrian_profile", ""))
+            if not profile:
+                self._configure_pedestrian_protection()
+            else:
+                try:
+                    self._bind_pedestrian_profile(json.loads(Path(profile).read_text()))
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    QtWidgets.QMessageBox.warning(self, "Cannot enable pedestrian protection", str(error))
+        self._show_pedestrian_runtime()
+
+    def _configure_pedestrian_protection(self):
+        try:
+            bindings = self._protection_bindings()
+        except ValueError as error:
+            QtWidgets.QMessageBox.warning(self, "Cannot configure pedestrian protection", str(error))
+            return
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Pedestrian protection · Truck Hybrid A* + Truck MPC")
+        dialog.resize(700, 650)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        summary = QtWidgets.QLabel(f"Map: {bindings['map_id']}\nAlignment: {bindings['alignment_path']}\n"
+                                  f"Sensor: {bindings['source_url']}\n"
+                                  f"Session: {'Robot' if bindings['mode'] == 'robot' else 'Simulation'}\n"
+                                  "Review policy and cloud bounds below. Robot draft values are provisional "
+                                  "assumptions, not measurements; simulation examples are for Simulation. "
+                                  "Alignment must be verified.")
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        error_label = QtWidgets.QLabel()
+        error_label.setWordWrap(True)
+        error_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        error_label.setStyleSheet(f"color: {theme.BAD};")
+        layout.addWidget(error_label)
+        editor = QtWidgets.QPlainTextEdit()
+        layout.addWidget(editor)
+
+        def show_profile(path):
+            data = json.loads(Path(path).read_text())
+            editable = {k: data[k] for k in ("deployment", "policy", "cloud")}
+            if "assumptions" in data:
+                editable["assumptions"] = data["assumptions"]
+            editor.setPlainText(json.dumps(editable, indent=2))
+
+        status = self.bridge.status.value
+        profile = getattr(status, "pedestrian_config", "") or self._presence_settings.value("pedestrian_profile", "")
+        if not profile:
+            from ament_index_python.packages import get_package_share_directory
+            filename = "pedestrian.robot-draft.json" if bindings['mode'] == 'robot' else "pedestrian.example.json"
+            profile = Path(get_package_share_directory("agilex_bringup")) / "config" / filename
+        try:
+            show_profile(profile)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            editor.setPlainText(str(error))
+        load = QtWidgets.QPushButton("Load experiment settings…")
+        load.setAutoDefault(False)
+
+        def load_profile():
+            path = select_json_file(dialog, "Load pedestrian settings", profile)
+            if path:
+                try:
+                    show_profile(path)
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    QtWidgets.QMessageBox.warning(dialog, "Cannot load settings", str(error))
+
+        load.clicked.connect(load_profile)
+        layout.addWidget(load)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
+        save_button = buttons.button(QtWidgets.QDialogButtonBox.Save)
+        save_button.setText("Save and enable protection")
+        save_button.setDefault(True)
+        buttons.rejected.connect(dialog.reject)
+
+        def save():
+            try:
+                self._bind_pedestrian_profile(json.loads(editor.toPlainText()))
+                dialog.accept()
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+                message = str(error)
+                if message == "Load settings for deployment robot_experiment":
+                    message = ("The session is in Robot mode, but these settings are the simulation example. "
+                               "Load robot experiment settings with measured braking, reaction time and uncertainty bounds.")
+                elif "physical_validation=verified" in message:
+                    message = ("The saved map alignment is still an unverified candidate. Check the mapped person "
+                               "positions against measured positions in the lab and load the verified alignment before "
+                               "enabling protection. Saving the alignment with the map does not verify it.")
+                error_label.setText("Protection was not enabled: " + message)
+                QtWidgets.QMessageBox.warning(dialog, "Pedestrian protection was not enabled", message)
+
+        buttons.accepted.connect(save)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def _pedestrian_action(self, reset_source):
         action = getattr(self.bridge, "pedestrian_action", None)
@@ -588,10 +739,36 @@ class Panel(QtWidgets.QScrollArea):
         data = latest.value if latest is not None and latest.fresh(.3) else None
         current = getattr(self.bridge, "status", None)
         session = current.value if current is not None and self.bridge.connected() else None
+        configured = bool(session and getattr(session, "pedestrian_config", ""))
+        self.pedestrian_motion.setVisible(configured)
+        self.pedestrian_enable.setChecked(configured)
+        editable = bool(session and session.state == IDLE)
+        self.pedestrian_enable.setEnabled(editable)
+        self.pedestrian_configure.setEnabled(editable)
+        tip = "Stop the session to change protection. Truck Hybrid A* + Truck MPC, Trailer off."
+        self.pedestrian_enable.setToolTip(tip)
+        self.pedestrian_configure.setToolTip(tip)
+        config_detail = "Protection OFF · display only. Configure and enable before Start."
+        if configured:
+            config_detail = f"Configuration: {session.pedestrian_config}"
+            try:
+                settings = json.loads(Path(session.pedestrian_config).read_text())
+                config_detail = (f"Map: {settings['map_id']} · {settings['deployment']}\n"
+                                 f"Sensor: {settings['source_url']}\nAlignment: {settings['alignment_path']}")
+                assumptions = settings.get('assumptions')
+                if isinstance(assumptions, dict) and assumptions.get('status') == 'draft_unvalidated':
+                    config_detail += "\nDraft assumptions · physical bounds unvalidated"
+            except (OSError, ValueError, KeyError, TypeError):
+                config_detail += " · unavailable; configure again"
+        self.pedestrian_configuration.setText(config_detail)
         mismatch = bool(data and session and (
             (data.get("map_id") and data["map_id"] != session.map)
             or ("trailer" in data and data["trailer"] != session.trailer)))
-        enabled = bool(data and data["enabled"] and not mismatch)
+        enabled = bool(data and data["enabled"] and not mismatch and configured
+                       and session.state == ENGAGED)
+        waiting_for_route = bool(enabled and data["reason"] == "waiting_for_route")
+        self.pedestrian_release.setText("Confirm clear before retrying goal" if waiting_for_route else
+                                        "Confirm route clear / release hold")
         self.pedestrian_release.setEnabled(bool(enabled and data["stop_requested"]
                                                and data["operator_release_required"]))
         self.pedestrian_reset.setEnabled(bool(enabled and not data["source_fresh"]))
@@ -601,13 +778,18 @@ class Panel(QtWidgets.QScrollArea):
                       + (f" · {data['source_reason']}" if data.get("source_reason") else "")
                       + (f" · replan {data['replan_state']}" if data.get("replan_state") else ""))
             if data["operator_release_required"]:
-                detail += " · operator route check required"
+                detail += (" · Check the route, confirm clear, then resend the goal." if waiting_for_route else
+                           " · Check the route and confirm clear to resume.")
             tone = "warn" if data["stop_requested"] or not data["source_fresh"] else "good"
         else:
-            label = "Lab detections do not slow or stop the robot"
-            detail = ("Pedestrian supervisor configuration does not match this session" if mismatch else
-                      "Pedestrian supervisor disabled" if data else "Pedestrian supervisor unavailable")
+            label = "Protection requested · waiting for Engage" if configured else "Pedestrian protection OFF · display only"
+            detail = "Detections alone do not enable protection."
             tone = "warn"
+            if configured and session.state == ENGAGED:
+                label = "Pedestrian protection fault"
+                detail = ("Supervisor configuration does not match this session" if mismatch else
+                          "Pedestrian supervisor disabled" if data else "Pedestrian supervisor unavailable")
+                tone = "bad"
         self.pedestrian_runtime.setText(label)
         set_tone(self.pedestrian_runtime, tone)
         reply = getattr(self.bridge, "pedestrian_reply", None)
@@ -616,7 +798,10 @@ class Panel(QtWidgets.QScrollArea):
         self.pedestrian_runtime_detail.setText(detail)
 
     def _load_presence_alignment(self):
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load pedestrian map alignment", "", "JSON (*.json)")
+        map_name = self.view._lanelet_name
+        initial = (self._presence_alignment_path or (str(self._map_alignment_path(map_name)) if map_name else
+                   str(Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")))
+        path = select_json_file(self, "Load pedestrian map alignment", initial)
         if not path:
             return
         try:
@@ -631,8 +816,24 @@ class Panel(QtWidgets.QScrollArea):
         self.view.pedestrian_alignment = alignment
         self._presence_alignment_map = alignment.map_name
         self._presence_alignment_error = ""
-        self._presence_settings.setValue(self._presence_alignment_key(alignment.map_name), str(Path(path).resolve()))
+        self._remember_presence_alignment(path, alignment.map_name)
         self._show_presence()
+
+    def _map_alignment_path(self, map_name):
+        root = Path(os.environ.get("AGILEX_MAPS") or Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")
+        return root / map_name / "pedestrian_alignment.json"
+
+    def _remember_presence_alignment(self, path, map_name):
+        destination = self._map_alignment_path(map_name)
+        # A display-only client may not have the map locally. Retain the
+        # external file in that case; real local maps carry their own copy.
+        if destination.parent.is_dir():
+            try:
+                path = store_map_alignment(path, destination, map_name)
+            except OSError as error:
+                self._presence_alignment_error = f"Alignment loaded; could not save with map: {error}"
+        self._presence_alignment_path = str(Path(path).resolve())
+        self._presence_settings.setValue(self._presence_alignment_key(map_name), self._presence_alignment_path)
 
     @staticmethod
     def _presence_alignment_key(map_name):
@@ -645,10 +846,13 @@ class Panel(QtWidgets.QScrollArea):
             return
         self._presence_alignment_map = map_name
         self._presence_alignment_error = ""
+        self._presence_alignment_path = ""
         self.view.pedestrian_alignment = None
         if not map_name:
             return
-        path = self._presence_settings.value(self._presence_alignment_key(map_name), "")
+        map_alignment = self._map_alignment_path(map_name)
+        path = (str(map_alignment) if map_alignment.is_file() else
+                self._presence_settings.value(self._presence_alignment_key(map_name), ""))
         if not path:
             return
         try:
@@ -656,6 +860,7 @@ class Panel(QtWidgets.QScrollArea):
             if alignment.map_name != map_name:
                 raise ValueError("Saved file belongs to a different map")
             self.view.pedestrian_alignment = alignment
+            self._remember_presence_alignment(path, map_name)
         except (OSError, ValueError, TypeError) as error:
             self._presence_alignment_error = f"Saved alignment unavailable: {error}. Load map alignment again."
 
@@ -707,12 +912,19 @@ class Panel(QtWidgets.QScrollArea):
             text = "Update the lab helper to send person positions"
         else:
             if alignment.method == "global_raster_search_then_robust_planar_icp":
-                text = f"Candidate loaded · cloud inlier RMS {alignment.rmse_m:.3f} m"
-                if alignment.physical_validation != "verified":
+                if alignment.physical_validation == "verified":
+                    text = f"Map alignment verified · cloud inlier RMS {alignment.rmse_m:.3f} m"
+                else:
+                    text = f"Candidate loaded · cloud inlier RMS {alignment.rmse_m:.3f} m"
                     text += " · check positions in the lab"
             else:
-                text = f"Map alignment loaded · fit RMS {alignment.rmse_m:.3f} m"
+                label = "Map alignment verified" if alignment.physical_validation == "verified" else "Map alignment loaded"
+                text = f"{label} · fit RMS {alignment.rmse_m:.3f} m"
+            if self._presence_alignment_path:
+                text += (" · saved with map" if Path(self._presence_alignment_path) ==
+                         self._map_alignment_path(alignment.map_name).resolve() else " · saved in app settings")
         self.presence_alignment.setText(text)
+        self.presence_alignment.setToolTip(self._presence_alignment_error or self._presence_alignment_path)
         self.view.update()
 
     def closeEvent(self, event):

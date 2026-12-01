@@ -105,6 +105,7 @@ class SessionConfig:
     can_interface: str = "can0"
     imu_port: str = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
     steer_delay_s: float = 0.09
+    pedestrian_config: str = ""
 
     def __post_init__(self):
         if not isfinite(self.steer_delay_s) or self.steer_delay_s < 0:
@@ -127,7 +128,8 @@ class SessionConfig:
 
     def updated(self, **changes):
         """Apply changes, swapping in defaults where a planner or controller no longer fits."""
-        values = {name: value for name, value in changes.items() if value not in (None, "")}
+        values = {name: value for name, value in changes.items()
+                  if value is not None and (value != "" or name == "pedestrian_config")}
         mode, trailer = values.get("mode", self.mode), values.get("trailer", self.trailer)
         if values.get("planner", self.planner) not in planner_options(mode, trailer):
             values["planner"] = default_planner(trailer)
@@ -148,8 +150,24 @@ class SessionConfig:
                 f"trailer:={str(self.trailer).lower()}", f"planner:={self.planner}",
                 f"controller:={self.controller}", f"map:={self.map_name}",
                 f"can_interface:={self.can_interface}", f"imu_port:={self.imu_port}",
+                f"pedestrian_config:={self.pedestrian_config or 'disabled'}",
                 "rviz:=false", f"receive_only:={str(not active_can).lower()}",
                 *([f"steer_delay_s:={self.steer_delay_s}"] if self.mode == "simulation" else [])]
+
+
+def validate_pedestrian_config(config, root):
+    if not config.pedestrian_config:
+        return
+    from .pedestrian_node import load_runtime_config
+
+    if config.trailer or config.planner != "truck_hybrid_astar" or config.controller != "truck_mpc":
+        raise ValueError("Pedestrian protection requires Trailer off, Truck Hybrid A* and Truck MPC")
+    maps = Path(os.environ.get("AGILEX_MAPS") or Path(root) / "maps")
+    settings, _ = load_runtime_config(config.pedestrian_config, map_id=config.map_name,
+                                      map_file=maps / config.map_name / "lanelet2_map.osm")
+    deployment = "simulation" if config.mode == "simulation" else "robot_experiment"
+    if settings.get("deployment") != deployment:
+        raise ValueError(f"Pedestrian configuration deployment must be {deployment}")
 
 
 def can_is_up(interface):
@@ -241,6 +259,8 @@ class Session:
             raise RuntimeError("Stop the current session before changing configuration")
         components = components or config.observation_components
         self.config = config
+        # Validate protection before starting even observation/hardware processes.
+        validate_pedestrian_config(config, self.root)
         if config.mode == "robot":
             bring_up_can(config.can_interface)
             if not os.access(config.imu_port, os.R_OK | os.W_OK):

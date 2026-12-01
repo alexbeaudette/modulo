@@ -22,6 +22,7 @@ string controller
 string can_interface
 string imu_port
 float64 steer_delay_s 0.09 # selected simulation steering dead time, seconds
+string pedestrian_config  # requested protection config; empty means disabled (heartbeat confirms runtime)
 
 # Choices valid for this mode and trailer setting
 string[] maps

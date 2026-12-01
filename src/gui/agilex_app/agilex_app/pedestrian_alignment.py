@@ -6,7 +6,9 @@ or reflection. It assumes both frames have parallel vertical axes.
 from dataclasses import dataclass
 import json
 import math
+import os
 from pathlib import Path
+import tempfile
 
 import numpy as np
 
@@ -56,6 +58,27 @@ def load_alignment(path):
         raise ValueError("Invalid alignment method or physical validation status")
     required = ("map_name", "source_frame", "x", "y", "yaw", "rmse_m", "max_error_m")
     return Alignment(**{name: data[name] for name in required}, method=method, physical_validation=validation)
+
+
+def store_map_alignment(source, destination, map_name):
+    """Keep the original registration bytes/validation metadata beside the map."""
+    alignment = load_alignment(source)
+    if alignment.map_name != map_name:
+        raise ValueError(f"Alignment is for {alignment.map_name}, not {map_name}")
+    destination = Path(destination)
+    if Path(source).resolve() == destination.resolve():
+        return destination
+    raw = Path(source).read_bytes()
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.pedestrian_alignment-', delete=False) as out:
+            temporary = Path(out.name)
+            out.write(raw)
+        os.replace(temporary, destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return destination
 
 
 def fit_alignment(pairs, map_name, source_frame="ground_aligned_3", max_error_m=0.25):

@@ -1,0 +1,43 @@
+{
+  "schema": "agilex.pedestrian_runtime.v1",
+  "deployment": "robot_experiment",
+  "map_id": "REPLACE_WITH_SELECTED_MAP_NAME",
+  "map_sha256": "REPLACE_WITH_LANELET2_MAP_SHA256",
+  "alignment_path": "REPLACE_WITH_VERIFIED_ALIGNMENT_JSON",
+  "alignment_sha256": "REPLACE_WITH_ALIGNMENT_SHA256",
+  "source_url": "http://LAB_IP:8765",
+  "assumptions": {
+    "status": "draft_unvalidated",
+    "braking": "0.5 m/s^2 matches the existing Truck MPC limit; not measured chassis braking. Operator estimates roughly 0.05 m stopping distance, without a recorded initial speed or timing.",
+    "timing": "Reaction and acquisition-age bounds are provisional 0.5 s assumptions. The feed does not report acquisition age. Reaction allowance does not add a wait before commanding a stop.",
+    "position": "0.10 m is the operator's estimate of combined person-position error, not a physical calibration result. Alignment verification remains required.",
+    "tracking": "0.15 m retains the existing illustrative allowance for localization and departures from the predicted truck route; it is not a measured tracking-error bound.",
+    "person": "Operator-selected minimum radius 0.30 m and motion bound 1.0 m/s. Associated onboard LiDAR points can enlarge the fallback extent; uncertainty and observation age enlarge it separately."
+  },
+  "policy": {
+    "max_deceleration_mps2": 0.5,
+    "reaction_time_s": 0.5,
+    "stopping_margin_m": 0.2,
+    "clear_hold_s": 0.75,
+    "stopped_speed_mps": 0.02,
+    "forecast_horizon_s": 4.0,
+    "tracking_margin_m": 0.15,
+    "fallback_radius_m": 0.3,
+    "position_uncertainty_m": 0.1,
+    "person_speed_bound_mps": 1.0,
+    "acquisition_age_bound_s": 0.5,
+    "approach_fraction": 0.5,
+    "replan_delay_s": 3.0,
+    "replan_cooldown_s": 5.0,
+    "replan_timeout_s": 10.0,
+    "max_replans": 3
+  },
+  "cloud": {
+    "association_radius_m": 0.8,
+    "padding_m": 0.15,
+    "minimum_points": 8,
+    "min_z_m": 0.15,
+    "max_z_m": 2.2,
+    "max_age_s": 0.3
+  }
+}

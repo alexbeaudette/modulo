@@ -177,3 +177,56 @@ def test_stale_onboard_cloud_uses_fallback_and_reports_actual_extent_source(file
     _, fresh, boxes = node.current(100.)
     assert fresh and boxes[0].xmax == pytest.approx(2.4)
     assert "fallback" in node.cloud_reason
+
+
+def test_app_binds_current_map_alignment_and_endpoint_without_environment(files, tmp_path):
+    from agilex_app.pedestrian_configuration import bind_configuration
+    configuration, map_file, alignment, settings = files
+    settings.update(map_id="old map", map_sha256="old", alignment_sha256="old", source_url="http://old")
+    path = bind_configuration(settings, map_id="generated/current", map_file=map_file,
+                              alignment_path=alignment, source_url="current-lab:8765", mode="simulation",
+                              directory=tmp_path / "profiles")
+    data, _ = load_runtime_config(path, map_id="generated/current", map_file=map_file)
+    assert data["source_url"] == "http://current-lab:8765/human-presence"
+    assert data["alignment_path"] == str(alignment.resolve())
+    assert data["policy"] == settings["policy"] and data["cloud"] == settings["cloud"]
+
+
+def test_app_cannot_bless_candidate_or_convert_simulation_assumptions(files, tmp_path):
+    from agilex_app.pedestrian_configuration import bind_configuration
+    _, map_file, alignment, settings = files
+    args = dict(map_id="generated/current", map_file=map_file, alignment_path=alignment,
+                source_url="lab:8765", directory=tmp_path / "profiles")
+    with pytest.raises(ValueError, match="robot_experiment"):
+        bind_configuration(settings, mode="robot", **args)
+    candidate = json.loads(alignment.read_text())
+    candidate["physical_validation"] = "not_performed"
+    alignment.write_text(json.dumps(candidate))
+    with pytest.raises(ValueError, match="physical_validation"):
+        bind_configuration(settings, mode="simulation", **args)
+    assert not list((tmp_path / "profiles").glob("*.json"))
+
+
+def test_robot_draft_preserves_assumptions_and_enforces_alignment_bound(files, tmp_path):
+    from agilex_app.pedestrian_configuration import bind_configuration
+
+    draft = json.loads(TEMPLATE.with_name('pedestrian.robot-draft.json').read_text())
+    _, map_file, alignment, _ = files
+    args = dict(map_id='generated/current', map_file=map_file, alignment_path=alignment,
+                source_url='lab:8765', mode='robot', directory=tmp_path / 'profiles')
+    # User's 10 cm estimate cannot override an alignment that declares 20 cm.
+    with pytest.raises(ValueError, match='alignment maximum error'):
+        bind_configuration(draft, **args)
+    registration = json.loads(alignment.read_text())
+    registration.update(rmse_m=.04, max_error_m=.08, physical_validation='not_performed')
+    alignment.write_text(json.dumps(registration))
+    with pytest.raises(ValueError, match='physical_validation'):
+        bind_configuration(draft, **args)
+    # Synthetic qualified registration allows binding; assumption provenance
+    # remains in the runtime configuration and thus in its recorded evidence.
+    registration['physical_validation'] = 'verified'
+    alignment.write_text(json.dumps(registration))
+    path = bind_configuration(draft, **args)
+    data, _ = load_runtime_config(path, map_id='generated/current', map_file=map_file)
+    assert data['assumptions'] == draft['assumptions']
+    assert data['policy'] == draft['policy']

@@ -218,7 +218,7 @@ class PedestrianDecoder:
 class HttpPedestrianSource:
     """Poll on a daemon thread; snapshot reads never perform network IO."""
 
-    def __init__(self, url, alignment_path, map_id, max_age_s=.5, poll_interval_s=.2,
+    def __init__(self, url, alignment_path, map_id, max_age_s=.5, poll_interval_s=.05,
                  request_timeout_s=.8):
         self.url = endpoint_url(url)
         self.decoder = PedestrianDecoder(alignment_path, map_id, max_age_s)

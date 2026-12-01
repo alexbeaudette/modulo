@@ -12,6 +12,7 @@ uint8 CHECK_SENSORS = 7   # robot, while IDLE: check that the LiDAR, IMU and CAN
 uint8 RECORD_SENSORS = 8  # robot, while IDLE: start the sensors and record them for a map
 uint8 MAKE_MAP = 9        # while IDLE: make maps/generated/<map or bag> from the recording below
 uint8 SET_SIM_STEERING_DELAY = 10 # simulation: change steering dead time, idle or running
+uint8 SET_PEDESTRIAN_CONFIG = 11 # idle only: validated configuration path; empty disables protection
 
 uint8 command
 string mode               # CONFIGURE only: simulation | robot
@@ -23,6 +24,7 @@ string can_interface
 string imu_port
 string bag                # MAKE_MAP: source recording; RECORD/RECORD_SENSORS: optional new bag name
 float64 steer_delay_s 0.09 # CONFIGURE or SET_SIM_STEERING_DELAY, seconds
+string pedestrian_config  # SET_PEDESTRIAN_CONFIG only, exact map/alignment-bound JSON
 ---
 bool accepted
 string message

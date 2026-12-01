@@ -111,6 +111,96 @@ def experiment_files(tmp_path, source_url):
     return map_file, configuration
 
 
+def test_initial_collision_stays_visible_and_clearance_allows_held_goal_retry(tmp_path):
+    """An empty detection frame cannot release the start-collision dead end."""
+    executable = Path(get_package_prefix("truck_hybrid_astar")) / "lib/truck_hybrid_astar/truck_hybrid_astar_node"
+    if not executable.is_file():
+        pytest.skip("build the native truck planner before running the ROS gate")
+    with lab_source() as (source_url, update_source):
+        map_file, configuration = experiment_files(tmp_path, source_url)
+        update_source(people=[(.4, 0.)])
+        rclpy.init(args=["--ros-args", "-p", "agilex_sim:trailer_enabled:=false",
+            "-p", f"pedestrian_supervisor:configuration_file:={configuration}",
+            "-p", "pedestrian_supervisor:map_id:=synthetic_ros",
+            "-p", f"pedestrian_supervisor:map_file:={map_file}"])
+        executor = SingleThreadedExecutor()
+        nodes = []
+        process = None
+        with (tmp_path / "native_planner.log").open("w+") as planner_log:
+            try:
+                process = subprocess.Popen([str(executable), "--ros-args", "-p", f"map_file:={map_file}",
+                    "-p", "pedestrian_safety_enabled:=true"], stdout=planner_log, stderr=subprocess.STDOUT)
+                model = SimNode()
+                supervisor = create_node_class()()
+                harness = Node("initial_collision_harness")
+                nodes.extend((model, supervisor, harness))
+                for node in nodes:
+                    executor.add_node(node)
+                latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+                inhibit_pub = harness.create_publisher(Bool, "/vehicle/auto_inhibit", latched)
+                harness.create_timer(.05, lambda: inhibit_pub.publish(Bool(data=False)))
+                goal_pub = harness.create_publisher(PoseStamped, "/planning/mission_planning/goal", 1)
+                release_client = harness.create_client(Trigger, "/safety/pedestrian/release")
+                statuses = []
+                harness.create_subscription(String, "/planning/hybrid_astar/status",
+                    lambda msg: statuses.append(msg.data), latched)
+
+                def spin_until(predicate, timeout=6.):
+                    deadline = time.monotonic()+timeout
+                    while not predicate() and time.monotonic() < deadline:
+                        executor.spin_once(timeout_sec=.01)
+                        assert process.poll() is None
+                    assert predicate(), f"last decision={supervisor.last_report}; status={statuses[-3:]}"
+
+                def release():
+                    spin_until(release_client.service_is_ready)
+                    future = release_client.call_async(Trigger.Request())
+                    spin_until(future.done)
+                    assert future.result().success, future.result().message
+                    return future.result().message
+
+                spin_until(lambda: goal_pub.get_subscription_count() >= 2 and
+                    supervisor.last_report is not None and supervisor.last_report['source_fresh'] and
+                    supervisor.last_report['enabled'] and bool(supervisor.runtime.retained))
+                goal = PoseStamped()
+                goal.header.frame_id = 'map'
+                goal.pose.position.x = 3.
+                goal.pose.orientation.w = 1.
+                goal_pub.publish(goal)
+                spin_until(lambda: bool(statuses) and 'start pose is in collision' in statuses[-1]
+                    and 'pedestrian hold' in statuses[-1])
+                assert not supervisor.runtime.route
+                # Current detections survive an explicit route check too.
+                assert 'resend the goal' in release()
+                assert supervisor.runtime.retained and not supervisor.runtime.authorized
+                update_source(people=[])
+                spin_until(lambda: supervisor.source.snapshot().fresh and not supervisor.source.snapshot().xy)
+                assert supervisor.runtime.retained and 'start pose is in collision' in statuses[-1]
+                assert 'resend the goal' in release()
+                assert not supervisor.runtime.retained and not supervisor.runtime.authorized
+                # Clearance is carried by the supervisor's periodic overlay.
+                # Let it reach the native node before submitting the next goal.
+                deadline = time.monotonic()+.25
+                while time.monotonic() < deadline:
+                    executor.spin_once(timeout_sec=.01)
+                goal_pub.publish(goal)
+                spin_until(lambda: bool(supervisor.runtime.route))
+                spin_until(lambda: 'retaining goal and current reference' in statuses[-1])
+                assert 'planning failed' not in statuses[-1]
+                assert supervisor.last_report['stop_requested']
+                assert supervisor.last_report['operator_release_required']
+                assert model.model._speed_target == 0.
+            finally:
+                if process is not None:
+                    process.terminate()
+                    process.wait(timeout=5.)
+                for node in reversed(nodes):
+                    executor.remove_node(node)
+                    node.destroy_node()
+                executor.shutdown()
+                rclpy.shutdown()
+
+
 @pytest.mark.parametrize("direction", [1, -1])
 def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction):
     """A held path survives a stall interval and an empty, unqualified source."""
@@ -215,6 +305,24 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                 np.testing.assert_array_equal(controller.follower.path, retained_reference)
                 assert not any("stalled" in status for status in statuses)
 
+                # An intrusion beside the leading body requires an immediate
+                # stop in either gear, unlike the farther slowdown above.
+                observation_changed_at = time.monotonic()
+                update_source(people=[(model.model.state.x+direction*.4, 0.)])
+                spin_until(lambda: supervisor.source.snapshot().fresh and bool(supervisor.source.snapshot().xy)
+                           and supervisor.last_report['stop_requested'] and model.model._speed_target == 0., timeout=1.)
+                (tmp_path / 'response_timing.json').write_text(json.dumps(dict(
+                    direction=direction, case='near_body_intrusion',
+                    http_change_to_zero_applied_target_s=time.monotonic()-observation_changed_at)))
+                spin_until(lambda: abs(model.model.state.velocity) <= .02)
+                near_hold_x = model.model.state.x
+                update_source(people=[])
+                spin_until(lambda: supervisor.source.snapshot().fresh and not supervisor.source.snapshot().xy)
+                assert model.model._speed_target == 0.
+                release()
+                spin_until(lambda: direction*(model.model.state.x-near_hold_x) > .1 and
+                           direction*model.model.state.velocity > .08)
+
                 # Losing the actual HTTP source stops the applied simulated target.
                 update_source(connected=False)
                 spin_until(lambda: not supervisor.source.snapshot().fresh and
@@ -224,6 +332,42 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                 spin_for(.5)
                 assert model.model._speed_target == 0., "source recovery must not restart motion"
                 assert supervisor.last_report["operator_release_required"]
+                release()
+                recovered_x = model.model.state.x
+                spin_until(lambda: direction*(model.model.state.x-recovered_x) > .1 and
+                           direction*model.model.state.velocity > .08)
+
+                # Kill the supervisor itself while the MPC is requesting motion.
+                # Observe the published command AND the simulator's applied target.
+                # Other feedback and the HTTP server continue to run normally.
+                supervisor.source.close()
+                executor.remove_node(supervisor)
+                nodes.remove(supervisor)
+                supervisor.destroy_node()
+                lost_supervisor = supervisor
+                spin_until(lambda: controller._pedestrian_decision.current().stop_requested and
+                           model.model._speed_target == 0. and abs(model.model.state.velocity) <= .02)
+                lost_station = controller.follower.station
+                command_start = len(commands)
+                spin_for(.7)
+                assert commands[command_start:] and all(v == 0. for v in commands[command_start:])
+                assert controller.follower.station == lost_station
+                np.testing.assert_array_equal(controller.follower.path, retained_reference)
+
+                # A new supervisor/heartbeat alone cannot release the stopped truck.
+                supervisor = create_node_class()()
+                nodes.append(supervisor)
+                executor.add_node(supervisor)
+                assert supervisor is not lost_supervisor
+                spin_until(lambda: bool(supervisor.runtime.route) and supervisor.source.snapshot().fresh
+                           and supervisor.last_report is not None)
+                spin_for(.5)
+                assert supervisor.last_report["operator_release_required"]
+                assert model.model._speed_target == 0.
+                release()
+                restart_x = model.model.state.x
+                spin_until(lambda: direction*(model.model.state.x-restart_x) > .1 and
+                           direction*model.model.state.velocity > .08)
             finally:
                 if supervisor is not None:
                     supervisor.source.close()
@@ -238,3 +382,129 @@ def test_http_person_yield_reaches_simulated_applied_command(tmp_path, direction
                         process.kill()
                         process.wait(timeout=2.)
                 rclpy.shutdown()
+
+
+@pytest.mark.parametrize('direction', [1, -1])
+@pytest.mark.parametrize('protection', [True, False])
+def test_normal_app_session_launch_enables_protection_and_release(tmp_path, monkeypatch, direction, protection):
+    """App service -> real managed launch files -> native planner/MPC/simulator.
+
+    Unlike the lower-level chain, the real session manager owns the inhibit
+    heartbeat here; omission of its simulation heartbeat must fail this gate.
+    """
+    from agilex_bringup.session_node import SessionManager
+    from agilex_msgs.srv import SessionCommand
+    from nav_msgs.msg import Odometry
+
+    root = Path(__file__).resolve().parents[1]
+    with lab_source() as (source_url, update_source):
+        map_file, configuration = experiment_files(tmp_path, source_url)
+        (tmp_path / 'pointcloud_map.pcd').write_text(
+            'VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n'
+            'WIDTH 4\nHEIGHT 1\nPOINTS 4\nDATA ascii\n-6 -4 0\n6 -4 0\n6 4 0\n-6 4 0\n')
+        # Absolute map names are supported by the normal app/launch contract.
+        settings = json.loads(configuration.read_text())
+        alignment = Path(settings['alignment_path'])
+        registration = json.loads(alignment.read_text())
+        registration['map_name'] = str(tmp_path)
+        alignment.write_text(json.dumps(registration))
+        settings.update(map_id=str(tmp_path), alignment_sha256=hashlib.sha256(alignment.read_bytes()).hexdigest())
+        configuration.write_text(json.dumps(settings))
+        monkeypatch.delenv('AGILEX_PEDESTRIAN_CONFIG', raising=False)
+        rclpy.init()
+        executor = SingleThreadedExecutor()
+        manager = SessionManager(root)
+        harness = Node('normal_app_pedestrian_test')
+        executor.add_node(manager)
+        executor.add_node(harness)
+        latest = dict(pose=None, command=None, decision=None)
+        harness.create_subscription(Odometry, '/localization/kinematic_state',
+            lambda msg: latest.update(pose=(msg.pose.pose.position.x, msg.twist.twist.linear.x)), 10)
+        harness.create_subscription(Control, '/control/command/control_cmd',
+            lambda msg: latest.update(command=msg.longitudinal.velocity), 10)
+        harness.create_subscription(String, '/safety/pedestrian/decision',
+            lambda msg: latest.update(decision=json.loads(msg.data)), 10)
+        client = harness.create_client(SessionCommand, '/agilex/session/command')
+        release_client = harness.create_client(Trigger, '/safety/pedestrian/release')
+        goal_pub = harness.create_publisher(PoseStamped, '/planning/mission_planning/goal', 1)
+
+        def spin_until(predicate, timeout=12.):
+            deadline = time.monotonic()+timeout
+            while not predicate() and time.monotonic() < deadline:
+                executor.spin_once(timeout_sec=.01)
+            assert predicate(), f'{manager.message}; last={latest}; logs={manager.session.log_dir}'
+
+        def spin_for(seconds):
+            until = time.monotonic()+seconds
+            while time.monotonic() < until:
+                executor.spin_once(timeout_sec=.01)
+
+        def command(name, **fields):
+            spin_until(client.service_is_ready)
+            result = client.call_async(SessionCommand.Request(command=getattr(SessionCommand.Request, name), **fields))
+            spin_until(result.done)
+            assert result.result().accepted, result.result().message
+            spin_until(lambda: not manager.busy)
+
+        def release():
+            spin_until(release_client.service_is_ready)
+            result = release_client.call_async(Trigger.Request())
+            spin_until(result.done)
+            assert result.result().success, result.result().message
+
+        try:
+            command('CONFIGURE', mode='simulation', trailer=False, map=str(tmp_path),
+                    planner='truck_hybrid_astar', controller='truck_mpc')
+            command('SET_PEDESTRIAN_CONFIG', pedestrian_config=str(configuration) if protection else '')
+            if not protection:
+                # An OFF toggle must override the old activation mechanism too.
+                monkeypatch.setenv('AGILEX_PEDESTRIAN_CONFIG', '/must-not-be-loaded.json')
+            command('START')
+            spin_until(lambda: manager.ready() and latest['pose'] is not None)
+            start_x = latest['pose'][0]
+            command('ENGAGE')
+            if protection:
+                spin_until(lambda: latest['decision'] is not None and latest['decision']['enabled'])
+            # The session and visualization also subscribe to goals. Wait for
+            # the actual native planner, rather than counting those endpoints.
+            spin_until(lambda: any(info.node_name == 'planner' for info in
+                harness.get_subscriptions_info_by_topic('/planning/mission_planning/goal')))
+            if protection:
+                spin_until(lambda: any(info.node_name == 'pedestrian_supervisor' for info in
+                    harness.get_subscriptions_info_by_topic('/planning/mission_planning/goal')))
+            goal = PoseStamped()
+            goal.header.frame_id = 'map'
+            goal.pose.position.x = start_x+direction*1.5
+            goal.pose.position.y = -.3
+            goal.pose.orientation.w = 1.
+            goal_pub.publish(goal)
+            if not protection:
+                spin_until(lambda: direction*(latest['pose'][0]-start_x) > .1 and direction*latest['pose'][1] > .05)
+                assert latest['decision'] is None
+                assert direction*latest['command'] > 0.
+                command('STOP')
+                assert not manager.session.processes
+                return
+            spin_until(lambda: latest['decision']['requested_speed_mps'] > 0.)
+            assert latest['command'] == 0.
+            release()
+            spin_until(lambda: direction*(latest['pose'][0]-start_x) > .1 and direction*latest['pose'][1] > .05)
+            update_source(people=[(latest['pose'][0]+direction*.6, -.3)])
+            spin_until(lambda: latest['decision']['stop_requested'] and latest['command'] == 0.
+                       and abs(latest['pose'][1]) <= .02)
+            update_source(people=[])
+            held_x = latest['pose'][0]
+            spin_for(.7)
+            assert latest['decision']['enabled'], 'managed simulation must keep publishing session permission'
+            assert latest['decision']['operator_release_required'] and latest['command'] == 0.
+            assert latest['pose'][0] == pytest.approx(held_x, abs=.01)
+            release()
+            spin_until(lambda: direction*(latest['pose'][0]-held_x) > .1 and direction*latest['pose'][1] > .05)
+            command('STOP')
+            assert not manager.session.processes
+        finally:
+            manager.shutdown()
+            executor.shutdown()
+            harness.destroy_node()
+            manager.destroy_node()
+            rclpy.shutdown()

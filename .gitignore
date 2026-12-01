@@ -11,4 +11,5 @@ rosbags/
 maps/generated/
 config/hitch_calibration.yaml
 config/pedestrian_alignments/
+config/pedestrian/app/
 maps/backups

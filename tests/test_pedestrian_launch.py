@@ -87,6 +87,14 @@ def test_disabled_config_preserves_single_unguarded_controller(launch_module):
     assert 'pedestrian_safety_enabled' not in nodes[0].parameters[-1]
 
 
+def test_explicit_disable_sentinel_overrides_inherited_environment(launch_module, monkeypatch):
+    module, Node, _ = launch_module
+    monkeypatch.setenv('AGILEX_PEDESTRIAN_CONFIG', '/inherited.json')
+    nodes = [a for a in module._setup(configured_context(pedestrian_config='disabled')) if isinstance(a, Node)]
+    assert [n.executable for n in nodes] == ['truck_mpc']
+    assert 'pedestrian_safety_enabled' not in nodes[0].parameters[-1]
+
+
 @pytest.mark.parametrize('change', [dict(trailer='true', planner='v5_planner'),
     dict(controller='truck_lqr'), dict(planner='straight_line_planner')])
 def test_unsupported_combinations_fail_preflight(launch_module, change):
