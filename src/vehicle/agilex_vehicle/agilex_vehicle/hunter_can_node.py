@@ -33,7 +33,7 @@ class HunterCanNode(Node):
     def __init__(self, bus_factory=None) -> None:
         super().__init__("hunter_can")
 
-        self.declare_parameter("can_interface", "can0")
+        self.declare_parameter("can_interface", "can1")
         self.declare_parameter("receive_only", False)
         self.declare_parameter("manual_only", False)
         self.declare_parameter("send_rate_hz", 50.0)
@@ -47,7 +47,7 @@ class HunterCanNode(Node):
         self.declare_parameter("wheel_base", 0.65)
         self.declare_parameter("steering_reference_wheelbase", 0.65)
         self.declare_parameter("max_speed_mps", 0.5)
-        self.declare_parameter("max_steer_raw", 640)
+        self.declare_parameter("max_steer_raw", 557)
         # Joystick (sensor_msgs/Joy from joy_node). Indices follow the Xbox
         # layout that joy_node reports for most USB pads.
         self.declare_parameter("joy_enabled", True)

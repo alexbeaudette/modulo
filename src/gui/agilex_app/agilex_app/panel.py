@@ -12,7 +12,7 @@ import numpy as np
 from . import theme
 from .human_presence import PresenceClient
 from .map_view import LAYERS
-from .pedestrian_alignment import load_alignment, store_map_alignment
+from .pedestrian_alignment import load_alignment, store_map_alignment, verify_map_alignment
 from .pedestrian_configuration import bind_configuration
 from .qt import QtCore, QtGui, QtWidgets
 
@@ -349,6 +349,7 @@ class Panel(QtWidgets.QScrollArea):
         self.message.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
         self.message.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         session.addWidget(self.message)
+        self._collision_override_controls(session)
         chips = QtWidgets.QHBoxLayout()
         chips.setSpacing(6)
         self.health = [self._chip() for _ in range(5)]
@@ -415,12 +416,17 @@ class Panel(QtWidgets.QScrollArea):
     def _hitch_calibration(self, layout):
         body = self._card(layout, "HITCH CALIBRATION")
         self.hitch_calibration_card = body.parentWidget()
-        hint = QtWidgets.QLabel("Align the truck and trailer centre lines, then hold still for 3–5 seconds before setting zero.")
+        hint = QtWidgets.QLabel("Align truck and trailer. Hold still for 3–5 seconds, then press Set 0°. "
+                               "Recording alone does not save calibration.")
         hint.setWordWrap(True)
         body.addWidget(hint)
         self.hitch_start = QtWidgets.QPushButton("Start calibration recording")
         self.hitch_start.clicked.connect(self._start_hitch_calibration)
         body.addWidget(self.hitch_start)
+        self.hitch_zero = QtWidgets.QPushButton("Set 0° (straight)")
+        self.hitch_zero.setEnabled(False)
+        self.hitch_zero.clicked.connect(lambda: self.bridge.calibrate_hitch())
+        body.addWidget(self.hitch_zero)
         self.hitch_preview = QtWidgets.QCheckBox("Show trailer detection points")
         self.hitch_preview.setToolTip("Green points are used by the estimator; the green box is its detection region.")
         self.hitch_preview.toggled.connect(self._preview_hitch)
@@ -428,9 +434,6 @@ class Panel(QtWidgets.QScrollArea):
         self.hitch_readout = QtWidgets.QLabel("Waiting for estimator")
         self.hitch_readout.setWordWrap(True)
         body.addWidget(self.hitch_readout)
-        self.hitch_zero = QtWidgets.QPushButton("Set straight / zero")
-        self.hitch_zero.clicked.connect(lambda: self.bridge.calibrate_hitch())
-        body.addWidget(self.hitch_zero)
         toggle = QtWidgets.QToolButton()
         toggle.setText("Detection region and direction ▸")
         toggle.setCheckable(True)
@@ -478,7 +481,7 @@ class Panel(QtWidgets.QScrollArea):
 
     def _show_hitch_calibration(self, status):
         visible = self.connected and status.mode == "robot" and status.trailer
-        self.hitch_calibration_card.setVisible(visible)
+        self.hitch_calibration_card.setVisible(visible and self.state in (IDLE, OBSERVING, RECORDING))
         self.view.hitch_calibration = visible and self.state in (OBSERVING, RECORDING) and self.hitch_preview.isChecked()
         self.hitch_start.setEnabled(visible and self.state == IDLE)
         self.hitch_preview.setEnabled(visible and self.state in (IDLE, OBSERVING, RECORDING))
@@ -493,17 +496,28 @@ class Panel(QtWidgets.QScrollArea):
             raw_text = "—" if raw is None else f"{raw:+.1f}°"
             jitter = "—" if std is None else f"{std:.1f}°"
             state = ("No trailer face — adjust detection region" if data.get('points', 0) < 10 else
+                     "Estimate rejected / angle unstable — check trailer detection points and region"
+                     if 'filtered_deg' in data and data['filtered_deg'] is None else
                      "Waiting for stationary CAN feedback" if not data.get('stationary') else
-                     "Steady — ready to zero" if data.get("ready") else "Hold still / collecting samples")
+                     "Steady — ready to zero" if data.get("ready") else
+                     "Angle unstable — check trailer detection points and region" if std is not None and std > 2. else
+                     f"Collecting steady samples: {data.get('samples', 0)}/25; need at least 3 seconds")
+            if not active:
+                state = "Disengage to calibrate" if self.state == ENGAGED else "Start sensors to set 0°; recording alone does not save zero."
             self.hitch_readout.setText(f"Angle {angle_text} · raw {raw_text}\n"
                                       f"{data.get('points', 0)} points · variation {jitter}\n{state}")
+            self.hitch_zero.setToolTip("Save the current aligned pose as 0°" if self.hitch_zero.isEnabled() else state)
             if not self._hitch_settings_loaded:
                 for key, spin in self.hitch_roi.items():
                     spin.setValue(data[key])
                 self.hitch_flip.setChecked(data['hitch_angle_sign'] < 0)
                 self._hitch_settings_loaded = True
         else:
-            self.hitch_readout.setText("Waiting for estimator" if active else "Start a calibration recording to see the trailer.")
+            message = ("Waiting for live estimator feedback" if active else
+                       "Start calibration recording or Start an observation session to set 0°. "
+                       "A saved recording does not apply calibration automatically.")
+            self.hitch_readout.setText(message)
+            self.hitch_zero.setToolTip(message)
             self._hitch_settings_loaded = False
         reply = getattr(self.bridge, "hitch_reply", None)
         if reply is not None:
@@ -536,6 +550,8 @@ class Panel(QtWidgets.QScrollArea):
 
     def _presence(self, layout):
         card = self._card(layout, "LAB PEDESTRIANS")
+        self.presence_card = card.parentWidget()
+        self.presence_card.setVisible(getattr(self.bridge.status.value, "mode", None) != "simulation")
         self.presence_client = PresenceClient()
         self._presence_endpoint = ""
         self._presence_error = ""
@@ -570,6 +586,29 @@ class Panel(QtWidgets.QScrollArea):
         self.load_presence_alignment = QtWidgets.QPushButton("Load map alignment…")
         self.load_presence_alignment.clicked.connect(self._load_presence_alignment)
         card.addWidget(self.load_presence_alignment)
+        self.verify_presence_alignment = QtWidgets.QPushButton("Verify alignment…")
+        self.verify_presence_alignment.setEnabled(False)
+        self.verify_presence_alignment.clicked.connect(self._verify_presence_alignment)
+        card.addWidget(self.verify_presence_alignment)
+        self._alignment_process = None
+        self.generate_presence_alignment = QtWidgets.QPushButton("Generate map alignment")
+        self.generate_presence_alignment.setToolTip(
+            "Match the bundled node 3 cloud to the selected map. Use a new capture if the sensor has moved.")
+        self.generate_presence_alignment.clicked.connect(self._generate_presence_alignment)
+        card.addWidget(self.generate_presence_alignment)
+        self.alignment_generation_status = QtWidgets.QLabel()
+        self.alignment_generation_status.setWordWrap(True)
+        card.addWidget(self.alignment_generation_status)
+        self.alignment_diagnostics = QtWidgets.QPushButton("Open alignment results")
+        self.alignment_diagnostics.hide()
+        self.alignment_diagnostics.clicked.connect(lambda: QtGui.QDesktopServices.openUrl(
+            QtCore.QUrl.fromLocalFile(str(self._alignment_output))))
+        card.addWidget(self.alignment_diagnostics)
+        self.load_generated_alignment = QtWidgets.QPushButton("Load generated alignment")
+        self.load_generated_alignment.hide()
+        self.load_generated_alignment.clicked.connect(lambda: self._apply_presence_alignment(
+            self._alignment_output / "node3_alignment_candidate.json"))
+        card.addWidget(self.load_generated_alignment)
         self.pedestrian_enable = ToggleSwitch()
         self.pedestrian_enable.setAccessibleName("Pedestrian protection")
         self.pedestrian_enable.clicked.connect(self._toggle_pedestrian_protection)
@@ -661,7 +700,7 @@ class Panel(QtWidgets.QScrollArea):
                                   f"Session: {'Robot' if bindings['mode'] == 'robot' else 'Simulation'}\n"
                                   "person_radius_m sets the final circle radius in metres. Robot draft values are provisional "
                                   "assumptions, not measurements; simulation examples are for Simulation. "
-                                  "Alignment must be verified.")
+                                  "Use Lab pedestrians → Verify alignment… after the physical position check.")
         summary.setWordWrap(True)
         layout.addWidget(summary)
         error_label = QtWidgets.QLabel()
@@ -719,8 +758,8 @@ class Panel(QtWidgets.QScrollArea):
                                "Load robot experiment settings with measured braking, reaction time and uncertainty bounds.")
                 elif "physical_validation=verified" in message:
                     message = ("The saved map alignment is still an unverified candidate. Check the mapped person "
-                               "positions against measured positions in the lab and load the verified alignment before "
-                               "enabling protection. Saving the alignment with the map does not verify it.")
+                               "positions against actual positions in the lab, then use Lab pedestrians → "
+                               "Verify alignment… and confirm the check. Reopen Configure protection… afterward.")
                 error_label.setText("Protection was not enabled: " + message)
                 QtWidgets.QMessageBox.warning(dialog, "Pedestrian protection was not enabled", message)
 
@@ -745,10 +784,10 @@ class Panel(QtWidgets.QScrollArea):
         editable = bool(session and session.state == IDLE)
         self.pedestrian_enable.setEnabled(editable)
         self.pedestrian_configure.setEnabled(editable)
-        tip = "Stop the session to change protection. Required for Robot motion; supports every controller with Truck Hybrid A*, V5 or C++ V5."
+        tip = "Stop the session to change protection. Optional; supports every controller with Truck Hybrid A*, V5 or C++ V5."
         self.pedestrian_enable.setToolTip(tip)
         self.pedestrian_configure.setToolTip(tip)
-        config_detail = "Protection OFF · display only. Configure and enable before Start."
+        config_detail = "Protection OFF · detections are display only. Driving remains available."
         if configured:
             config_detail = f"Configuration: {session.pedestrian_config}"
             try:
@@ -795,16 +834,89 @@ class Panel(QtWidgets.QScrollArea):
                 detail = ("Supervisor configuration does not match this session" if mismatch else
                           f"{data['reason']} · {data.get('source_reason', '')}" if data else "Pedestrian supervisor unavailable")
                 tone = "bad"
-            elif session and session.mode == 'robot' and not configured:
-                label = 'Robot Engage blocked · protection OFF'
-                detail = 'Stop the session, configure and enable pedestrian protection before engaging.'
-                tone = 'bad'
         self.pedestrian_runtime.setText(label)
         set_tone(self.pedestrian_runtime, tone)
         reply = getattr(self.bridge, "pedestrian_reply", None)
         if reply:
             detail += " · " + reply[1]
         self.pedestrian_runtime_detail.setText(detail)
+
+    def _generate_presence_alignment(self):
+        if self._alignment_process is not None:
+            return
+        map_name = self.view._lanelet_name
+        if not map_name:
+            self.alignment_generation_status.setText("Select a map first.")
+            return
+        status = self.bridge.status.value
+        if self.bridge.connected() and status.map != map_name:
+            self.alignment_generation_status.setText("Wait for the selected map to finish loading.")
+            return
+        root = Path(os.environ.get("AGILEX_STACK_ROOT", ".")).resolve()
+        self._alignment_map = map_name
+        self._alignment_output = root / "config/pedestrian_alignments" / f"app_{time.time_ns()}"
+        self._alignment_log = ""
+        process = QtCore.QProcess(self)
+        self._alignment_process = process
+        process.setWorkingDirectory(str(root))
+        process.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        process.readyReadStandardOutput.connect(self._alignment_progress)
+        process.finished.connect(self._alignment_finished)
+        process.errorOccurred.connect(self._alignment_process_error)
+        self.generate_presence_alignment.setEnabled(False)
+        self.generate_presence_alignment.setText("Generating alignment…")
+        self.alignment_generation_status.setText(f"Matching node 3 to {map_name}. This may take a few minutes.")
+        self.alignment_diagnostics.hide()
+        self.load_generated_alignment.hide()
+        process.start("bash", [str(root / "scripts/align_pedestrians.sh"), "--map", map_name,
+                               "--output", str(self._alignment_output)])
+
+    def _alignment_progress(self):
+        process = self._alignment_process
+        if process is None:
+            return
+        self._alignment_log = (self._alignment_log + bytes(process.readAllStandardOutput()).decode(
+            "utf-8", errors="replace"))[-16000:]
+        self.alignment_generation_status.setToolTip(self._alignment_log)
+        lines = self._alignment_log.strip().splitlines()
+        if lines:
+            self.alignment_generation_status.setText(lines[-1])
+
+    def _alignment_process_error(self, error):
+        if error == QtCore.QProcess.FailedToStart:
+            self._alignment_log = self._alignment_process.errorString()
+            self._alignment_finished(-1, QtCore.QProcess.CrashExit)
+
+    def _alignment_finished(self, exit_code, exit_status):
+        self._alignment_progress()
+        process, self._alignment_process = self._alignment_process, None
+        if process is None:
+            return
+        process.deleteLater()
+        self.generate_presence_alignment.setEnabled(True)
+        self.generate_presence_alignment.setText("Generate map alignment")
+        self.alignment_diagnostics.setVisible(self._alignment_output.is_dir())
+        self.alignment_generation_status.setToolTip(self._alignment_log)
+        if exit_code != 0 or exit_status != QtCore.QProcess.NormalExit:
+            lines = self._alignment_log.strip().splitlines()
+            reason = lines[-1] if lines else "Alignment process stopped unexpectedly."
+            self.alignment_generation_status.setText(f"Could not generate alignment: {reason}")
+            return
+        path = self._alignment_output / "node3_alignment_candidate.json"
+        try:
+            alignment = load_alignment(path)
+            if alignment.map_name != self._alignment_map:
+                raise ValueError("Generated alignment belongs to a different map")
+        except (OSError, ValueError, TypeError) as error:
+            self.alignment_generation_status.setText(f"Generated alignment could not be read: {error}")
+            return
+        self.load_generated_alignment.show()
+        if self.view._lanelet_name != self._alignment_map:
+            self.alignment_generation_status.setText(
+                f"Alignment generated for {self._alignment_map}. Select that map and load the result.")
+            return
+        self.alignment_generation_status.setText(
+            "Alignment generated. Open results to check the overlay, then load the generated alignment and check person positions in the lab.")
 
     def _load_presence_alignment(self):
         map_name = self.view._lanelet_name
@@ -813,6 +925,38 @@ class Panel(QtWidgets.QScrollArea):
         path = select_json_file(self, "Load pedestrian map alignment", initial)
         if not path:
             return
+        self._apply_presence_alignment(path)
+
+    def _verify_presence_alignment(self):
+        try:
+            self._restore_presence_alignment()
+            map_name = self.view._lanelet_name
+            alignment = self.view.pedestrian_alignment
+            status = self.bridge.status.value
+            if self.bridge.connected() and status.state != IDLE:
+                raise ValueError("Stop the session before verifying the alignment")
+            if self.bridge.connected() and status.map != map_name:
+                raise ValueError("Wait for the selected map to finish loading")
+            if not alignment or alignment.map_name != map_name or not self._presence_alignment_path:
+                raise ValueError("Load an alignment for the selected map first")
+            destination = self._map_alignment_path(map_name)
+            map_file = destination.parent / "lanelet2_map.osm"
+            if not map_file.is_file():
+                raise ValueError("The selected map must be available locally to save verification")
+            answer = QtWidgets.QMessageBox.question(
+                self, "Verify physical alignment",
+                f"Map: {map_name}\n\nHave you checked that the displayed person positions match actual "
+                "positions in the lab?\n\nYes records your physical check for this map. "
+                "It does not measure position error or enable pedestrian protection.",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+            verify_map_alignment(self._presence_alignment_path, destination, map_name, map_file)
+            self._apply_presence_alignment(destination)
+        except (OSError, ValueError, TypeError) as error:
+            QtWidgets.QMessageBox.warning(self, "Cannot verify alignment", str(error))
+
+    def _apply_presence_alignment(self, path):
         try:
             alignment = load_alignment(path)
             if alignment.map_name != self.view._lanelet_name:
@@ -821,12 +965,13 @@ class Panel(QtWidgets.QScrollArea):
                                  "Use an alignment calculated for the selected map.")
         except (OSError, ValueError, TypeError) as error:
             QtWidgets.QMessageBox.warning(self, "Cannot load alignment", str(error))
-            return
+            return False
         self.view.pedestrian_alignment = alignment
         self._presence_alignment_map = alignment.map_name
         self._presence_alignment_error = ""
         self._remember_presence_alignment(path, alignment.map_name)
         self._show_presence()
+        return True
 
     def _map_alignment_path(self, map_name):
         root = Path(os.environ.get("AGILEX_MAPS") or Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")
@@ -896,6 +1041,7 @@ class Panel(QtWidgets.QScrollArea):
         self.presence_connect.setText(label)
 
     def _show_presence(self):
+        self.presence_card.setVisible(getattr(self.bridge.status.value, "mode", None) != "simulation")
         self._show_pedestrian_runtime()
         self._restore_presence_alignment()
         status = self.presence_client.status()
@@ -934,9 +1080,20 @@ class Panel(QtWidgets.QScrollArea):
                          self._map_alignment_path(alignment.map_name).resolve() else " · saved in app settings")
         self.presence_alignment.setText(text)
         self.presence_alignment.setToolTip(self._presence_alignment_error or self._presence_alignment_path)
+        session = self.bridge.status.value if self.bridge.connected() else None
+        can_verify = bool(alignment and alignment.map_name == self.view._lanelet_name
+                          and alignment.physical_validation != "verified")
+        self.verify_presence_alignment.setEnabled(can_verify and (session is None or session.state == IDLE))
+        self.verify_presence_alignment.setToolTip(
+            "Stop the session before verifying the alignment" if session is not None and session.state != IDLE else
+            "Already verified for this map" if alignment and alignment.physical_validation == "verified" else
+            "Confirm your lab position check and save verification with the selected map")
         self.view.update()
 
     def closeEvent(self, event):
+        if self._alignment_process is not None:
+            self._alignment_process.kill()
+            self._alignment_process.waitForFinished(1000)
         self.presence_client.close()
         self.view.presence = self.presence_client.status()
         super().closeEvent(event)
@@ -985,6 +1142,24 @@ class Panel(QtWidgets.QScrollArea):
         self.collision_notice.setWordWrap(True)
         vehicle.addWidget(self.collision_notice)
 
+    def _collision_override_controls(self, layout):
+        self.ignore_obstacle = QtWidgets.QPushButton("Ignore current obstacle")
+        self.ignore_obstacle.setToolTip(
+            "While stopped, ignore the captured local detection and resume the retained path or retry the goal. "
+            "Lasts up to 30 seconds or 1 metre. Other locations and pedestrian stops remain checked. "
+            "New goal, stale feedback or planner restart clears it. C++ V5 only.")
+        self.ignore_obstacle.setEnabled(False)
+        self.ignore_obstacle.clicked.connect(lambda: self.bridge.ignore_current_obstacle())
+        layout.addWidget(self.ignore_obstacle)
+        self.restore_collision = QtWidgets.QPushButton("Restore checks")
+        self.restore_collision.clicked.connect(lambda: self.bridge.ignore_current_obstacle(False))
+        self.restore_collision.setVisible(False)
+        layout.addWidget(self.restore_collision)
+        self.override_notice = QtWidgets.QLabel()
+        self.override_notice.setObjectName("note")
+        self.override_notice.setWordWrap(True)
+        layout.addWidget(self.override_notice)
+
     def _show_collision_stops(self, status):
         unsupported = self.connected and status.planner not in ("v5_planner", "cpp_v5_planner")
         for source, switch in self.collision_switches.items():
@@ -993,6 +1168,23 @@ class Panel(QtWidgets.QScrollArea):
         self.collision_notice.setText("Map and LiDAR collision stops are not implemented for this planner."
                                       if unsupported else "")
         self.collision_notice.setVisible(unsupported)
+        latest = getattr(self.bridge, "collision_override", None)
+        fresh = (self.connected and status.planner == "cpp_v5_planner"
+                 and latest is not None and latest.fresh(.5))
+        data = latest.value if fresh else {}
+        active = data.get("active", False)
+        self.ignore_obstacle.setEnabled(fresh and data.get("available", False) and not active)
+        self.restore_collision.setVisible(active)
+        source = "mapped wall" if data.get("source") == "map" else "LiDAR detection"
+        notice = (f"Ignoring captured {source}: {data['seconds']:.0f} s / {data['metres']:.2f} m remaining."
+                  if active else f"Stopped for a {source}. Ignore for up to 30 s / 1 m after checking the area."
+                  if data.get("available") else
+                  "Pedestrian stop active or feedback unavailable. This button cannot release a pedestrian stop."
+                  if data.get("blocked_reason") == "pedestrian_hold" else
+                  "Waiting for planner feedback. Restart the app and session if this persists."
+                  if self.connected and status.planner == "cpp_v5_planner" and not fresh else "")
+        self.override_notice.setText(notice)
+        self.override_notice.setVisible(bool(notice))
 
     def _goal(self, layout):
         goal = self._card(layout, "POSE AND GOAL")
@@ -1197,8 +1389,7 @@ class Panel(QtWidgets.QScrollArea):
         if state == STARTING:
             label = "Starting…"
         elif state == OBSERVING:
-            label, tone, enabled = "Engage", "engage", status.ready and (
-                status.mode != 'robot' or bool(status.pedestrian_config))
+            label, tone, enabled = "Engage", "engage", status.ready
         elif state == ENGAGED:
             label, tone, enabled = "Disengage", "disengage", True
         elif state == STOPPING:
@@ -1213,9 +1404,8 @@ class Panel(QtWidgets.QScrollArea):
             self.primary.setText(label)
         set_tone(self.primary, tone)
         self.primary.setEnabled(enabled)
-        self.primary.setToolTip('Configure and enable pedestrian protection before Robot Engage'
-            if state == OBSERVING and status.mode == 'robot' and not status.pedestrian_config else
-            "Waiting for the feedback marked red below" if state == OBSERVING and not status.ready else "")
+        self.primary.setToolTip("Waiting for the feedback marked red below"
+                                if state == OBSERVING and not status.ready else "")
         self.stop.setEnabled(connected and state in (OBSERVING, ENGAGED, CHECKING, RECORDING, MAPPING))
         # On the robot the sensors card shows LiDAR and IMU.
         feedback = [(name, fresh) for name, fresh in zip(status.feedback, status.feedback_fresh)

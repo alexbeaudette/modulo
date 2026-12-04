@@ -37,7 +37,7 @@ struct RobotGeometry {
   v5::Geometry planner_geometry(double scale = 1.0) const;
 };
 struct Settings {
-  double maximum_steering_rad{v5::radians(25)}, maximum_articulation_rad{v5::radians(68.75)};
+  double maximum_steering_rad{v5::radians(21)}, maximum_articulation_rad{v5::radians(68.75)};
   double maximum_forward_speed_mps{.3}, maximum_reverse_speed_mps{.3};
   double maximum_acceleration_mps2{.25}, maximum_deceleration_mps2{.25};
   // <=0 disables the lateral acceleration limit (same public parameter convention).
@@ -56,7 +56,7 @@ struct Settings {
   double direct_time_budget_s{80.0};
   int direct_clearance_samples{12};
   double direct_rollout_step_m{.35};
-  std::vector<double> direct_seed_steering_deg{25., 15.};
+  std::vector<double> direct_seed_steering_deg{21., 15.};
   double direct_three_gear_s{60.0};
   int direct_evaluations{20000};
   void validate() const;
@@ -91,6 +91,10 @@ public:
   const v5::Grid& raster() const { return raster_; }
   const v5::Geometry& real_geometry() const { return real_geometry_; }
   const Settings& settings() const { return settings_; }
+  // Apply only to a disposable planner copy, never the saved map.
+  void ignore_map_cells(const std::vector<std::size_t>& cells);
+  // Overlay after static-map exceptions, so person occupancy always wins.
+  void block_map_boxes(const std::vector<std::array<double, 4>>& boxes);
   double scale() const { return scale_; }
   v5::State start_state(const StartState&) const;
   v5::State goal_state(const GoalPose&) const;
@@ -120,6 +124,21 @@ std::vector<v5::State> predicted_states(const v5::State&, double steering, doubl
     const v5::Geometry&, double step = .05);
 std::pair<int,int> footprint_point_counts(const v5::State&, const v5::Geometry&, const std::vector<Point>&);
 struct CollisionHit {double distance{}; std::string body;};
+// A fixed, local exception. LiDAR matches allow 10 cm of scan noise; they
+// cannot identify objects that later occupy the same location.
+struct CollisionException {
+  std::string source;
+  std::vector<std::size_t> map_cells;
+  std::vector<Point> lidar_points;
+  double expires_at{}, travelled_m{};
+  Point previous_position{};
+  bool empty() const {return map_cells.empty() && lidar_points.empty();}
+  bool advance(double now, Point position);  // false after 30 s or 1 m travel
+  void filter(std::vector<Point>& points) const;
+};
+CollisionException capture_collision(const std::vector<v5::State>& states,
+    const v5::Geometry&, const v5::Grid&, const std::vector<Point>&,
+    const std::string& source, double now, Point position);
 std::map<std::string, CollisionHit> collisions_ahead(const std::vector<v5::State>&,
     const v5::Geometry&, const v5::Grid* checker = nullptr,
     const std::vector<Point>* points = nullptr, int min_points = 3);

@@ -141,6 +141,7 @@ public:
     trajectory_pub_ = create_publisher<agilex_msgs::msg::Trajectory>(trajectory_topic, latched);
     trailer_pub_ = create_publisher<nav_msgs::msg::Path>(trailer_topic, latched);
     status_pub_ = create_publisher<std_msgs::msg::String>("~/status", latched);
+    override_status_pub_ = create_publisher<std_msgs::msg::String>("/safety/collision_override/status", 1);
     grid_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("~/occupancy_grid", latched);
     markers_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("~/markers", latched);
     pedestrian_enabled_ = declare_parameter<bool>("pedestrian_safety_enabled", false);
@@ -172,11 +173,14 @@ public:
           !std::isfinite(yaw_of(msg->pose.pose.orientation)) || !std::isfinite(msg->twist.twist.linear.x))
         {status("cannot use invalid odometry or odometry outside the map frame"); return;}
         odometry_ = *msg;
+        odometry_arrival_ = monotonic_seconds();
       });
     trailer_sub_ = create_subscription<agilex_msgs::msg::TrailerState>(
       declare_parameter<std::string>("trailer_state_topic", "/vehicle/trailer_state"),
       rclcpp::QoS(1), [this](agilex_msgs::msg::TrailerState::ConstSharedPtr msg) {
-        if (std::isfinite(msg->hitch_angle)) {trailer_state_ = *msg;}
+        if (std::isfinite(msg->hitch_angle)) {
+          trailer_state_ = *msg; trailer_arrival_ = monotonic_seconds();
+        }
       });
     steering_sub_ = create_subscription<agilex_msgs::msg::SteeringReport>(
       declare_parameter<std::string>("steering_topic", "/vehicle/status/steering_status"),
@@ -193,6 +197,9 @@ public:
       [this](std_msgs::msg::Bool::ConstSharedPtr msg) {collision_stop_map_ = msg->data;});
     lidar_stop_sub_ = create_subscription<std_msgs::msg::Bool>("/safety/collision_stop/lidar", latched,
       [this](std_msgs::msg::Bool::ConstSharedPtr msg) {collision_stop_lidar_ = msg->data;});
+    // Volatile: an old click must never be replayed into a restarted planner.
+    override_sub_ = create_subscription<std_msgs::msg::Bool>("/safety/collision_override/command", 1,
+      [this](std_msgs::msg::Bool::ConstSharedPtr msg) {on_override(msg->data);});
     parameter_callback_ = add_on_set_parameters_callback(
       [this](const std::vector<rclcpp::Parameter> & parameters) {return update_runtime_parameters(parameters);});
     timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate), [this]() {tick();});
@@ -269,7 +276,7 @@ private:
     robot_.trailer_front_overhang = declare_parameter<double>("trailer_front_overhang", 0.395);
     robot_.trailer_rear_overhang = declare_parameter<double>("trailer_rear_overhang", 0.51);
     robot_.collision_margin = declare_parameter<double>("collision_margin", 0.10);
-    settings_.maximum_steering_rad = v5::radians(declare_parameter<double>("maximum_steering_deg", 25.0));
+    settings_.maximum_steering_rad = v5::radians(declare_parameter<double>("maximum_steering_deg", 21.0));
     settings_.maximum_articulation_rad = v5::radians(declare_parameter<double>("maximum_articulation_deg", 68.75));
     settings_.maximum_forward_speed_mps = declare_parameter<double>("maximum_forward_speed_mps", 0.3);
     settings_.maximum_reverse_speed_mps = declare_parameter<double>("maximum_reverse_speed_mps", 0.3);
@@ -303,7 +310,7 @@ private:
     settings_.direct_time_budget_s = declare_parameter<double>("direct_time_budget_s", 80.0);
     settings_.direct_clearance_samples = declare_parameter<int>("direct_clearance_samples", 12);
     settings_.direct_rollout_step_m = declare_parameter<double>("direct_rollout_step_m", 0.35);
-    settings_.direct_seed_steering_deg = declare_parameter<std::vector<double>>("direct_seed_steering_deg", {25.0, 15.0});
+    settings_.direct_seed_steering_deg = declare_parameter<std::vector<double>>("direct_seed_steering_deg", {21.0, 15.0});
     settings_.direct_three_gear_s = declare_parameter<double>("direct_three_gear_s", 60.0);
     settings_.direct_evaluations = declare_parameter<int>("direct_evaluations", 20000);
   }
@@ -339,6 +346,7 @@ private:
       !std::isfinite(msg.pose.position.x) || !std::isfinite(msg.pose.position.y) ||
       !std::isfinite(yaw_of(msg.pose.orientation)))
     {status("goal rejected: invalid pose or frame is not '" + frame_id_ + "'"); return;}
+    clear_override();
     ++generation_;
     if (cancel_) {cancel_->store(true);}
     pending_goal_ = msg;
@@ -394,15 +402,11 @@ private:
 
   std::shared_ptr<cv5::RobotPlanner> pedestrian_planner() const
   {
-    auto search_planner = std::make_shared<cv5::RobotPlanner>(*planner_);
+    auto search_planner = std::make_shared<cv5::RobotPlanner>(collision_planner());
     if (pedestrian_enabled_) {
-      auto map = planner_->yard_map();  // preserve static occupancy and parking metadata
-      const double pad = settings_.grid_resolution_m / 2 + 1e-9;
-      for (const auto & b : pedestrian_.boxes()) {
-        map.obstacles.push_back({{b[0]-pad, b[1]-pad}, {b[2]+pad, b[1]-pad},
-          {b[2]+pad, b[3]+pad}, {b[0]-pad, b[3]+pad}});
-      }
-      search_planner = std::make_shared<cv5::RobotPlanner>(map, robot_, settings_);
+      // Apply person occupancy AFTER the local map exception. It must remain
+      // occupied even if a person enters the very cells the operator ignored.
+      search_planner->block_map_boxes(pedestrian_.boxes());
     }
     return search_planner;
   }
@@ -546,8 +550,8 @@ private:
     if (!stop_reason_.empty()) {
       if (stop_replans_) {missed("stopped " + stop_reason_, segment, true);}
       else {
-        plan_.reset();
-        status("collision stop: " + stop_reason_ + "; stopped. Send the goal again to continue");
+        status("collision stop: " + stop_reason_ +
+          "; stopped. Send the goal again to continue, or use Ignore current obstacle");
       }
       return;
     }
@@ -599,7 +603,8 @@ private:
           start.y + p.first * sine + p.second * cosine);
       }
     }
-    auto found = cv5::collisions_ahead(states, planner_->real_geometry(), &planner_->raster(),
+    if (override_) {override_->filter(world_points);}
+    auto found = cv5::collisions_ahead(states, planner_->real_geometry(), &collision_planner().raster(),
       fresh ? &world_points : nullptr, 3);
     if (fresh && obstacle_stamp_ != lidar_counted_stamp_) {
       lidar_counted_stamp_ = obstacle_stamp_;
@@ -612,11 +617,125 @@ private:
       const auto reason = hit->second.body + " would come within " + fixed(robot_.collision_margin) +
         " m of " + (source == "map" ? "a mapped wall" : "a LiDAR obstacle") +
         (hit->second.distance <= 0.0 ? " now" : " in " + fixed(hit->second.distance) + " m");
-      if (source == "map" ? collision_stop_map_ : collision_stop_lidar_) {return reason;}
+      if (source == "map" ? collision_stop_map_ : collision_stop_lidar_) {
+        stop_source_ = source; return reason;
+      }
       RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 2000, "Collision stop is off (%s); it would stop: %s",
         source.c_str(), reason.c_str());
     }
     return {};
+  }
+  const cv5::RobotPlanner & collision_planner() const
+  {
+    return override_planner_ ? *override_planner_ : *planner_;
+  }
+  void clear_override()
+  {
+    if (override_ && busy_.load()) {
+      ++generation_;
+      if (cancel_) {cancel_->store(true);}
+      status("obstacle override ended during planning; send the goal again to retry");
+    }
+    // A restored LiDAR target was already confirmed before it was ignored.
+    // Recheck immediately rather than granting another two-scan grace period.
+    if (override_ && override_->source == "lidar") {lidar_hit_scans_ = 2;}
+    override_.reset(); override_planner_.reset();
+  }
+  bool override_ready(double now) const
+  {
+    return planner_ && (!pedestrian_enabled_ || !pedestrian_.holding(now)) && !override_ && !busy_.load() &&
+      !pending_goal_ && mission_goal_msg_ && odometry_ && trailer_state_ &&
+      odometry_arrival_ && now - *odometry_arrival_ < .5 &&
+      trailer_arrival_ && now - *trailer_arrival_ < .5 &&
+      std::abs(odometry_->twist.twist.linear.x) <= stopped_speed_ &&
+      stopped_since_ && now - *stopped_since_ >= stopped_hold_ &&
+      ((!stop_reason_.empty() && !stop_replans_) || !plan_);
+  }
+  std::vector<v5::State> override_states() const
+  {
+    const auto start = measured_start();
+    const double direction = plan_ && plan_->segments.at(segment_).front().velocity_mps < 0 ? -1. : 1.;
+    return cv5::predicted_states(planner_->start_state(start), start.steering,
+      plan_ ? direction * .3 : 0., planner_->real_geometry());
+  }
+  std::vector<cv5::Point> override_world_points(double now) const
+  {
+    std::vector<cv5::Point> points;
+    if (!obstacle_arrival_ || now - *obstacle_arrival_ > .3) {return points;}
+    const auto start = measured_start();
+    const double c = std::cos(start.yaw), s = std::sin(start.yaw);
+    for (const auto & p : obstacle_points_) {
+      points.emplace_back(start.x + c*p.first - s*p.second, start.y + s*p.first + c*p.second);
+    }
+    return points;
+  }
+  std::string override_source(double now) const
+  {
+    if (!override_ready(now)) {return {};}
+    const auto points = override_world_points(now);
+    const auto found = cv5::collisions_ahead(override_states(), planner_->real_geometry(),
+      &planner_->raster(), &points);
+    for (const auto & source : {std::string("map"), std::string("lidar")}) {
+      if (plan_ && source != stop_source_) {continue;}
+      if (found.count(source) && (source == "map" ? collision_stop_map_ : collision_stop_lidar_)) {
+        return source;
+      }
+    }
+    return {};
+  }
+  void on_override(bool ignore)
+  {
+    if (!ignore) {
+      clear_override();
+      status("obstacle override cleared; collision checks restored");
+      return;
+    }
+    const double now = monotonic_seconds();
+    const auto source = override_source(now);
+    if (source.empty()) {
+      status(pedestrian_enabled_ && pedestrian_.holding(now) ?
+        "cannot ignore obstacle: pedestrian stop active or supervisor feedback stale" :
+        "cannot ignore obstacle: wait for a collision stop and fresh stopped feedback");
+      return;
+    }
+    const auto start = measured_start();
+    auto captured = cv5::capture_collision(override_states(), planner_->real_geometry(),
+      planner_->raster(), override_world_points(now), source, now, {start.x, start.y});
+    if (captured.empty()) {status("cannot ignore obstacle: no local detection to capture (map limits stay enforced)"); return;}
+    override_ = std::move(captured);
+    override_planner_ = std::make_unique<cv5::RobotPlanner>(*planner_);
+    override_planner_->ignore_map_cells(override_->map_cells);
+    lidar_hit_scans_ = 0; lidar_counted_stamp_.reset();
+    if (plan_) {
+      stop_reason_.clear(); stop_source_.clear(); stop_points_.clear();
+      stopped_since_.reset(); last_published_.clear();
+      status("ignoring captured " + source + " detection for up to 30 s / 1 m; resuming retained path");
+    } else {
+      // Retry the retained mission using the temporary local map mask.
+      pending_goal_ = mission_goal_msg_;
+      status("ignoring captured " + source + " detection for up to 30 s / 1 m; retrying retained goal");
+    }
+  }
+  void update_override(double now)
+  {
+    if (override_ && odometry_) {
+      const auto & p = odometry_->pose.pose.position;
+      if (!odometry_arrival_ || now - *odometry_arrival_ >= .5 ||
+        !trailer_arrival_ || now - *trailer_arrival_ >= .5 ||
+        !override_->advance(now, {p.x, p.y}))
+      {
+        clear_override();
+        status("obstacle override ended; collision checks restored");
+      }
+    }
+    const auto source = override_ ? override_->source : override_source(now);
+    std_msgs::msg::String message;
+    message.data = "{\"available\":" + std::string(!override_ && !source.empty() ? "true" : "false") +
+      ",\"active\":" + (override_ ? "true" : "false") + ",\"source\":\"" + source +
+      "\",\"blocked_reason\":\"" + (pedestrian_enabled_ && pedestrian_.holding(now) ? "pedestrian_hold" : "") +
+      "\",\"seconds\":" + fixed(override_ ? std::max(0., override_->expires_at - now) : 0., 1) +
+      ",\"metres\":" + fixed(override_ ? std::max(0., 1. - override_->travelled_m) : 0.) + "}";
+    override_status_pub_->publish(message);
   }
   void check_tracking(double now)
   {
@@ -642,6 +761,7 @@ private:
     accept_completion();
     const double now = monotonic_seconds();
     const double stopped_for = update_stopped(now);
+    update_override(now);
     bool stopped = stopped_since_ && stopped_for >= stopped_hold_;
     const bool yielded = pedestrian_enabled_ && pedestrian_.holding(now);
     if (pedestrian_yielded_ && !yielded) {stopped_since_ = now; stopped = false;}
@@ -659,10 +779,12 @@ private:
       const auto pending = *pending_goal_;
       const bool reverse = plan_ && !plan_->segments.empty() && plan_->segments.at(segment_).front().velocity_mps < 0.0;
       start_planning(pending, reverse);
-    } else if (plan_ && !pending_goal_ && !busy_.load() && stopped && !yielded) {
+    }
+    // Check even at rest, before publishing a moving reference or advancing.
+    if (plan_ && !pending_goal_ && !busy_.load() && !yielded) {check_tracking(now);}
+    if (plan_ && !pending_goal_ && !busy_.load() && stopped && !yielded) {
       on_stopped(stopped_for);
     }
-    if (plan_ && !busy_.load() && !stopped && !yielded) {check_tracking(now);}
     if (yielded) {off_path_since_.reset();}
     if (!plan_) {return;}
     const auto & points = stop_points_.empty() ? plan_->segments.at(segment_) : stop_points_;
@@ -793,6 +915,12 @@ private:
   cv5::RobotGeometry robot_;
   cv5::Settings settings_;
   std::unique_ptr<cv5::RobotPlanner> planner_;
+  std::unique_ptr<cv5::RobotPlanner> override_planner_;
+  std::optional<cv5::CollisionException> override_;
+  std::string stop_source_;
+  std::optional<double> odometry_arrival_, trailer_arrival_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr override_status_pub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr override_sub_;
   bool pedestrian_enabled_{false}, pedestrian_yielded_{false};
   truck_hybrid_astar::PedestrianGate pedestrian_;
   std::uint64_t pedestrian_handled_{0}, pedestrian_search_{0};

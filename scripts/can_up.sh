@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Bring up the Hunter's CAN bus (500 kbit/s) on the PCAN-USB adapter.
-#   ./scripts/can_up.sh          # can0
-#   ./scripts/can_up.sh can1
+#   ./scripts/can_up.sh          # can1
+#   ./scripts/can_up.sh can0     # laptop override
 set -euo pipefail
-IFACE="${1:-can0}"
+IFACE="${1:-can1}"
 
 if ! ip link show "$IFACE" &>/dev/null; then
   echo "No $IFACE. Is the PCAN-USB adapter plugged in? CAN interfaces present:"

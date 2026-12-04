@@ -1,0 +1,34 @@
+{
+  "status": "candidate_pending_physical_validation",
+  "nominal_angle_source": "operator-labelled calibration recordings; not independently remeasured during this analysis",
+  "captures": [
+    {
+      "recording": "30_deg_driver_side",
+      "labelled_hitch_deg": 30,
+      "side_implied_hitch_with_zero_mount_yaw_deg": 28.423772220918288,
+      "fitted_span_m": 2.50789741321357,
+      "fit_rms_m": 0.006310634655089383
+    },
+    {
+      "recording": "45_deg_driver_side",
+      "labelled_hitch_deg": 45,
+      "side_implied_hitch_with_zero_mount_yaw_deg": 43.312104477459265,
+      "fitted_span_m": 2.5759625212765496,
+      "fit_rms_m": 0.006976540012474213
+    },
+    {
+      "recording": "30_deg_passenger_side",
+      "labelled_hitch_deg": -30,
+      "side_implied_hitch_with_zero_mount_yaw_deg": -31.452725940963774,
+      "fitted_span_m": 2.6277564132989686,
+      "fit_rms_m": 0.007590013408409282
+    },
+    {
+      "recording": "45_deg_passenger_side",
+      "labelled_hitch_deg": -45,
+      "side_implied_hitch_with_zero_mount_yaw_deg": -46.40975526581661,
+      "fitted_span_m": 2.5945844054594946,
+      "fit_rms_m": 0.007479803093541356
+    }
+  ]
+}

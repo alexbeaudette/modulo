@@ -16,7 +16,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("vehicle", default_value="false"),
         DeclareLaunchArgument("device_id", default_value="0"),
-        DeclareLaunchArgument("can_interface", default_value="can0"),
+        DeclareLaunchArgument("can_interface", default_value="can1"),
         Node(package="joy", executable="game_controller_node", name="joy_node",
              output="screen", parameters=[{
                  "device_id": ParameterValue(LaunchConfiguration("device_id"), value_type=int),

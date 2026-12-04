@@ -21,9 +21,9 @@ class RigGeometry:
     truck_rear_overhang: float = 0.15
     truck_width: float = 0.74
     hitch_offset: float = 0.28            # rear axle -> hitch, hitch behind
-    trailer_wheelbase: float = 2.75       # hitch -> trailer rear axle
+    trailer_wheelbase: float = 2.82       # hitch -> trailer rear axle
     trailer_front_overhang: float = 0.395  # trailer body ahead of the hitch
-    trailer_rear_overhang: float = 0.51
+    trailer_rear_overhang: float = 0.46
     trailer_width: float = 0.62
 
 

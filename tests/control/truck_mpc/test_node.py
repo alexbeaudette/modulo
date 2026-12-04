@@ -71,7 +71,7 @@ def test_subclass_command_is_clamped_and_published(ros):
     feed_inputs(node)
     received = run(node, 0.3)
     assert received[-1].longitudinal.velocity == pytest.approx(0.5)
-    assert received[-1].lateral.steering_tire_angle == pytest.approx(-math.radians(25))
+    assert received[-1].lateral.steering_tire_angle == pytest.approx(-math.radians(21))
     node.destroy_node()
 
 

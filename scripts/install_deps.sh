@@ -34,6 +34,9 @@ if [[ $profile == sim || $profile == all ]]; then
       python3 -m pip install --user --break-system-packages 'osqp>=1,<2'
     fi
   fi
+  if ! python3 -c "import quadprog; from importlib.metadata import version; assert tuple(map(int, version('quadprog').split('.')[:3])) >= (0, 1, 13)" 2>/dev/null; then
+    python3 -m pip install --user --break-system-packages 'quadprog>=0.1.13,<0.2'
+  fi
   python3 -c "import numpy, scipy, osqp, yaml, serial; print('python dependencies OK')"
 fi
 

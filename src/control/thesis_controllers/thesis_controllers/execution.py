@@ -67,7 +67,10 @@ def stage_reference(segment, station, backend, previous, speed_limit_mps=None):
         "positions": np.asarray(states),
         "controls": np.asarray(controls[:-1]),
         "direction": int(segment.direction),
-        "speed_transition": np.ones(config.N, dtype=bool),
+        # The core already allows sub-floor speeds for reference ramps and
+        # fixes zero-speed stages at zero. Declaring every interior stage a
+        # transition also permits indefinite zero-speed procrastination.
+        "speed_transition": np.full(config.N, backend.minimum_moving_speed_mps is None, dtype=bool),
     }
 
 
@@ -82,10 +85,17 @@ class ThesisFollower:
         stopped_speed=0.03,
         stop_hold_s=1.0,
         presteer_tolerance=0.02,
+        presteer_timeout_s=5.0,
     ):
         self.backend, self.config = backend, backend.config
         self.stop_distance, self.stopped_speed = stop_distance, stopped_speed
         self.stop_hold_s, self.presteer_tolerance = stop_hold_s, presteer_tolerance
+        if not np.isfinite(presteer_timeout_s) or presteer_timeout_s <= 0:
+            raise ValueError("presteer timeout must be finite and positive")
+        self.presteer_timeout_s = float(presteer_timeout_s)
+        # An unreachable actuator target must not be retried by every planner
+        # replan (or cleared by a feedback/solver reset). Restart to clear it.
+        self._presteer_fault = None
         self.path, self.segments, self.index, self.finished = None, [], 0, False
         self.prediction = None
         self.reset()
@@ -96,8 +106,11 @@ class ThesisFollower:
         self._stopped_since = None
         self._time = 0.0
         self._presteer = True
-        self.last_debug = {}
-        self.status = "ready" if self.segments else "waiting_reference"
+        self._presteer_started_s = None
+        self.last_debug = dict(self._presteer_fault or {})
+        self.status = "presteer_timeout" if self._presteer_fault else (
+            "ready" if self.segments else "waiting_reference"
+        )
         self.backend.reset()
 
     def set_path(self, rows):
@@ -114,6 +127,13 @@ class ThesisFollower:
         self.reset()
 
     def step(self, state, measured_steering, *, now_s=None, speed_limit_mps=None, stop_requested=False):
+        if self._presteer_fault is not None:
+            self.status = "presteer_timeout"
+            self.last_debug = dict(self._presteer_fault)
+            raise RuntimeError(self._presteer_fault["reason"])
+        # Failed calculations must never expose the previous solve's debug as
+        # if it described the failed cycle.
+        self.last_debug = {}
         state = np.asarray(state, dtype=float)
         c = self.config
         if (
@@ -132,14 +152,15 @@ class ThesisFollower:
         self._time = self._time + c.dt if now_s is None else float(now_s)
         if speed_limit_mps is not None and (not np.isfinite(speed_limit_mps) or speed_limit_mps < 0):
             raise ValueError('invalid pedestrian speed limit')
-        if speed_limit_mps is not None:
-            self.previous = np.array([measured_steering, state[4]], dtype=float)
         if stop_requested or speed_limit_mps == 0:
             if self._stopped_since is not None:
                 self._stopped_since += self._time-previous_time
+            if self._presteer_started_s is not None:
+                self._presteer_started_s += self._time-previous_time
             self.prediction = None
             self.backend.reset()
             self.status = 'pedestrian_hold'
+            self.previous = np.array([measured_steering, 0.0], dtype=float)
             return 0.0, float(measured_steering)
         if self.previous is None:
             self.previous = np.array([measured_steering, state[4]], dtype=float)
@@ -209,14 +230,38 @@ class ThesisFollower:
             self.previous[1] = 0.0
             return 0.0, float(self.previous[0])
         kwargs = {}
+        # The MPC must optimize the speed the follower can publish. A sudden
+        # reduction in the path ceiling still permits the existing bounded
+        # deceleration from the previous command; pedestrian caps retain their
+        # independent immediate clamp in both the optimizer and publisher.
+        solver_speed_limit = abs(row[6])
+        if self.backend.name != "thesis_lqr":
+            solver_speed_limit = max(
+                solver_speed_limit,
+                abs(self.previous[1]) - c.max_acceleration * c.dt,
+            )
         if self.backend.name == "thesis_baseline_mpc":
             kwargs["path"] = path_reference(segment)
         elif self.backend.name == "thesis_new_mpc":
             kwargs["preview"] = stage_reference(
-                segment, self.station, self.backend, self.previous, speed_limit_mps
+                segment, self.station, self.backend, self.previous,
+                min(solver_speed_limit, speed_limit_mps)
+                if speed_limit_mps is not None else solver_speed_limit,
             )
+        self.last_debug = {
+            "station_m": self.station,
+            "reference_station_m": self.reference_station,
+            "segment": self.index,
+            "direction": segment.direction,
+            "measured_state": state.copy(),
+            "measured_steering": float(measured_steering),
+            "previous_command": self.previous.copy(),
+            "reference_row": row.copy(),
+            "speed_limit_mps": speed_limit_mps,
+            **kwargs,
+        }
         result = self.backend.evaluate(
-            state, row, self.previous, speed_limit=abs(row[6]),
+            state, row, self.previous, speed_limit=solver_speed_limit,
             pedestrian_speed_limit=speed_limit_mps, **kwargs
         )
         if not np.isfinite([result.delta, result.speed]).all():
@@ -231,24 +276,38 @@ class ThesisFollower:
         delta = float(
             np.clip(target_delta, self.previous[0] - step, self.previous[0] + step)
         )
-        self.last_debug = {
+        self.last_debug.update({
             "raw_delta": result.raw_delta,
             "raw_speed": result.raw_speed,
-            "station_m": self.station,
-            "reference_station_m": self.reference_station,
-            "segment": self.index,
-            "direction": segment.direction,
             "shared_core": result.debug,
-        }
+        })
         if self._presteer:
             self.status = "presteer"
             if (
                 abs(state[4]) > self.stopped_speed
                 or abs(measured_steering - target_delta) > self.presteer_tolerance
             ):
+                if self._presteer_started_s is None:
+                    self._presteer_started_s = self._time
+                elapsed = self._time - self._presteer_started_s
+                self.last_debug.update(
+                    presteer_elapsed_s=elapsed,
+                    presteer_target_rad=target_delta,
+                    presteer_error_rad=target_delta - measured_steering,
+                )
+                if elapsed >= self.presteer_timeout_s:
+                    reason = (
+                        "presteer timeout: steering target not reached or vehicle not stopped; "
+                        f"target={target_delta:.4f} rad, measured={measured_steering:.4f} rad, "
+                        f"speed={state[4]:.4f} m/s; restart controller after checking steering"
+                    )
+                    self._presteer_fault = {**self.last_debug, "reason": reason}
+                    self.status = "presteer_timeout"
+                    raise RuntimeError(reason)
                 self.previous = np.array([delta, 0.0])
                 return 0.0, delta
             self._presteer = False
+            self._presteer_started_s = None
         speed = float(
             np.clip(
                 target_speed,

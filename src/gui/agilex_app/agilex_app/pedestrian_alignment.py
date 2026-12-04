@@ -4,6 +4,8 @@ Coordinates are metres. A rigid fit estimates yaw and translation, never scale
 or reflection. It assumes both frames have parallel vertical axes.
 """
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -69,6 +71,28 @@ def store_map_alignment(source, destination, map_name):
     if Path(source).resolve() == destination.resolve():
         return destination
     raw = Path(source).read_bytes()
+    _write_alignment(destination, raw)
+    return destination
+
+
+def verify_map_alignment(source, destination, map_name, map_file):
+    """Record the operator's physical check without changing fit or provenance."""
+    alignment = load_alignment(source)
+    if alignment.map_name != map_name:
+        raise ValueError("Loaded alignment does not match the selected map")
+    data = json.loads(Path(source).read_text())
+    data['physical_validation'] = 'verified'
+    data['physical_validation_record'] = dict(
+        basis='operator_confirmation', recorded_at=datetime.now(timezone.utc).isoformat(),
+        statement='Operator confirmed in the app that mapped person positions were checked against physical positions in the lab.',
+        independently_measured_error_bound_m=None,
+        map_sha256=hashlib.sha256(Path(map_file).read_bytes()).hexdigest())
+    destination = Path(destination)
+    _write_alignment(destination, (json.dumps(data, indent=2, allow_nan=False) + '\n').encode('utf-8'))
+    return destination
+
+
+def _write_alignment(destination, raw):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.pedestrian_alignment-', delete=False) as out:
@@ -78,7 +102,6 @@ def store_map_alignment(source, destination, map_name):
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return destination
 
 
 def fit_alignment(pairs, map_name, source_frame="ground_aligned_3", max_error_m=0.25):

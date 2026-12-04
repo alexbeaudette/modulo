@@ -11,7 +11,8 @@ subpackage and stack integration in `node.py`.
 | `thesis_baseline_mpc` | `core.mpc.ErrorStateV1MpcController` | Original weights, controller-generated articulation reference, adaptive speed |
 | `thesis_new_mpc` | `core.mpc.ExperimentalKinematicMpc` | Stagewise RK4 MPC with bounded nonlinear feasibility correction, planned articulation, lateral multiplier 2, adaptive speed disabled |
 
-The local cores use NumPy, SciPy and OSQP. They can be imported and
+The local cores use NumPy, SciPy and OSQP; the robot stagewise profile also
+uses quadprog. They can be imported and
 called directly from Python independently of ROS. Their source provenance is
 recorded in `thesis_controllers/core/ORIGIN.json`. The numerical profiles and
 constructor settings from simulation campaign `20261112T044131_308987Z` are
@@ -48,19 +49,107 @@ Robot operation uses the existing Start/Engage/Disengage/Stop workflow.
 
 `config/thesis_controllers.param.yaml` defines the robot profile.
 
-* Measured Hunter geometry is `L1=0.65 m`, signed `L1c=-0.28 m`, `L2=2.75 m`.
+* Measured Hunter geometry is `L1=0.65 m`, signed `L1c=-0.28 m`, `L2=2.82 m`.
   Negative L1c expresses the measured rearward hitch in the controller equations.
-* The period is 50 ms and the MPC horizon is 40 stages. LQR gains are calculated
+  December 2 tape measurements give 3.28 m from hitch pivot to rearmost body,
+  minus 0.46 m rear overhang, for the 2.82 m axle distance. Deployed planner,
+  controller, perception, simulator and display profiles use these dimensions.
+  Standalone numerical test configurations may supply historical geometry
+  explicitly; use the robot parameter files for deployment.
+* LQR and baseline MPC use a 50 ms period. Stagewise MPC retains 100 ms after
+  the approximately 70 ms computations observed in the earlier recordings. Its
+  40-stage horizon therefore covers 4 s at the robot's low speed; baseline MPC
+  retains 40 stages over 2 s. LQR gains are calculated
   for the selected period and geometry with `Q=diag(1,1.4,0.18,2.2)`,
   `R=diag(1,4)` and a 0.1 m/s moving-gain floor.
-* The robot speed cap is 0.5 m/s, steering limit 25 degrees, steering rate
+* The robot speed cap is 0.5 m/s, steering limit 21 degrees, steering rate
   20 degrees/s, acceleration limit 0.5 m/s2 and articulation guard 68.75 degrees.
+
+December 2 recordings (`straight_line_2_swmpc`, `straight_line_lqr`) showed
+stagewise median pipeline time of 71 ms versus 3.6 ms for LQR, with all 1,738
+moving stagewise solves successful. Moving trailer cross-track RMS was
+0.10/0.19 m forward/reverse for stagewise and 0.045/0.097 m for LQR; these were
+different references and initial poses, not a controlled controller ranking.
+Nominal local analysis with the recorded stagewise profile found a weakly
+damped straight-path response at 0.3 m/s and an unstable forward mode at
+0.1 m/s. Its four-second horizon has no terminal value; LQR includes an
+infinite-horizon Riccati value. The robot stagewise profile now enables
+`dare_steering_increment` with an equivalent condensed, scaled QP solved by
+`quadprog`'s Goldfarb/Idnani active-set algorithm. Removing state equalities
+reduces the 40-stage problem from 244 to 80 variables. The original constraints
+are checked again after lifting the result; the nonlinear articulation audit
+and bounded corrections remain active. Stationarity, dual feasibility and
+complementarity are audited for the active-set result. Sparse OSQP and the
+frozen simulation constructor remain the standalone defaults.
+
+The robot also uses batched RK4 stage maps/Jacobians, cached sparse blocks and
+terminal values, and a flow-only RK4 nonlinear validation loop. Equivalence
+tests compare full QP matrices, commands and stage maps with the scalar path.
+Typical full follower computations in the delayed-model trials were about
+20-25 ms. These are local simulation timings, not a hardware deadline guarantee.
+The period and four-second preview are retained.
+
+The follow-up recording `new_statewise_mpc_1` contained 932 successful moving
+solves and no missed deadlines, but commanded steering repeatedly reached
+both 21-degree limits while the long-path reference stayed near a few degrees.
+Measured steering followed those commands. The robot profile therefore raises
+the steering-reference cost `R_v1[0,0]` from 15 to 240 and the steering-increment
+cost `P_v1[0,0]` from 50 to 12800. Speed costs are unchanged. These weights enter
+both the stage objective and its Riccati terminal value, including after a
+controller reset; there is no output smoothing filter.
+
+Offline trials use the actual recorded paths with steering deadtime/lag,
+separate pose/hitch delays, feedback noise and a 1.2 turning-gain perturbation.
+On the long reverse/forward paths, steering-rate RMS fell from 15.4/9.5 to
+3.1/0.9 degrees/s. All four recorded segments completed from their nominal
+starts with endpoint distances below 3.4 cm. From a 25 cm straight-path offset
+at 0.3 m/s, both directions settled within 5 cm in about 15 s, versus about
+13 s for the earlier profile. At 0.1 m/s, residual offset after 40 s was
+5.7/6.9 cm forward/reverse. Short, tightly curved segments with an imposed
+15 cm starting offset still triggered the endpoint-deviation hold. These are
+simulation results; the smoother profile still needs a physical recording.
+
+The moving reference floor is 0.1 m/s where the path speed permits it. Reference
+ramps below that floor and zero-speed stages remain allowed; presteering,
+braking, endpoint holds and pedestrian stops remain explicit supervisor states.
+The old all-stages `speed_transition` flag allowed the optimizer to postpone
+motion indefinitely on a perturbed reverse reference. The new policy completed
+that case while retaining the same endpoint-deviation hold.
+
+The first optimized input remains the published input. Trials selecting the
+second or third input retained publication rate limits and helped some cases
+with additional artificial delay, but offered no consistent improvement at the
+measured delay. No future-stage command is substituted in the robot profile.
+Short reverse segments with a 0.15 m starting offset still needed replanning;
+neither these simulations nor a nominal linearization qualify physical tracking.
+
+`scripts/install_deps.sh sim`/`all` and the Python package metadata install
+`quadprog>=0.1.13,<0.2`; the initial target used 0.1.13 on Python 3.10/aarch64.
+Robot options are `stagewise_fast_assembly`, `stagewise_qp_formulation`,
+`stagewise_solver_backend`, `stagewise_reuse_solver`, `stagewise_terminal_cost`
+and `stagewise_minimum_moving_speed_mps`. The original constructor remains in
+`simulation_profiles.json`; configuration recording includes the effective
+constructor, moving floor, solver backend and installed solver version.
+`stagewise_steering_reference_weight` and `stagewise_steering_increment_weight`
+set the robot steering costs explicitly; the effective configuration in each
+bag records both. The standalone defaults retain the frozen simulation costs.
+
+The 21-degree operating cap follows the December 2 stationary CAN test on
+can1: requests of +/-23.6 degrees saturated at +/-21.64 degrees with the
+existing calibration. Robot planners/controllers and the stack simulator use
+21 degrees. The CAN command cap is rounded down to 557 raw units (about
+20.97 degrees). Feedback decoding and the calibration scale are unchanged;
+steering outside the command cap remains visible in telemetry. The thesis
+steering rate remains 20 degrees/s. Restart the session after updating profiles.
 
 Stack integration uses atomic truck/trailer reference pairing, timestamp,
 frame and count checks, and measured-geometry hitch closure checks. Truck
 rear-axle odometry and measured hitch angle reconstruct `[X2,Y2,psi2,gamma]`,
 where `gamma=psi1-psi2`. Physical steering feedforward is derived from truck
 heading change per signed truck distance in the paired spatial reference.
+The conversion uses `2*sin(dyaw/2)/signed_chord` for circular-arc curvature.
+Using `dyaw/signed_chord` made valid 25-degree sampled turns appear slightly
+over the steering limit and caused recorded replans to be rejected.
 
 MPC previews follow planned poses and articulation from monotone measured
 progress within the active gear. The new MPC linearizes RK4 stage maps at
@@ -70,6 +159,14 @@ station clock to retain longitudinal feedback. Reference advancement is
 bounded by twice observed trailer displacement. Motion speed follows measured
 progress even when the virtual pose clock has reached the endpoint.
 
+Both MPCs receive the follower's current path-speed ceiling inside their
+optimization bounds. Stagewise previews use that ceiling too. Bounded
+deceleration from the last published command remains feasible when a path
+ceiling falls. Previously the optimizer could choose a faster motion that the
+follower subsequently clipped, making the steering prediction inconsistent
+with the published speed. Pedestrian limits retain their independent immediate
+clamp and zero-speed hold behavior.
+
 Direction changes require explicit zero-speed cusps, a one-second measured
 stop below 0.03 m/s and endpoint position within 0.05 m. Terminal progress
 outside that tolerance holds zero and reports `endpoint_deviation`. Reference,
@@ -78,6 +175,27 @@ guards run before command publication. Commands using inputs older than 0.3 s,
 or calculated for more than 0.3 s, are discarded and publish a stop.
 Robot stopping holds the last published steering command. Gear changes retain
 published steering history across the transition.
+
+With a nonzero pedestrian speed cap, steering and acceleration rate limits
+remain anchored to the last published command, rather than measured actuator
+lag. Feedback is supplied separately to the numerical controller. Publication
+updates that history after all speed/steering clamps and stop guards, including
+failed or expired solves. Emergency stops and reduced safety speed caps still
+take precedence over comfort rate limits.
+
+`presteer_timeout_s` defaults to 5 s. If steering has not reached its target or
+the vehicle has not stopped within that active presteering time, the follower
+latches `presteer_timeout` and publishes zero speed. Pedestrian holds pause this
+timer. New planner references and solver resets cannot clear this fault;
+restart the controller after checking steering/calibration to clear it. This
+does not change the attainable steering range or widen the presteer tolerance.
+
+The earlier 100 ms stagewise profile was checked in an 18 s straight-path simulation
+with the real follower, a 0.25 m starting lateral offset, 0.3 m/s speed limit
+and the Hunter actuator model. Final lateral error was approximately 0.06 m
+forward and 0.02 m reverse, compared with 0.28 m and 0.16 m using the 50 ms
+profile. This is a simulation regression, not physical tracking qualification;
+fresh calibrated-hitch recordings are still required to assess robot performance.
 
 Simulation uses a 10 m trailer, 30-degree steering limit, native actuator and
 brake response, and tracking-only endpoint acceptance. Robot trials use the
@@ -97,8 +215,39 @@ controller uses RK4 stage maps and Jacobians at planned reference states.
 
 App/RViz bags include `/control/thesis/configuration` with local core origin,
 simulation profile, resolved geometry, limits and executor settings. They also
-include `/control/thesis/diagnostic_data` with pipeline time, 50 ms deadline
+include `/control/thesis/diagnostic_data` with pipeline time, configured-period deadline
 misses, errors, progress and stop reason.
+Each attempted calculation also records the measured state, previous command,
+and receipt ages of the odometry, steering and hitch inputs actually used.
+Failed solves retain the current reference/preview rather than the preceding
+successful solver debug, and their pipeline duration is recorded. Freshness
+rejections report the computation time, individual input ages and existing
+0.3 s limit. These ages describe controller receipt time, not sensor capture
+time; diagnosing upstream transport delay still requires the sensor stamps.
+
+### Trailer validation in the lab
+
+The December 1 recordings show steering requests near 23.6 degrees with feedback
+near 21.6 degrees, and repeated obstacle returns at a trailer rear corner.
+Software tests cannot establish whether the steering plateau is mechanical,
+electronic limiting or calibration, or establish the true trailer outline.
+
+1. Record commanded and measured steering through small steps in both
+   directions, including time to settle and the attainable endpoint. Check
+   CAN raw limits and steering calibration against an independent physical
+   measurement. Set planner, controller and driver limits consistently from
+   those results before trying tight manoeuvres.
+2. Measure the hitch-to-axle distance, rear overhang and full trailer width,
+   including wheels, bumper and protruding rear corners. Inspect the obstacle
+   cloud while straight and articulated to both sides. Record raw
+   `/rslidar_points` alongside `/perception/obstacle_points`, hitch feedback and
+   `/tf`/`/tf_static`, so geometry and scan/angle timing can be checked offline.
+   The December 1 session bags contain the filtered cloud but no raw scan.
+3. After calibration, record slow straight forward/reverse runs, gentle turns
+   and a gear change, with a known obstacle beside the trailer. Compare
+   tracking/endpoint errors and verify that external obstacles still trigger
+   collision stops. Retain `/control/thesis/configuration` and
+   `/control/thesis/diagnostic_data` to investigate remaining MPC failures.
 
 ```bash
 ./scripts/test_software.sh controller --basetemp .cache/pytest/thesis-controller -p no:cacheprovider

@@ -60,7 +60,11 @@ def exact_reference_candidate(problem, config):
 
 
 @pytest.mark.parametrize("terminal", [None, "dare_steering_increment"])
-def test_strict_correction_preserves_objective_and_inputs(monkeypatch, terminal):
+@pytest.mark.parametrize("fast", [False, True])
+@pytest.mark.parametrize("backend", ["osqp", "quadprog"])
+def test_strict_correction_preserves_objective_and_inputs(monkeypatch, terminal, fast, backend):
+    if backend == "quadprog":
+        pytest.importorskip("quadprog")
     config, state, previous, unsafe, reference = near_limit_case()
     assert euler(config)(state, unsafe, config.Ts)[3] < -LIMIT
     events, problems = [], []
@@ -68,6 +72,8 @@ def test_strict_correction_preserves_objective_and_inputs(monkeypatch, terminal)
         config, maximum_articulation=LIMIT, applied_first_step=euler(config),
         terminal_cost=terminal, solver_eps_abs=1e-7, solver_eps_rel=1e-7,
         solver_rho=10., solver_row_scaling=True,
+        fast_assembly=fast, solver_backend=backend,
+        qp_formulation="condensed" if backend == "quadprog" else "sparse",
         qp_observer=lambda event, data: events.append((event, data)))
     original_solve = controller.solver.solve
 

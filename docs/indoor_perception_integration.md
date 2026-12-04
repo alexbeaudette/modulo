@@ -431,7 +431,13 @@ running; include `generated/` when present. Do not substitute the name of the
 selected rosbag. The map's `pointcloud_map.pcd` and `map_metadata.yaml` stay
 local to the Jetson; generated maps do not need to be committed or exported.
 
-Run the following with the actual selection replacing the example map name:
+Click **Lab pedestrians → Generate map alignment** in the app.
+The calculation runs in the background for the displayed map. **Open alignment
+results** opens the new output folder so you can inspect the overlay; **Load
+generated alignment** applies the candidate using the normal map checks.
+Generating alone does not replace the current alignment.
+
+Or run the following with the actual selection replacing the example map name:
 
 ```bash
 ./scripts/align_pedestrians.sh --map generated/YOUR_SELECTED_MAP

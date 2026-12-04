@@ -60,6 +60,8 @@ class FakeBridge:
     clear_map = RosBridge.clear_map
     _clear_overlays = RosBridge._clear_overlays
     set_collision_stop = RosBridge.set_collision_stop
+    ignore_current_obstacle = RosBridge.ignore_current_obstacle
+    _collision_override_status = RosBridge._collision_override_status
 
     def __init__(self):
         self.status, self.odometry, self.steering, self.hitch = Latest(), Latest(), Latest(), Latest()
@@ -69,11 +71,13 @@ class FakeBridge:
         self.map_cloud, self.map_version, self.goal_sent, self.reply = None, 0, False, None
         self.sent, self.poses = [], []
         self.obstacles, self.collision_stop = Latest(), {"map": True, "lidar": True}
+        self.collision_override = Latest()
         self.published = []                    # (topic source, Bool data)
         self.Bool = lambda data: data
         self._collision_pubs = {source: SimpleNamespace(publish=lambda data, source=source:
                                                         self.published.append((source, data)))
                                 for source in self.collision_stop}
+        self._override_pub = SimpleNamespace(publish=lambda data: self.published.append(("override", data)))
 
     def connected(self):
         return self.status.fresh(2.0)
@@ -297,6 +301,51 @@ def test_unsupported_planner_does_not_show_collision_stops_as_active(app):
     panel.close()
 
 
+def test_local_obstacle_override_uses_live_planner_feedback(app):
+    import json
+    from agilex_app.panel import Panel
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.connected = True
+    status = SimpleNamespace(planner="cpp_v5_planner")
+    # Recovery must be beside the stop message, above every lower sidebar card.
+    assert panel.ignore_obstacle.parentWidget() is panel.message.parentWidget()
+    assert panel.override_notice.parentWidget() is panel.message.parentWidget()
+    panel._show_collision_stops(status)
+    assert not panel.ignore_obstacle.isEnabled()
+    bridge.collision_override.set(dict(available=False, active=False, source="map", seconds=0,
+                                      metres=0, blocked_reason="pedestrian_hold"))
+    panel._show_collision_stops(status)
+    assert not panel.ignore_obstacle.isEnabled()
+    assert "cannot release a pedestrian stop" in panel.override_notice.text()
+    data = dict(available=True, active=False, source="lidar", seconds=0, metres=0)
+    bridge._collision_override_status(SimpleNamespace(data=json.dumps(data)))
+    panel._show_collision_stops(status)
+    assert panel.ignore_obstacle.isEnabled()
+    panel.ignore_obstacle.click()
+    assert bridge.published == [("override", True)]
+    assert bridge.collision_stop == {"map": True, "lidar": True}
+    data.update(available=False, active=True, seconds=25, metres=.8)
+    bridge._collision_override_status(SimpleNamespace(data=json.dumps(data)))
+    panel._show_collision_stops(status)
+    assert not panel.ignore_obstacle.isEnabled()
+    assert not panel.restore_collision.isHidden()
+    assert "25 s / 0.80 m" in panel.override_notice.text()
+    panel.restore_collision.click()
+    assert bridge.published[-1] == ("override", False)
+    bridge.collision_override.at -= 1
+    panel._show_collision_stops(status)
+    assert not panel.ignore_obstacle.isEnabled() and panel.restore_collision.isHidden()
+    bridge.collision_override.set(data | dict(active=False, available=True))
+    panel._show_collision_stops(SimpleNamespace(planner="v5_planner"))
+    assert not panel.ignore_obstacle.isEnabled()
+    before = bridge.collision_override.value
+    for raw in ('null', '[]', '{"active":"yes"}', '{"active":false,"available":true,"source":"map","seconds":NaN,"metres":1}'):
+        bridge._collision_override_status(SimpleNamespace(data=raw))
+        assert bridge.collision_override.value == before
+    panel.close()
+
+
 def test_lab_presence_card_works_without_a_robot_and_sends_no_commands(app):
     from agilex_app.human_presence import Presence
     from agilex_app.panel import Panel
@@ -482,6 +531,9 @@ def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app
     status = SimpleNamespace(mode='robot', trailer=True)
     panel._show_hitch_calibration(status)
     assert panel.hitch_calibration_card.isVisible()
+    assert panel.hitch_zero.text() == 'Set 0° (straight)'
+    sidebar = panel.widget().layout()
+    assert sidebar.indexOf(panel.hitch_calibration_card) == sidebar.count() - 3
     assert not panel.hitch_zero.isEnabled()
     monkeypatch.setattr(QtWidgets.QInputDialog, 'getText', lambda *a, **kw: ('hitch_test', True))
     panel.hitch_start.click()
@@ -500,6 +552,18 @@ def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app
     panel.hitch_apply.click()
     assert calls[-1]['hitch_angle_sign'] == -1.
     assert calls[-1]['roi_x_min'] == -1.2
+    for extra, reason in ((dict(filtered_deg=None), 'Estimate rejected'),
+                          (dict(filtered_deg=2., std_deg=3.), 'Angle unstable'),
+                          (dict(filtered_deg=2., samples=6), '6/25')):
+        bridge.hitch_calibration.set(dict(data, ready=False, **extra))
+        panel._show_hitch_calibration(status)
+        assert panel.hitch_zero.isVisible() and not panel.hitch_zero.isEnabled()
+        assert reason in panel.hitch_readout.text() and reason in panel.hitch_zero.toolTip()
+    panel.state = IDLE
+    panel._show_hitch_calibration(status)
+    assert panel.hitch_zero.isVisible() and not panel.hitch_zero.isEnabled()
+    assert 'recording alone does not save zero' in panel.hitch_readout.text()
+    panel.state = RECORDING
     bridge.hitch_calibration.at = -math.inf
     panel._show_hitch_calibration(status)
     assert not panel.hitch_zero.isEnabled()
@@ -641,6 +705,211 @@ def test_terminals_button_follows_the_session_logs(app, monkeypatch):
     bridge.status.set(SimpleNamespace(**{**vars(status), "log_dir": ""}))
     panel.refresh()
     assert not panel.terminals.isEnabled()
+
+
+def test_robot_engage_with_protection_off_requires_only_ready_feedback(app):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    status = SessionStatus(mode='robot', state=SessionStatus.OBSERVING,
+        map='lab', planner='v5_planner', controller='truck_trailer_mpc', trailer=True,
+        maps=['lab'], planners=['v5_planner'], planner_labels=['Trailer parking'],
+        controllers=['truck_trailer_mpc'], controller_labels=['Truck-trailer MPC'])
+    panel.connected, panel.state = True, status.state
+    panel._show_session(status)
+    assert panel.primary.text() == 'Engage' and not panel.primary.isEnabled()
+    status.ready = True
+    panel._show_session(status)
+    assert panel.primary.isEnabled() and not panel.primary.toolTip()
+    panel.primary.click()
+    assert bridge.sent[-1] == ('ENGAGE', {})
+    panel.close()
+
+
+@pytest.mark.parametrize('result', ['success', 'failed', 'map_changed', 'missing_candidate'])
+def test_generate_alignment_runs_in_background_and_preserves_current_until_loaded(app, tmp_path, monkeypatch, result):
+    import json
+    import shlex
+    import time
+    from agilex_app.panel import Panel
+    from agilex_app.pedestrian_alignment import load_alignment
+
+    monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
+    monkeypatch.delenv('AGILEX_MAPS', raising=False)
+    map_name = 'generated/map with spaces'
+    map_dir = tmp_path / 'maps' / map_name
+    map_dir.mkdir(parents=True)
+    data = dict(schema='agilex.pedestrian_alignment.v1', target_frame='map', map_name=map_name,
+                source_frame='ground_aligned_3', x=0., y=0., yaw=0., rmse_m=.01, max_error_m=.02)
+    current = map_dir / 'pedestrian_alignment.json'
+    current.write_text(json.dumps(data))
+    original = current.read_bytes()
+    data['x'] = 1.5
+    script = tmp_path / 'scripts/align_pedestrians.sh'
+    script.parent.mkdir()
+    body = 'mkdir -p "$4"\nprintf "Matching cloud surfaces…\\n"\n'
+    if result == 'failed':
+        body += 'echo "Candidate checks failed; no app alignment file written."\nexit 2\n'
+    elif result != 'missing_candidate':
+        body += f'printf %s {shlex.quote(json.dumps(data))} > "$4/node3_alignment_candidate.json"\n'
+    script.write_text(body)
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view._lanelet_name = map_name
+    panel = Panel(bridge, view)
+    panel._presence_settings = QtCore.QSettings(str(tmp_path / 'app.ini'), QtCore.QSettings.IniFormat)
+    panel._restore_presence_alignment()
+    panel.generate_presence_alignment.click()
+    process = panel._alignment_process
+    assert process is not None and not panel.generate_presence_alignment.isEnabled()
+    assert process.arguments()[1:] == ['--map', map_name, '--output', str(panel._alignment_output)]
+    panel._generate_presence_alignment()
+    assert panel._alignment_process is process  # A second click cannot start another job.
+    if result == 'map_changed':
+        view._lanelet_name = 'other'
+    responsive = []
+    QtCore.QTimer.singleShot(0, lambda: responsive.append(True))
+    deadline = time.monotonic() + 5
+    while panel._alignment_process is not None and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.01)
+    assert panel._alignment_process is None and responsive
+    assert panel.generate_presence_alignment.isEnabled()
+    assert current.read_bytes() == original
+    assert view.pedestrian_alignment.x == 0.
+    if result == 'success':
+        assert not panel.load_generated_alignment.isHidden()
+        panel.load_generated_alignment.click()
+        assert view.pedestrian_alignment.x == 1.5
+        assert load_alignment(current).x == 1.5
+    elif result == 'map_changed':
+        assert map_name in panel.alignment_generation_status.text()
+        warnings = []
+        monkeypatch.setattr(QtWidgets.QMessageBox, 'warning', lambda *args: warnings.append(args[-1]))
+        panel.load_generated_alignment.click()
+        assert warnings and current.read_bytes() == original
+    else:
+        assert panel.load_generated_alignment.isHidden()
+        assert ('checks failed' if result == 'failed' else 'could not be read') in panel.alignment_generation_status.text()
+    assert not bridge.sent and not bridge.poses
+    panel.close()
+    view.close()
+
+
+def test_generate_alignment_without_selected_map_does_not_start_process(app):
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    panel.generate_presence_alignment.click()
+    assert panel._alignment_process is None
+    assert panel.alignment_generation_status.text() == 'Select a map first.'
+    panel.close()
+    view.close()
+
+
+def test_generate_alignment_handles_start_failure_and_map_still_loading(app, tmp_path, monkeypatch):
+    import time
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    bridge.status.set(SimpleNamespace(map='new-map'))
+    view = MapView(bridge)
+    view._lanelet_name = 'old-map'
+    panel = Panel(bridge, view)
+    panel.generate_presence_alignment.click()
+    assert panel._alignment_process is None
+    assert 'finish loading' in panel.alignment_generation_status.text()
+    view._lanelet_name = 'new-map'
+    monkeypatch.setenv('PATH', str(tmp_path))  # No bash executable available.
+    panel.generate_presence_alignment.click()
+    deadline = time.monotonic() + 5
+    while panel._alignment_process is not None and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.01)
+    assert panel._alignment_process is None and panel.generate_presence_alignment.isEnabled()
+    assert 'Could not generate alignment' in panel.alignment_generation_status.text()
+    panel.close()
+    view.close()
+
+
+@pytest.mark.parametrize('confirm', [False, True])
+def test_verify_alignment_records_only_operator_confirmation_and_preserves_candidate(app, tmp_path, monkeypatch, confirm):
+    import hashlib
+    import json
+    from agilex_app.panel import Panel
+
+    monkeypatch.setenv('AGILEX_MAPS', str(tmp_path / 'maps'))
+    map_dir = tmp_path / 'maps/lab'
+    map_dir.mkdir(parents=True)
+    map_file = map_dir / 'lanelet2_map.osm'
+    map_file.write_text('<osm/>')
+    data = dict(schema='agilex.pedestrian_alignment.v1', target_frame='map', map_name='lab',
+                source_frame='ground_aligned_3', x=1., y=2., yaw=.1, rmse_m=.03, max_error_m=.08,
+                physical_validation='not_performed', method='cloud_fit', source_cloud_sha256='original-cloud')
+    candidate = tmp_path / 'candidate.json'
+    candidate.write_text(json.dumps(data))
+    original = candidate.read_bytes()
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    view._lanelet_name = 'lab'
+    panel = Panel(bridge, view)
+    panel._presence_settings = QtCore.QSettings(str(tmp_path / 'app.ini'), QtCore.QSettings.IniFormat)
+    panel._presence_settings.setValue(panel._presence_alignment_key('lab'), str(candidate))
+    panel._show_presence()
+    assert panel.verify_presence_alignment.isEnabled()
+    saved = map_dir / 'pedestrian_alignment.json'
+    checked = []
+
+    def answer():
+        dialog = app.activeModalWidget()
+        try:
+            assert isinstance(dialog, QtWidgets.QMessageBox)
+            assert dialog.defaultButton() == dialog.button(QtWidgets.QMessageBox.Cancel)
+            assert 'actual positions' in dialog.text() and 'Map: lab' in dialog.text()
+            assert saved.read_bytes() == original
+            checked.append(True)
+        finally:
+            dialog.button(QtWidgets.QMessageBox.Yes if confirm else QtWidgets.QMessageBox.Cancel).click()
+
+    QtCore.QTimer.singleShot(0, answer)
+    panel.verify_presence_alignment.click()
+    assert checked == [True]
+    assert candidate.read_bytes() == original
+    if confirm:
+        result = json.loads(saved.read_text())
+        record = result.pop('physical_validation_record')
+        assert result == dict(data, physical_validation='verified')
+        assert record['basis'] == 'operator_confirmation'
+        assert record['map_sha256'] == hashlib.sha256(map_file.read_bytes()).hexdigest()
+        assert record['recorded_at'] and record['independently_measured_error_bound_m'] is None
+        assert view.pedestrian_alignment.physical_validation == 'verified'
+        assert 'verified' in panel.presence_alignment.text()
+        assert not panel.verify_presence_alignment.isEnabled()
+    else:
+        assert saved.read_bytes() == original
+        assert view.pedestrian_alignment.physical_validation == 'not_performed'
+    assert not bridge.sent and not bridge.poses
+    panel.close()
+    view.close()
+
+
+def test_verify_alignment_requires_stopped_session(app, tmp_path, monkeypatch):
+    from agilex_app.panel import Panel
+
+    bridge = FakeBridge()
+    bridge.status.set(SimpleNamespace(state=3, map='lab'))
+    panel = Panel(bridge, MapView(bridge))
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'warning', lambda *args: warnings.append(args[-1]))
+    panel._verify_presence_alignment()
+    assert warnings == ['Stop the session before verifying the alignment']
+    assert not bridge.sent
+    panel.close()
+    panel.view.close()
 
 
 def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):

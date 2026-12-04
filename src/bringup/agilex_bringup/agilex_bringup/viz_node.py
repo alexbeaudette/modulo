@@ -68,8 +68,8 @@ class VizNode(Node):
             # Trailer: hitch behind the rear axle, then the body measured from the hitch.
             "hitch_offset": 0.28,
             "trailer_front_overhang": 0.395,
-            "trailer_wheelbase": 2.75,
-            "trailer_rear_overhang": 0.51,
+            "trailer_wheelbase": 2.82,
+            "trailer_rear_overhang": 0.46,
             "trailer_width": 0.62,
             "goal_frame_prefix": "goal/",
         }

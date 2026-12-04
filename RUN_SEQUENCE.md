@@ -11,16 +11,39 @@ Start / Engage / Disengage / Stop sequence in
 [The AgileX GUI](README.md#the-agilex-gui), which the app shares. The terminal
 commands below do the same steps without the app.
 
-## 1. Connect the laptop
+## 1. Connect the sensors
 
-- Plug in the CAN adapter and IMU USB.
-- Connect LiDAR Ethernet. Use the laptop's configured LiDAR network address.
+- Plug in the CAN adapter and IMU USB to the Jetson.
+- Connect LiDAR Ethernet. Use the Jetson's configured LiDAR network address.
 - Turn on the robot and its RC remote.
+
+The defaults are for the Jetson: CAN interface `can1` and IMU port
+`/dev/ttyUSB_IMU`. These apply to the app, terminal launchers, sensor checks,
+mapping and standalone drivers.
+
+### Sensors plugged directly into a laptop
+
+Use the previous laptop settings: CAN interface `can0` and IMU port
+`/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0` (usually `/dev/ttyUSB0`
+without the stable USB ID path). Connect LiDAR Ethernet to the laptop and
+use its configured LiDAR network address.
+
+For the terminal commands below, export these in each terminal you use:
+
+```bash
+export CAN_INTERFACE=can0
+export IMU_PORT=/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
+./scripts/can_up.sh can0
+```
+
+If needed, use `export IMU_PORT=/dev/ttyUSB0` instead. In the app, set the
+CAN interface and IMU port fields to these laptop values. For direct ROS
+launches or `run_component.sh`, pass `can_interface:=can0` and
+`imu_port:=/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0` explicitly.
 
 ## 2. Check the sensors
 
 ```bash
-./scripts/can_up.sh can0
 ./scripts/test_hardware.sh all
 ```
 
@@ -48,7 +71,7 @@ Press **Ctrl+C in the original terminal** when finished.
 The recording finishes saving, sensors stop, and map generation starts
 automatically. Wait for it to finish.
 
-If needed, prefix the recording command with `IMU_PORT=/dev/ttyUSB0`.
+The recording uses the Jetson defaults or the laptop environment overrides above.
 Add `--trailer` if a trailer is attached.
 
 ## 4. Look at the map

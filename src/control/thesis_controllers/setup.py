@@ -12,7 +12,7 @@ setup(
         ("share/thesis_controllers/config", glob("config/*")),
     ],
     package_data={"thesis_controllers": ["core/ORIGIN.json"]},
-    install_requires=["setuptools", "numpy", "scipy", "osqp"],
+    install_requires=["setuptools", "numpy", "scipy", "osqp", "quadprog>=0.1.13,<0.2"],
     zip_safe=True,
     maintainer="agilex_stack",
     maintainer_email="noreply@example.com",

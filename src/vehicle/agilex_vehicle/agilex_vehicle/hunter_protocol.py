@@ -50,7 +50,8 @@ class Calibration:
         bicycle. Steering is converted through curvature to the shared 0.65 m
         planner/controller model, preserving the measured radius exactly.
     steering_reference_wheelbase: calibration basis, not vehicle geometry.
-    max_steer_raw: the physical steering lock (about 637 raw units).
+    max_steer_raw: command cap: 557 raw units is just below 21 degrees.
+        December 2 stationary CAN feedback saturated at 575 raw units (21.64 deg).
     """
 
     speed_scale: float = 1.804
@@ -58,7 +59,7 @@ class Calibration:
     wheel_base: float = 0.65
     steering_reference_wheelbase: float = 0.65
     max_speed_mps: float = 0.5
-    max_steer_raw: int = 640
+    max_steer_raw: int = 557
 
     @property
     def max_speed_raw(self) -> int:

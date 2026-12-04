@@ -11,7 +11,9 @@ imu_rpy_rad: [0.0, 0.0, 0.0]
 # The old bags call this sensor lidar_link_top; that name does not prove the
 # mounting matches. Override these values if the recorded mounting differed.
 lidar_xyz_m: [0.82, 0.0, 0.305]
-lidar_rpy_rad: [0.0, 0.0, 0.0]
+# December 2 mounting-yaw trial, matching bringup; pending physical validation.
+# Historical replay can override this when the recorded mounting differs.
+lidar_rpy_rad: [0.0, 0.0, -0.026179938779914945]
 min_range_m: 1.0
 max_range_m: 40.0
 registration_voxel_m: 0.25

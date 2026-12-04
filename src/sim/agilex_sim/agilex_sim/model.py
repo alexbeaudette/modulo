@@ -40,7 +40,7 @@ class ModelParams:
     steer_delay_s: float = 0.09
     steer_time_constant_s: float = 0.11
     steer_rate_limit: float = 1.18  # rad/s
-    max_steer: float = 0.4363323129985824  # rad, 25 degrees (planner/MPC limit)
+    max_steer: float = 0.3665191429188092  # rad, 21 degrees (planner/MPC limit)
     speed_time_constant_s: float = 0.1
     max_speed: float = 0.5  # m/s, the chassis cap
     command_timeout_s: float = 0.3

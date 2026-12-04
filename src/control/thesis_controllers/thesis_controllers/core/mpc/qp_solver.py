@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import time
 
 import numpy as np
 
@@ -51,6 +52,9 @@ class QpSolver:
         warm_start: bool = True,
         rho: float | None = None,
         row_scaling: bool = False,
+        reuse_workspace: bool = False,
+        condense_state_count: int = 0,
+        backend: str = "osqp",
     ):
         self.max_iter = int(max(1, max_iter))
         self.eps_abs = eps_abs
@@ -62,9 +66,26 @@ class QpSolver:
         self.rho = None if rho is None else float(rho)
         self.row_scaling = bool(row_scaling)
         self._last_solution: np.ndarray | None = None
+        self.reuse_workspace = bool(reuse_workspace)
+        self.condense_state_count = int(condense_state_count)
+        if backend not in ("osqp", "quadprog"):
+            raise ValueError("unknown QP solver backend")
+        if backend == "quadprog" and not self.condense_state_count:
+            raise ValueError("quadprog requires the strictly convex condensed QP")
+        self.backend = backend
+        if backend == "quadprog":
+            try:
+                import quadprog
+            except ImportError as error:
+                raise RuntimeError("Install quadprog to use the robot condensed active-set MPC") from error
+        self._workspace = None
+        self._pattern = None
+        self.last_timing = {}
 
     @classmethod
-    def from_config(cls, config, *, rho: float | None = None, row_scaling: bool = False) -> "QpSolver":
+    def from_config(cls, config, *, rho: float | None = None, row_scaling: bool = False,
+                    reuse_workspace: bool = False, condense_state_count: int = 0,
+                    backend: str = "osqp") -> "QpSolver":
         return cls(
             max_iter=getattr(config, "osqp_max_iter", 20000),
             eps_abs=getattr(config, "osqp_eps_abs", None),
@@ -73,16 +94,63 @@ class QpSolver:
             warm_start=getattr(config, "osqp_warm_start", True),
             rho=rho,
             row_scaling=row_scaling,
+            reuse_workspace=reuse_workspace,
+            condense_state_count=condense_state_count,
+            backend=backend,
         )
 
     def solve(self, problem: QpProblem) -> QpSolution:
+        if not self.condense_state_count:
+            return self._solve_problem(problem)
+        # Eliminate the stagewise state equalities, retaining every original
+        # inequality. The caller still audits the lifted solution in physical
+        # coordinates and performs its full nonlinear rollout.
+        from scipy.linalg import solve_triangular
+
+        started = time.perf_counter()
+        count = self.condense_state_count
+        if not np.array_equal(problem.lower[:count], problem.upper[:count]):
+            raise ValueError("condensing requires leading state equalities")
+        equality = problem.A[:count, :count].toarray()
+        if np.any(np.triu(equality, 1)) or np.any(np.diag(equality) == 0):
+            raise ValueError("stagewise state equality block must be lower triangular")
+        free = problem.f.size - count
+        offset = np.r_[solve_triangular(equality, problem.lower[:count], lower=True), np.zeros(free)]
+        transform = np.vstack((solve_triangular(
+            equality, -problem.A[:count, count:].toarray(), lower=True), np.eye(free)))
+        h = transform.T @ (problem.H @ transform)
+        f = transform.T @ (problem.H @ offset + problem.f)
+        # Jacobi variable scaling leaves the physical objective and feasible
+        # set intact while balancing the low-speed Riccati tail against input
+        # increments. Lift back before the caller's physical-unit audit.
+        scale = 1 / np.sqrt(np.maximum(np.diag(h), 1e-12))
+        transform = transform * scale
+        h = scale[:, None] * h * scale[None, :]
+        f = scale * f
+        inequalities = problem.A[count:]
+        shift = inequalities @ offset
+        reduced = replace(problem, H=sp.csc_matrix(.5 * (h + h.T)), f=f,
+                          A=sp.csc_matrix(inequalities @ transform),
+                          lower=problem.lower[count:] - shift,
+                          upper=problem.upper[count:] - shift)
+        elapsed = time.perf_counter() - started
+        result = self._solve_problem(reduced)
+        lifted = offset + transform @ result.U
+        self.last_timing.update(condensing_seconds=elapsed,
+                                original_variables=problem.f.size, variables=free)
+        return replace(result, U=lifted,
+                       objective=float(.5 * lifted @ (problem.H @ lifted) + problem.f @ lifted))
+
+    def _solve_problem(self, problem: QpProblem) -> QpSolution:
+        if self.backend == "quadprog":
+            return self._solve_active_set(problem)
         if sp is None:
             raise RuntimeError("SciPy is required for OSQP-based FourStateMPC solving.")
         try:
             import osqp
         except ImportError as exc:
             raise RuntimeError("OSQP is required for FourStateMPC solving.") from exc
-        solver = osqp.OSQP()
+        started = time.perf_counter()
         setup_kwargs = {
             "P": sp.csc_matrix(problem.H),
             "q": problem.f,
@@ -112,13 +180,44 @@ class QpSolver:
             setup_kwargs["eps_abs"] = float(self.eps_abs)
         if self.eps_rel is not None:
             setup_kwargs["eps_rel"] = float(self.eps_rel)
-        solver.setup(
-            **setup_kwargs,
-        )
-        if self.warm_start and self._last_solution is not None and self._last_solution.size == problem.f.size:
+        reused = False
+        if self.reuse_workspace:
+            setup_kwargs["warm_start"] = self.warm_start
+            # Dense patterns for the small condensed QP retain structural
+            # zeros when a straight reference becomes curved. Numeric updates
+            # can then reuse OSQP's allocation and symbolic structure.
+            from scipy.sparse import csc_matrix
+            p_dense = setup_kwargs["P"].toarray()
+            columns, rows = np.tril_indices(p_dense.shape[0])
+            setup_kwargs["P"] = csc_matrix(
+                (p_dense[rows, columns], (rows, columns)), shape=p_dense.shape)
+            a_dense = setup_kwargs["A"].toarray()
+            setup_kwargs["A"] = csc_matrix((
+                a_dense.ravel(order="F"),
+                np.tile(np.arange(a_dense.shape[0]), a_dense.shape[1]),
+                np.arange(a_dense.shape[1] + 1) * a_dense.shape[0]), shape=a_dense.shape)
+            pattern = (p_dense.shape, a_dense.shape)
+            if self._workspace is not None and self._pattern == pattern:
+                solver = self._workspace
+                solver.update(Px=setup_kwargs["P"].data, Ax=setup_kwargs["A"].data,
+                              q=problem.f, l=setup_kwargs["l"], u=setup_kwargs["u"])
+                reused = True
+            else:
+                solver = osqp.OSQP()
+                solver.setup(**setup_kwargs)
+                self._workspace, self._pattern = solver, pattern
+        else:
+            solver = osqp.OSQP()
+            solver.setup(**setup_kwargs)
+        assembled = time.perf_counter()
+        if not reused and self.warm_start and self._last_solution is not None and self._last_solution.size == problem.f.size:
             solver.warm_start(x=self._last_solution)
         result = solver.solve()
+        self.last_timing = dict(workspace_reused=reused,
+                                setup_update_seconds=assembled-started,
+                                solve_seconds=time.perf_counter()-assembled)
         if result.x is None or result.info.status_val not in (1, 2):
+            self._workspace = None
             raise RuntimeError(f"OSQP failed: {result.info.status}")
         U = np.asarray(result.x, dtype=float)
         if self.warm_start:
@@ -130,6 +229,52 @@ class QpSolver:
             objective=float(objective),
             iterations=int(result.info.iter),
         )
+
+    def _solve_active_set(self, problem: QpProblem) -> QpSolution:
+        """Solve the same small, strictly convex QP with Goldfarb/Idnani."""
+        import quadprog
+
+        started = time.perf_counter()
+        matrix = problem.A.toarray()
+        equal = np.isfinite(problem.lower) & (problem.lower == problem.upper)
+        lower = np.isfinite(problem.lower) & ~equal
+        upper = np.isfinite(problem.upper) & ~equal
+        c = np.vstack((matrix[equal], matrix[lower], -matrix[upper]))
+        b = np.r_[problem.lower[equal], problem.lower[lower], -problem.upper[upper]]
+        # Fixed stage-zero state rows disappear under exact elimination. Only
+        # discard such a row if its bound holds to arithmetic roundoff; the
+        # original unscaled constraints are still checked by the controller.
+        zero = np.max(np.abs(c), axis=1) == 0
+        roundoff = 64*np.finfo(float).eps * max(1., np.max(np.abs(b)))
+        fixed_equal = zero & (np.arange(len(b)) < np.sum(equal))
+        if np.any(b[zero] > roundoff) or np.any(np.abs(b[fixed_equal]) > roundoff):
+            raise RuntimeError("quadprog failed: inconsistent fixed-state constraint")
+        meq = int(np.sum(equal) - np.sum(zero[:np.sum(equal)]))
+        c, b = c[~zero], b[~zero]
+        prepared = time.perf_counter()
+        try:
+            solution = quadprog.solve_qp(np.asfortranarray(problem.H.toarray()),
+                -problem.f, np.asfortranarray(c.T), b, meq=meq)
+        except ValueError as error:
+            raise RuntimeError(f"quadprog failed: {error}") from error
+        self.last_timing = dict(workspace_reused=False, backend="quadprog",
+            setup_update_seconds=prepared-started, solve_seconds=time.perf_counter()-prepared)
+        value = np.asarray(solution[0])
+        gradient = problem.H @ value + problem.f
+        multipliers = np.asarray(solution[4])
+        relative = float(np.max(np.abs(gradient-c.T@multipliers)) /
+                         max(1., np.max(np.abs(gradient)), np.max(np.abs(problem.f))))
+        if (not np.isfinite(relative) or relative > 1e-8
+                or np.any(multipliers[meq:] < -1e-8)):
+            raise RuntimeError("quadprog failed: stationarity/dual feasibility audit")
+        complementarity = float(np.max(np.abs(multipliers[meq:] * (c@value-b)[meq:]), initial=0.) /
+                                max(1., abs(solution[1])))
+        if not np.isfinite(complementarity) or complementarity > 1e-8:
+            raise RuntimeError("quadprog failed: complementarity audit")
+        self.last_timing['stationarity_relative_residual'] = relative
+        self.last_timing['complementarity_relative_residual'] = complementarity
+        return QpSolution(value, "solved", float(.5*value@(problem.H@value)+problem.f@value),
+                          int(solution[3][0]))
 
 
 def build_qp_problem(Ad, Bd, Wd, Q, R, P, N, U0, X0, X_ref, umin, umax, delta_umin, delta_umax):

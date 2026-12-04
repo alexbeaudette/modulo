@@ -24,7 +24,7 @@
     # --- Vehicle (must match config/core/vehicle.yaml) -------------
     l1: 0.65     # truck wheelbase [m]
     l1c: 0.28    # truck rear axle -> hitch, positive REARWARD [m]
-    l2: 2.75     # hitch -> trailer rear axle [m]
+    l2: 2.82     # hitch -> trailer rear axle [m]
     # Body outline used for collision checking [m]. Same values as the lidar
     # hitch estimator / trailer self-filter configs.
     truck_width: 0.74
@@ -32,14 +32,14 @@
     truck_rear_overhang: 0.15    # rear axle -> rear of truck
     trailer_width: 0.62
     trailer_front_overhang: 0.395 # hitch -> front of trailer
-    trailer_rear_overhang: 0.51  # trailer rear axle -> rear of trailer
+    trailer_rear_overhang: 0.46  # trailer rear axle -> rear of trailer
     collision_margin: 0.10       # added around both bodies
     body_sample_resolution_m: 0.05
 
     # --- Physical limits --------------------------------------------------------
-    # Steering: the MPC's umax (0.436332 rad). Planning beyond it gives paths
-    # the controller cannot steer.
-    maximum_steering_deg: 25.0
+    # December 2 CAN test saturated at +/-21.64 deg. Use a 21 deg
+    # operating cap shared by planners/controllers, with measured headroom.
+    maximum_steering_deg: 21.0
     # V5's default hard articulation limit (trailer physical limit is 80 deg).
     maximum_articulation_deg: 68.75
     # Reference speed. Keep within the MPC V1 bound / canbridge cap (0.5 m/s).
@@ -78,7 +78,8 @@
     # V5's lane stage drives forward along yard aisles to a bay before parking,
     # and starts that cannot drive off forward first spent 20 s in a recovery
     # search. Off, every plan starts with the direct connector, which plans
-    # R, FR, F and RF manoeuvres from the vehicle pose (either start gear).
+    # F/R first, then FR/RF only if no valid single-gear plan was found.
+    # Either start gear is supported; "any" does not prefer reverse arrival.
     lane_stage: false
     # The direct connector shoots 1-3 gear manoeuvres with a least-squares
     # optimiser; the Hybrid A* fallback gets what is left of total_seconds.
@@ -97,7 +98,7 @@
     direct_rollout_step_m: 0.35
     # Steering of the turns in the seed manoeuvres [deg]: full lock, and a
     # gentler one that swings the trailer less across the inside corner.
-    direct_seed_steering_deg: [25.0, 15.0]
+    direct_seed_steering_deg: [21.0, 15.0]
 
     # --- Segment hand-over --------------------------------------------------------
     # The next single-gear segment is published once the vehicle has been

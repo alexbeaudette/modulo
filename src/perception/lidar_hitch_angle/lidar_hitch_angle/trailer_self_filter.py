@@ -24,8 +24,8 @@ class TrailerSelfFilter(Node):
         # Geometry matched to truck_trailer_freespace_planner.param.yaml.
         self.declare_parameter("tractor_base2hinge", 0.28)
         self.declare_parameter("trailer_front_oh", 0.395)
-        self.declare_parameter("trailer_wheel_base", 2.75)
-        self.declare_parameter("trailer_rear_oh", 0.51)
+        self.declare_parameter("trailer_wheel_base", 2.82)
+        self.declare_parameter("trailer_rear_oh", 0.46)
         self.declare_parameter("trailer_width", 0.62)
         self.declare_parameter("trailer_min_z", -0.30)
         self.declare_parameter("trailer_max_z", 1.30)

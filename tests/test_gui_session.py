@@ -484,7 +484,7 @@ def test_sensor_check_reports_each_sensor_and_skips_can_it_cannot_bring_up(tmp_p
     summary = check.run()
     assert check.results == {"LiDAR": "failed", "IMU": "ok", "CAN": "failed"}
     assert (check.log_dir / "arguments").read_text().split()[:2] == ["lidar", "imu"]
-    assert "No can0" in summary and "No data from LiDAR" in summary
+    assert "No can1" in summary and "No data from LiDAR" in summary
     assert "driver log tail" in (check.log_dir / "check.log").read_text()
 
     script.write_text('#!/usr/bin/env bash\necho "IMU missing/inaccessible: /dev/ttyUSB9" >&2\nexit 1\n')
@@ -835,36 +835,46 @@ def test_disabled_session_arguments_are_accepted_by_real_ros_launch_cli():
         assert parsed['pedestrian_config'] == 'disabled'
 
 
-def test_robot_engage_without_protection_never_restarts_can_or_launches_motion(tmp_path):
+def test_robot_engage_without_protection_restarts_can_and_launches_motion(tmp_path):
     session = FakeSession(tmp_path)
     session.config = SessionConfig(mode='robot')
     session._launch('can')
     session.events.clear()
-    with pytest.raises(RuntimeError, match='Engage blocked'):
-        session.run()
-    assert not session.motion and not session.events
-    assert set(session.processes) == {'can'}
+    session.run()
+    assert session.motion
+    assert ('start', 'can', True) in session.events
+    assert set(session.processes) == {'can', 'control', 'planning'}
 
 
-def test_robot_engage_service_rejects_missing_protection_before_worker(manager):
+def test_robot_engage_service_allows_protection_off_and_keeps_feedback_gate(manager, monkeypatch):
     node, _ = manager
     command(node, 'START')
     node.session.config = SessionConfig(mode='robot')
+    assert not command(node, 'ENGAGE').accepted
     feedback(node, *node.required_feedback(node.session.config))
+    monkeypatch.setattr(node, '_wait_for_can_feedback', lambda: None)
     node.session.events.clear()
     response = command(node, 'ENGAGE')
-    assert not response.accepted and 'Engage blocked' in response.message
-    assert not node.session.motion and not node.session.events
+    assert response.accepted and node.session.motion
+    gates = []
+    node.inhibit_pub = SimpleNamespace(publish=lambda msg: gates.append(msg.data))
+    node._tick()
+    assert gates == [False]  # No supervisor heartbeat is required when protection is off.
+    node.seen.clear()
+    node._tick()
+    assert gates[-1]  # Sensor loss still inhibits motion.
 
 
-def test_protected_session_inhibits_missing_malformed_wrong_mode_and_expired_supervisor(manager, monkeypatch):
+@pytest.mark.parametrize('mode', ['simulation', 'robot'])
+def test_protected_session_inhibits_missing_malformed_wrong_mode_and_expired_supervisor(manager, monkeypatch, mode):
     import json
     import agilex_bringup.session_node as node_module
     node, _ = manager
     command(node, 'START')
     feedback(node, 'Pose', 'Steering', 'Hitch angle')
     command(node, 'ENGAGE')
-    node.session.config = node.session.config.updated(pedestrian_config='/synthetic.json')
+    node.session.config = node.session.config.updated(mode=mode, pedestrian_config='/synthetic.json')
+    feedback(node, *node.required_feedback(node.session.config))
     gates = []
     node.inhibit_pub = SimpleNamespace(publish=lambda msg: gates.append(msg.data))
     now = [time.monotonic()]

@@ -27,11 +27,13 @@ zero and detection region. This does not change offline mapping's conservative
 trailer geometry.
 
 ```bash
-IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run
+CAN_INTERFACE=can0 IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run # laptop
 ./scripts/map.sh record trailer_run --trailer
 ```
 
-The default IMU port is the stable USB ID from the working old launcher.
+The Jetson defaults are IMU port `/dev/ttyUSB_IMU` and CAN interface `can1`.
+For sensors connected directly to a laptop, see the
+[laptop overrides](../RUN_SEQUENCE.md#sensors-plugged-directly-into-a-laptop).
 `CAN_INTERFACE`, `BAG_ROOT` and `ROS_DOMAIN_ID` can also be set in the
 calling shell. Map names use letters, digits, underscores and hyphens. Existing
 bags or maps are never overwritten. No rebuild is needed for another run.

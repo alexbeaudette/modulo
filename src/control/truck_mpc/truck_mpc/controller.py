@@ -16,7 +16,7 @@ class MPCConfig:
     max_speed: float = 3.0
     min_acceleration: float = -2.0
     max_acceleration: float = 2.0
-    max_steering: float = np.deg2rad(30.0)
+    max_steering: float = np.deg2rad(21.0)
     max_steering_rate: float = np.deg2rad(20.0)
     state_weights: tuple = (8.0, 8.0, 4.0, 3.0)
     control_weights: tuple = (0.5, 0.3)

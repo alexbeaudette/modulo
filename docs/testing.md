@@ -62,6 +62,10 @@ run without a planner/controller producing autonomous commands.
 
 ## Plug the laptop into the robot
 
+The defaults target the Jetson (`can1`, `/dev/ttyUSB_IMU`). For sensors
+connected directly to a laptop, first apply the
+[laptop overrides](../RUN_SEQUENCE.md#sensors-plugged-directly-into-a-laptop).
+
 These are optional independent diagnostics. Once `./scripts/setup.sh mapping` has
 completed, `./scripts/map.sh record <name>` runs the normal recording/mapping
 workflow; it already checks for incoming samples from all three sensors.
@@ -95,7 +99,7 @@ another command-producing CAN session alongside these checks.
 ```bash
 ./scripts/run_component.sh lidar
 ./scripts/run_component.sh imu imu_port:=/dev/ttyUSB0
-./scripts/run_component.sh can receive_only:=true
+./scripts/run_component.sh can receive_only:=true can_interface:=can0 # laptop
 ./scripts/run_component.sh tf
 ./scripts/run_component.sh localization map:=lab_T_map_oct_21
 ./scripts/run_component.sh hitch

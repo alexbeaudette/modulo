@@ -15,7 +15,7 @@ from agilex_vehicle.wt905_protocol import PacketParser, TYPE_ANGLE, TYPE_GYRO
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default=os.environ.get(
-        "IMU_PORT", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"))
+        "IMU_PORT", "/dev/ttyUSB_IMU"))
     parser.add_argument("--seconds", type=float, default=3.0, help="seconds per baud rate")
     parser.add_argument("--bauds", nargs="+", type=int,
                         default=[115200, 9600, 57600, 38400, 19200, 4800, 230400])

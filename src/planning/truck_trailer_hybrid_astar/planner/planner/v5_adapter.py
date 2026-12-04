@@ -112,7 +112,7 @@ class RobotGeometry:
 class V5RobotSettings:
     """Robot limits and planner settings, in REAL units (m, m/s, rad, s)."""
 
-    maximum_steering_rad: float = math.radians(25.0)        # MPC umax (0.436332 rad)
+    maximum_steering_rad: float = math.radians(21.0)        # Dec 2 measured cap with headroom
     maximum_articulation_rad: float = math.radians(68.75)   # V5 default hard limit
     maximum_forward_speed_mps: float = 0.3                  # MPC V1 bound is 0.5
     maximum_reverse_speed_mps: float = 0.3
@@ -143,7 +143,7 @@ class V5RobotSettings:
     direct_time_budget_s: float = 80.0
     direct_clearance_samples: int = 12
     direct_rollout_step_m: float = 0.35
-    direct_seed_steering_deg: tuple[float, ...] = (25.0, 15.0)
+    direct_seed_steering_deg: tuple[float, ...] = (21.0, 15.0)
     direct_three_gear_s: float = 60.0
     direct_evaluations: int = 20000
 
@@ -235,7 +235,7 @@ PARAMETER_DEFAULTS = {
     "truck_width": 0.74, "truck_front_overhang": 0.30, "truck_rear_overhang": 0.15,
     "trailer_width": 0.62, "trailer_front_overhang": 0.395, "trailer_rear_overhang": 0.51,
     "collision_margin": 0.10,
-    "maximum_steering_deg": 25.0, "maximum_articulation_deg": 68.75,
+    "maximum_steering_deg": 21.0, "maximum_articulation_deg": 68.75,
     "maximum_forward_speed_mps": 0.3, "maximum_reverse_speed_mps": 0.3,
     "maximum_acceleration_mps2": 0.25, "maximum_deceleration_mps2": 0.25,
     "maximum_lateral_acceleration_mps2": 0.35, "minimum_reference_speed_mps": 0.1,
@@ -248,7 +248,7 @@ PARAMETER_DEFAULTS = {
     "reference_trailer_wheelbase_m": V5_REFERENCE_TRAILER_WHEELBASE_M,
     "occupied_parking_spaces": [""],
     "lane_stage": False, "direct_time_budget_s": 80.0, "direct_clearance_samples": 12,
-    "direct_rollout_step_m": 0.35, "direct_seed_steering_deg": [25.0, 15.0],
+    "direct_rollout_step_m": 0.35, "direct_seed_steering_deg": [21.0, 15.0],
     "direct_three_gear_s": 60.0, "direct_evaluations": 20000,
 }
 

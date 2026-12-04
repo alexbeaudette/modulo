@@ -1095,64 +1095,92 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
     try {
       ClearanceField field(parking_grid(request),request.limits.obstacle_threshold,stop);
       std::mt19937 generator(request.config.seed+(longer?1:0));
-      struct Queue {Problem problem;std::vector<Vector> seeds,initial,bases;};
-      std::vector<Queue> queues;
-      for(const auto& target:targets(request))for(bool prefix:{false,true}) {
-        if(longer&&prefix)continue;
-        Problem problem{request,start,target.state,steering,history,direction,target.arrival,prefix};
-        if(longer) {
-          problem.prefix=true;problem.variant_gears={target.arrival,-target.arrival,target.arrival};
-          problem.variant_sections={3,3,3};
-        }
-        auto seeds=deterministic_seeds(problem,approaches);
-        std::vector<std::pair<double,std::size_t>> costs;
-        for(std::size_t i=0;i<seeds.size();++i)costs.emplace_back(evaluate(problem,seeds[i],field,budget).cost,i);
-        std::stable_sort(costs.begin(),costs.end());
-        std::vector<Vector> ordered;for(const auto& cost:costs)ordered.push_back(std::move(seeds[cost.second]));
-        result.metrics.generated+=ordered.size();
-        result.metrics.counters["generated_"+problem.family()]+=ordered.size();
-        queues.push_back({problem,ordered,ordered,{}});
-      }
-      for(int phase=0;phase<3&&!enough();++phase) {
-        if(phase)for(auto& queue:queues) {
-          auto bases=queue.bases;
-          if(bases.empty())for(std::size_t i=0;i<std::min<std::size_t>(3,queue.initial.size());++i)bases.push_back(queue.initial[i]);
-          queue.seeds=phase==1?gaussian_seeds(queue.problem,bases,generator):random_seeds(queue.problem,generator);
-          result.metrics.generated+=queue.seeds.size();
-        }
-        for(std::size_t rank=0;!enough();++rank) {
-          bool any=false;
-          for(auto& queue:queues) {
-            if(rank>=queue.seeds.size()||enough())continue;
-            any=true;
-            if(!alive(stop))throw std::runtime_error("deadline");
-            auto problem=queue.problem;auto parameters=queue.seeds[rank];
-            ++result.metrics.counters["seed_attempts_"+problem.family()];
-            if(accept(problem,parameters,stop))continue;
-            auto solve=[&](bool polish,std::size_t nfev) {
-              const auto previous_limit=budget.maximum_non_jacobian;
-              budget.maximum_non_jacobian=budget.non_jacobian+nfev;
-              Vector retained=parameters;double cost=std::numeric_limits<double>::infinity();
-              try {
-                parameters=optimize(problem,parameters,field,budget,nfev,polish,
-                    request.config.direct_clearance_samples,&retained,&cost);
-              } catch(const std::runtime_error& error) {
-                budget.maximum_non_jacobian=previous_limit;
-                parameters=std::move(retained);
-                if(std::string(error.what())!="seed_nfev_budget")throw;
-              }
-              budget.maximum_non_jacobian=previous_limit;
-            };
-            solve(false,request.config.direct_evaluations_per_seed);
-            // Coarse optimizer integration is advisory. All acceptance uses the
-            // fine reconstruction and original physical goal; then fine polish.
-            if(accept(problem,parameters,stop))continue;
-            solve(true,12);
-            if(accept(problem,parameters,stop))continue;
-            if(queue.bases.size()<3)queue.bases.push_back(parameters);
+      struct Queue {Problem problem;std::vector<Vector> seeds,initial,bases;double seed_cost;};
+      auto search_group=[&](bool prefix,Deadline group_stop,std::size_t group_limit) {
+        if(!alive(group_stop)||budget.used>=group_limit)return;
+        ++result.metrics.counters[longer?"three_gear_started":prefix?"two_gear_started":"single_gear_started"];
+        budget.deadline=group_stop;budget.maximum=group_limit;
+        try {
+          std::vector<Queue> queues;
+          for(const auto& target:targets(request)) {
+            Problem problem{request,start,target.state,steering,history,direction,target.arrival,prefix};
+            if(longer) {
+              problem.prefix=true;problem.variant_gears={target.arrival,-target.arrival,target.arrival};
+              problem.variant_sections={3,3,3};
+            }
+            auto seeds=deterministic_seeds(problem,approaches);
+            std::vector<std::pair<double,std::size_t>> costs;
+            for(std::size_t i=0;i<seeds.size();++i)costs.emplace_back(evaluate(problem,seeds[i],field,budget).cost,i);
+            std::stable_sort(costs.begin(),costs.end());
+            std::vector<Vector> ordered;for(const auto& cost:costs)ordered.push_back(std::move(seeds[cost.second]));
+            result.metrics.generated+=ordered.size();
+            result.metrics.counters["generated_"+problem.family()]+=ordered.size();
+            queues.push_back({problem,ordered,ordered,{},costs.front().first});
           }
-          if(!any)break;
+          // Arrival gear has no special priority. Rank the families within this
+          // gear-count pass by their seed residual, and finish each seed rank for
+          // all eligible arrivals before applying the first-valid cutoff.
+          std::vector<std::size_t> order(queues.size());std::iota(order.begin(),order.end(),0);
+          std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return queues[a].seed_cost<queues[b].seed_cost;});
+          for(int phase=0;phase<3&&!enough();++phase) {
+            if(phase)for(auto& queue:queues) {
+              auto bases=queue.bases;
+              if(bases.empty())for(std::size_t i=0;i<std::min<std::size_t>(3,queue.initial.size());++i)bases.push_back(queue.initial[i]);
+              queue.seeds=phase==1?gaussian_seeds(queue.problem,bases,generator):random_seeds(queue.problem,generator);
+              result.metrics.generated+=queue.seeds.size();
+            }
+            for(std::size_t rank=0;!enough();++rank) {
+              bool any=false;
+              for(auto queue_index:order) {
+                auto& queue=queues[queue_index];
+                if(rank>=queue.seeds.size())continue;
+                any=true;
+                if(!alive(group_stop))throw std::runtime_error("deadline");
+                auto problem=queue.problem;auto parameters=queue.seeds[rank];
+                ++result.metrics.counters["seed_attempts_"+problem.family()];
+                if(accept(problem,parameters,group_stop))continue;
+                auto solve=[&](bool polish,std::size_t nfev) {
+                  const auto previous_limit=budget.maximum_non_jacobian;
+                  budget.maximum_non_jacobian=budget.non_jacobian+nfev;
+                  Vector retained=parameters;double cost=std::numeric_limits<double>::infinity();
+                  try {
+                    parameters=optimize(problem,parameters,field,budget,nfev,polish,
+                        request.config.direct_clearance_samples,&retained,&cost);
+                  } catch(const std::runtime_error& error) {
+                    budget.maximum_non_jacobian=previous_limit;
+                    parameters=std::move(retained);
+                    if(std::string(error.what())!="seed_nfev_budget")throw;
+                  }
+                  budget.maximum_non_jacobian=previous_limit;
+                };
+                solve(false,request.config.direct_evaluations_per_seed);
+                // Coarse optimizer integration is advisory. All acceptance uses the
+                // fine reconstruction and original physical goal; then fine polish.
+                if(accept(problem,parameters,group_stop))continue;
+                solve(true,12);
+                if(accept(problem,parameters,group_stop))continue;
+                if(queue.bases.size()<3)queue.bases.push_back(parameters);
+              }
+              if(!any)break;
+            }
+          }
+        } catch(const std::runtime_error& error) {
+          result.reason=error.what();
+          ++result.metrics.counters[longer?"three_gear_interrupted":prefix?"two_gear_interrupted":"single_gear_interrupted"];
         }
+      };
+      if(longer)search_group(false,stop,request.config.direct_max_evaluations);
+      else {
+        // Give F/R a separate bounded pass before constructing any FR/RF
+        // seeds. Reserve half the primary time/evaluations for shunts if no
+        // single-gear candidate passes full physical replay. Both passes use
+        // this same primary ledger; the later three-gear tier is unchanged.
+        const auto single_started=Clock::now();
+        const auto single_stop=single_started+(stop-single_started)/2;
+        const auto single_limit=std::max<std::size_t>(1,request.config.direct_max_evaluations/2);
+        search_group(false,single_stop,single_limit);
+        if(candidates.empty()&&!cancellation_requested())
+          search_group(true,stop,request.config.direct_max_evaluations);
       }
     } catch(const std::runtime_error& error) {
       result.reason=error.what();

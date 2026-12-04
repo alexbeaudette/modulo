@@ -78,7 +78,7 @@ def main():
     try:
         app.exec()
     finally:
-        window.panel.presence_client.close()
+        window.panel.close()
         bridge.shutdown()
         if rclpy.ok():
             rclpy.shutdown()

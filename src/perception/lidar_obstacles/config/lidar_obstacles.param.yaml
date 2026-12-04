@@ -28,9 +28,9 @@
     truck_rear_overhang: 0.15
     truck_width: 0.74
     hitch_offset: 0.28
-    trailer_wheelbase: 2.75
+    trailer_wheelbase: 2.82
     trailer_front_overhang: 0.395
-    trailer_rear_overhang: 0.51
+    trailer_rear_overhang: 0.46
     trailer_width: 0.62
     self_margin_m: 0.05
     hitch_tolerance_deg: 6.0

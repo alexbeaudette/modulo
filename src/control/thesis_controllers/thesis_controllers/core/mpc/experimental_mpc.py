@@ -7,6 +7,7 @@ checking. No solver result here certifies physical collision-free execution.
 from __future__ import annotations
 
 import time
+from math import sin, cos, tan
 from dataclasses import replace
 from typing import Callable, TypedDict
 
@@ -124,6 +125,93 @@ def linearized_rk4(state, command, config, *, speed_tau=0.0, speed_bias=0.0, res
     return next_state, ad, bd, next_state - ad @ x - bd @ u
 
 
+def batched_linearized_rk4(states, commands, config, *, speed_tau=0., speed_bias=0., physical_speed=None):
+    """The same RK4 flow/Jacobians, evaluated at independent horizon stages.
+
+    Residual-model callbacks use the original scalar implementation instead.
+    No angles are wrapped, and no dynamics or integration steps are changed.
+    """
+    x, u = np.asarray(states, dtype=float), np.asarray(commands, dtype=float)
+    if x.ndim != 2 or x.shape[1] != (5 if speed_tau > 0 else 4) or u.shape != (len(x), 2):
+        raise ValueError("state/command dimensions do not match selected model")
+    if physical_speed is not None:
+        physical_speed = np.asarray(physical_speed)
+        if speed_tau > 0 or physical_speed.shape != (len(x),) or not np.isfinite(physical_speed).all():
+            raise ValueError("physical_speed must be finite and cannot combine with speed_tau")
+    count, nx = x.shape
+    dt = config.Ts
+    ident = np.broadcast_to(np.eye(nx), (count, nx, nx))
+    l1, lc, l2 = config.geom.L1, config.geom.L1c, config.geom.L2
+    ratio = lc / l1
+
+    def model(z):
+        theta, gamma, delta = z[:, 2], z[:, 3], u[:, 0]
+        v = physical_speed if physical_speed is not None else (z[:, 4] if nx == 5 else u[:, 1])
+        sg, cg = np.sin(gamma), np.cos(gamma)
+        st, ct, td = np.sin(theta), np.cos(theta), np.tan(delta)
+        sec2 = 1 / np.cos(delta) ** 2
+        factor = cg - ratio * td * sg
+        yaw_factor = (sg + ratio * td * cg) / l2
+        speed_gamma = -v * (sg + ratio * td * cg)
+        speed_delta = -v * ratio * sec2 * sg
+        yaw_gamma = v / l2 * factor
+        yaw_delta = v * ratio / l2 * sec2 * cg
+        f = np.zeros_like(z)
+        f[:, 0], f[:, 1] = v * factor * ct, v * factor * st
+        f[:, 2] = v * yaw_factor
+        f[:, 3] = v / l1 * td - f[:, 2]
+        a, b = np.zeros((count, nx, nx)), np.zeros((count, nx, 2))
+        a[:, 0, 2], a[:, 1, 2] = -v * factor * st, v * factor * ct
+        a[:, 0, 3], a[:, 1, 3] = speed_gamma * ct, speed_gamma * st
+        a[:, 2, 3], a[:, 3, 3] = yaw_gamma, -yaw_gamma
+        b[:, 0, 0], b[:, 1, 0] = speed_delta * ct, speed_delta * st
+        b[:, 2, 0], b[:, 3, 0] = yaw_delta, v / l1 * sec2 - yaw_delta
+        speed_jac = np.column_stack((factor * ct, factor * st, yaw_factor, td / l1 - yaw_factor))
+        if nx == 5:
+            a[:, :4, 4] = speed_jac
+            f[:, 4] = (u[:, 1] + speed_bias - v) / speed_tau
+            a[:, 4, 4], b[:, 4, 1] = -1 / speed_tau, 1 / speed_tau
+        elif physical_speed is None:
+            b[:, :, 1] = speed_jac
+        return f, a, b
+
+    k1, a1, b1 = model(x)
+    k2, a2, b2 = model(x + dt / 2 * k1)
+    a2, b2 = a2 @ (ident + dt / 2 * a1), a2 @ (dt / 2 * b1) + b2
+    k3, a3, b3 = model(x + dt / 2 * k2)
+    a3, b3 = a3 @ (ident + dt / 2 * a2), a3 @ (dt / 2 * b2) + b3
+    k4, a4, b4 = model(x + dt * k3)
+    a4, b4 = a4 @ (ident + dt * a3), a4 @ (dt * b3) + b4
+    following = x + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+    ad = ident + dt / 6 * (a1 + 2 * a2 + 2 * a3 + a4)
+    bd = dt / 6 * (b1 + 2 * b2 + 2 * b3 + b4)
+    offset = following - np.einsum('nij,nj->ni', ad, x) - np.einsum('nij,nj->ni', bd, u)
+    return following, ad, bd, offset
+
+
+def rk4_flow(state, command, config, *, speed_tau=0., speed_bias=0., physical_speed=None):
+    """Nonlinear validation flow, avoiding unused Jacobians at every substep."""
+    x, u, dt = np.asarray(state), np.asarray(command), config.Ts
+    if physical_speed is not None and (speed_tau > 0 or not np.isfinite(physical_speed)):
+        raise ValueError("physical_speed must be finite and cannot combine with speed_tau")
+    l1, lc, l2 = config.geom.L1, config.geom.L1c, config.geom.L2
+    steering = tan(float(u[0]))
+    def derivative(z):
+        v = physical_speed if physical_speed is not None else (z[4] if speed_tau else u[1])
+        sg, cg = sin(z[3]), cos(z[3])
+        speed = (v / l1) * (l1 * cg - lc * steering * sg)
+        yaw = (v / l2) * sg + (lc / l2) * (v / l1) * steering * cg
+        f = [speed * cos(z[2]), speed * sin(z[2]), yaw, (v / l1) * steering - yaw]
+        if speed_tau:
+            f.append((u[1] + speed_bias - v) / speed_tau)
+        return np.array(f)
+    k1 = derivative(x)
+    k2 = derivative(x + dt / 2 * k1)
+    k3 = derivative(x + dt / 2 * k2)
+    k4 = derivative(x + dt * k3)
+    return x + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+
+
 def _positive_semidefinite(value, shape, name):
     matrix = np.asarray(value, dtype=float)
     if (matrix.shape != shape or not np.all(np.isfinite(matrix))
@@ -223,8 +311,16 @@ class ExperimentalKinematicMpc:
                  solver_eps_abs=1e-8, solver_eps_rel=1e-8, cold_retry_on_solver_failure=True, qp_observer=None,
                  solver_rho=None, cold_retry_rho=10.0, cold_retry_polish=True,
                  solver_row_scaling=False, cold_retry_row_scaling=True, terminal_cost=None,
+                 fast_assembly=False, qp_formulation="sparse", solver_reuse_workspace=False,
+                 solver_backend="osqp",
                  applied_first_step=None):
         self.config = config or FourStateMpcConfig()
+        if qp_formulation not in ("sparse", "condensed"):
+            raise ValueError("unknown stagewise QP formulation")
+        self.fast_assembly = bool(fast_assembly)
+        self.qp_formulation = qp_formulation
+        self._assembly_cache = {}
+        self._terminal_cache = {}
         if terminal_cost not in (None, "dare_steering_increment"):
             raise ValueError("unknown terminal_cost")
         if terminal_cost is not None and speed_tau > 0:
@@ -264,7 +360,12 @@ class ExperimentalKinematicMpc:
             raise ValueError("experimental solver tolerances must be finite and positive")
         self.solver_config = replace(self.config, osqp_eps_abs=float(solver_eps_abs),
                                      osqp_eps_rel=float(solver_eps_rel))
-        self.solver = QpSolver.from_config(self.solver_config, rho=solver_rho, row_scaling=solver_row_scaling)
+        self._solver_options = dict(reuse_workspace=bool(solver_reuse_workspace),
+            backend=solver_backend,
+            condense_state_count=(self.config.N + 1) * (5 if speed_tau > 0 else 4)
+            if qp_formulation == "condensed" else 0)
+        self.solver = QpSolver.from_config(self.solver_config, rho=solver_rho,
+            row_scaling=solver_row_scaling, **self._solver_options)
         self._primary_solver_fresh = True
         self.solver_row_scaling = self.solver.row_scaling
         self.cold_retry_row_scaling = bool(cold_retry_row_scaling)
@@ -279,6 +380,100 @@ class ExperimentalKinematicMpc:
             raise ValueError("qp_observer must be callable or None")
         self.qp_observer = qp_observer
         self._sequence_index = 0
+
+    def _fast_problem(self, x, previous, xr, ur, cfg, q, r, p, terminal_value,
+                      physical_profile, direction, stage_reference):
+        """Assemble the identical stagewise QP using cached sparse blocks."""
+        n, nx = cfg.N, x.size
+        ns, ni = (n + 1) * nx, 2 * n
+        key = (n, nx, r.tobytes(), p.tobytes())
+        if key not in self._assembly_cache:
+            t = sp.eye(ni, format='csc') - sp.diags(np.ones(ni-2), -2, shape=(ni, ni), format='csc')
+            pbar = sp.kron(sp.eye(n), p, format='csc')
+            h_input = 2 * (sp.kron(sp.eye(n), r, format='csc') + t.T @ pbar @ t)
+            identity = np.arange(ns)
+            stage = np.arange(n)[:, None, None]
+            i, j = np.indices((nx, nx))
+            a_rows = np.broadcast_to((stage+1)*nx + i, (n, nx, nx)).ravel()
+            a_cols = np.broadcast_to(stage*nx + j, (n, nx, nx)).ravel()
+            i, j = np.indices((nx, 2))
+            b_rows = np.broadcast_to((stage+1)*nx + i, (n, nx, 2)).ravel()
+            b_cols = np.broadcast_to(ns+2*stage + j, (n, nx, 2)).ravel()
+            rows, cols = np.r_[identity, a_rows, b_rows], np.r_[identity, a_cols, b_cols]
+            zero = sp.csc_matrix((ni, ns))
+            inputs = sp.hstack([zero, sp.eye(ni)], format='csc')
+            rates = sp.hstack([zero, t], format='csc')
+            gamma = sp.csc_matrix((np.ones(n+1), (np.arange(n+1), np.arange(n+1)*nx+3)), shape=(n+1, ns+ni))
+            self._assembly_cache[key] = t, pbar, h_input, rows, cols, inputs, rates, gamma
+        t, pbar, h_input, eq_rows, eq_cols, inputs, rates, gamma = self._assembly_cache[key]
+        c = np.zeros((n, 3, nx))
+        theta = xr[1:, 2]
+        c[:, 0, 0], c[:, 0, 1] = -np.sin(theta), np.cos(theta)
+        c[:, 1, 2], c[:, 2, 3] = 1., 1.
+        qq = np.einsum('nai,ab,nbj->nij', c, q, c)
+        if terminal_value is not None:
+            qq[-1] = 0.
+        tangent = np.zeros((n, nx))
+        tangent[:, 0], tangent[:, 1] = np.cos(theta), np.sin(theta)
+        qq += self.longitudinal_weight * np.einsum('ni,nj->nij', tangent, tangent)
+        h = sp.block_diag((sp.csc_matrix((nx, nx)), sp.block_diag(list(2*qq)), h_input), format='csc')
+        href = ur.ravel()
+        prev_offset = np.r_[previous, np.zeros(ni-2)]
+        rate_ref = t @ href - prev_offset
+        f = np.r_[np.zeros(ns), 2 * t.T @ pbar @ rate_ref]
+        if terminal_value is not None:
+            transform = sp.csc_matrix((
+                [-np.sin(xr[-1, 2]), np.cos(xr[-1, 2]), 1., 1., 1.],
+                ([0, 0, 1, 2, 3], [n*nx, n*nx+1, n*nx+2, n*nx+3, ns+ni-2])), shape=(4, ns+ni))
+            h = h + 2 * transform.T @ sp.csc_matrix(terminal_value) @ transform
+        if self.residual_model is None:
+            following, ads, bds, offsets = batched_linearized_rk4(
+                xr[:-1], ur, cfg, speed_tau=self.speed_tau, speed_bias=self.speed_bias,
+                physical_speed=physical_profile)
+        else:
+            results = [linearized_rk4(xr[k], ur[k], cfg, speed_tau=self.speed_tau,
+                speed_bias=self.speed_bias, residual_model=self.residual_model,
+                physical_speed=None if physical_profile is None else physical_profile[k]) for k in range(n)]
+            following, ads, bds, offsets = (np.asarray(v) for v in zip(*results))
+        defects = following - xr[1:]
+        rhs = np.r_[x-xr[0], defects.ravel()]
+        eq = sp.csc_matrix((np.r_[np.ones(ns), -ads.ravel(), -bds.ravel()],
+                            (eq_rows, eq_cols)), shape=(ns, ns+ni))
+        transition = np.asarray(stage_reference.get('speed_transition', np.zeros(n, dtype=bool)), dtype=bool)
+        if transition.shape != (n,):
+            raise ValueError('speed_transition must have shape [N]')
+        vlo, vhi = compute_stagewise_directional_V1_bounds(ur[:, 1], direction, {'active': transition}, cfg)
+        if physical_profile is not None:
+            if np.any(ur[:, 1] < vlo-1e-12) or np.any(ur[:, 1] > vhi+1e-12):
+                raise ValueError('fixed speed preview commands exceed existing directional bounds')
+            vlo, vhi = ur[:, 1], ur[:, 1]
+        ulo = np.column_stack([np.full(n, cfg.umin), vlo]).ravel()
+        uhi = np.column_stack([np.full(n, cfg.umax), vhi]).ravel()
+        increments = np.tile([cfg.Ts*cfg.max_steer_rate_radps, cfg.Ts*cfg.V1_rate_max_mps2], n)
+        blocks = [eq, inputs, rates]
+        lower = [rhs, ulo-href, -increments-rate_ref]
+        upper = [rhs, uhi-href, increments-rate_ref]
+        if self.maximum_articulation is not None:
+            blocks.append(gamma)
+            lower.append(-self.maximum_articulation-xr[:, 3])
+            upper.append(self.maximum_articulation-xr[:, 3])
+        for item in stage_reference.get('state_inequalities', ()):
+            stage, coefficients, bound = item['stage'], np.asarray(item['A'], dtype=float), np.asarray(item['b'], dtype=float)
+            if (not isinstance(stage, (int, np.integer)) or not 0 <= stage <= n
+                or coefficients.ndim != 2 or coefficients.shape[1] != 4
+                or bound.shape != (coefficients.shape[0],)
+                or not np.isfinite(coefficients).all() or not np.isfinite(bound).all()):
+                raise ValueError('state inequalities require stage in [0,N], finite A[m,4], b[m]')
+            extra = sp.hstack([sp.csc_matrix((len(bound), stage*nx)), sp.csc_matrix(coefficients),
+                              sp.csc_matrix((len(bound), ns+ni-stage*nx-4))], format='csc')
+            blocks.append(extra)
+            lower.append(np.full(len(bound), -np.inf))
+            upper.append(bound-coefficients @ xr[stage, :4])
+        problem = QpProblem(H=h.tocsc(), f=f, A=sp.vstack(blocks, format='csc'),
+            lower=np.concatenate(lower), upper=np.concatenate(upper),
+            Ax=np.empty((0, 0)), Bu=np.empty((0, 0)), D=np.empty(0),
+            rate_operator=t, rate_offset=prev_offset)
+        return problem, offsets, defects, t, prev_offset
 
     def step(self, state, previous_command, stage_reference: StageReference, *, measured_V1=None, observed_dt=None) -> ControllerOutput:
         started = time.perf_counter()
@@ -343,7 +538,18 @@ class ExperimentalKinematicMpc:
             moving=np.flatnonzero(np.abs(terminal_speeds)>=TERMINAL_MIN_MOVING_SPEED_MPS)
             stage=int(moving[-1]) if moving.size else nstage-1
             speed=float(terminal_speeds[stage])
-            terminal_value,terminal_debug=steering_increment_terminal_value(xr[-1,:4],ur[-1,0],speed,cfg,q)
+            key = (cfg.Ts, cfg.geom.L1, cfg.geom.L1c, cfg.geom.L2,
+                   *xr[-1, 2:4], ur[-1, 0], speed,
+                   q.tobytes(), cfg.R_v1.tobytes(), cfg.P_v1.tobytes())
+            if self.fast_assembly and key in self._terminal_cache:
+                terminal_value, saved_debug = self._terminal_cache[key]
+                terminal_debug = dict(saved_debug)
+            else:
+                terminal_value,terminal_debug=steering_increment_terminal_value(xr[-1,:4],ur[-1,0],speed,cfg,q)
+                if self.fast_assembly:
+                    if len(self._terminal_cache) >= 128:
+                        self._terminal_cache.pop(next(iter(self._terminal_cache)))
+                    self._terminal_cache[key] = terminal_value, dict(terminal_debug)
             terminal_debug.update(requested=self.terminal_cost,speed_source_stage=stage,
                 minimum_moving_speed_mps=TERMINAL_MIN_MOVING_SPEED_MPS,
                 speed_source="physical_profile" if physical_profile is not None else "command_reference",
@@ -351,93 +557,100 @@ class ExperimentalKinematicMpc:
         # z consists of local state errors e[0:N+1], input errors du[0:N].
         state_count, input_count = (nstage + 1) * nx, nstage * 2
         size = state_count + input_count
-        h = sp.lil_matrix((size, size))
-        f = np.zeros(size)
-        for k in range(1, nstage + 1):
-            theta = xr[k, 2]
-            c = np.zeros((3, nx))
-            c[0, :2] = [-np.sin(theta), np.cos(theta)]
-            c[1, 2], c[2, 3] = 1.0, 1.0
-            qq = np.zeros((nx,nx)) if k == nstage and terminal_value is not None else c.T @ q @ c
-            tangent = np.zeros(nx)
-            tangent[:2] = [np.cos(theta), np.sin(theta)]
-            qq += self.longitudinal_weight * np.outer(tangent, tangent)
-            h[k * nx:(k + 1) * nx, k * nx:(k + 1) * nx] = 2 * qq
-        t = sp.eye(input_count, format="csc") - sp.diags(np.ones(input_count - 2), -2, shape=(input_count, input_count), format="csc")
-        pbar, rbar = sp.kron(sp.eye(nstage), p), sp.kron(sp.eye(nstage), r)
         href = ur.ravel()
-        prev_offset = np.zeros(input_count)
-        prev_offset[:2] = previous
-        rate_ref = t @ href - prev_offset
-        h[state_count:, state_count:] = 2 * (rbar + t.T @ pbar @ t)
-        f[state_count:] = 2 * t.T @ pbar @ rate_ref
-        if terminal_value is not None:
-            # Terminal previous-steering error is the last input-error decision.
-            # Its cross terms with pose are part of the Riccati value, not an
-            # extra input-increment penalty or a change to any command bound.
-            transform=np.zeros((4,size))
-            theta=xr[-1,2]
-            transform[0,nstage*nx:nstage*nx+2]=[-np.sin(theta),np.cos(theta)]
-            transform[1,nstage*nx+2]=1.
-            transform[2,nstage*nx+3]=1.
-            transform[3,state_count+input_count-2]=1.
-            h=h+sp.csc_matrix(2.*transform.T@terminal_value@transform)
-        eq = sp.lil_matrix(((nstage + 1) * nx, size))
-        rhs = np.zeros((nstage + 1) * nx)
-        eq[:nx, :nx] = np.eye(nx)
-        rhs[:nx] = x - xr[0]
-        affine_offsets, defects = [], []
-        for k in range(nstage):
-            next_x, ad, bd, offset = linearized_rk4(xr[k], ur[k], cfg, speed_tau=self.speed_tau, speed_bias=self.speed_bias, residual_model=self.residual_model,
-                physical_speed=None if physical_profile is None else float(physical_profile[k]))
-            row = slice((k + 1) * nx, (k + 2) * nx)
-            eq[row, k * nx:(k + 1) * nx] = -ad
-            eq[row, (k + 1) * nx:(k + 2) * nx] = np.eye(nx)
-            eq[row, state_count + 2 * k:state_count + 2 * k + 2] = -bd
-            rhs[row] = next_x - xr[k + 1]
-            affine_offsets.append(offset)
-            defects.append(rhs[row].copy())
-        transition = np.asarray(stage_reference.get("speed_transition", np.zeros(nstage, dtype=bool)), dtype=bool)
-        if transition.shape != (nstage,):
-            raise ValueError("speed_transition must have shape [N]")
-        vlo, vhi = compute_stagewise_directional_V1_bounds(ur[:, 1], direction, {"active": transition}, cfg)
-        if physical_profile is not None:
-            if np.any(ur[:, 1] < vlo - 1e-12) or np.any(ur[:, 1] > vhi + 1e-12):
-                raise ValueError("fixed speed preview commands exceed existing directional bounds")
-            vlo, vhi = ur[:, 1].copy(), ur[:, 1].copy()
-        ulo = np.column_stack([np.full(nstage, cfg.umin), vlo]).ravel()
-        uhi = np.column_stack([np.full(nstage, cfg.umax), vhi]).ravel()
-        rates = np.tile([cfg.Ts * cfg.max_steer_rate_radps, cfg.Ts * cfg.V1_rate_max_mps2], nstage)
-        zero = sp.csc_matrix((input_count, state_count))
-        rows = [eq.tocsc(), sp.hstack([zero, sp.eye(input_count)], format="csc"), sp.hstack([zero, t], format="csc")]
-        lower, upper = [rhs, ulo - href, -rates - rate_ref], [rhs, uhi - href, rates - rate_ref]
-        if self.maximum_articulation is not None:
-            gamma_rows = sp.lil_matrix((nstage + 1, size))
-            for k in range(nstage + 1):
-                gamma_rows[k, k * nx + 3] = 1
-            rows.append(gamma_rows.tocsc())
-            lower.append(-self.maximum_articulation - xr[:, 3])
-            upper.append(self.maximum_articulation - xr[:, 3])
-        state_inequalities = stage_reference.get("state_inequalities", ())
-        for item in state_inequalities:
-            stage = item["stage"]
-            coefficients = np.asarray(item["A"], dtype=float)
-            bound = np.asarray(item["b"], dtype=float)
-            if (not isinstance(stage, (int, np.integer)) or not 0 <= stage <= nstage
-                    or coefficients.ndim != 2 or coefficients.shape[1] != 4
-                    or bound.shape != (coefficients.shape[0],)
-                    or not np.isfinite(coefficients).all() or not np.isfinite(bound).all()):
-                raise ValueError("state inequalities require stage in [0,N], finite A[m,4], b[m]")
-            extra = sp.lil_matrix((len(bound), size))
-            extra[:, stage*nx:stage*nx+4] = coefficients
-            rows.append(extra.tocsc())
-            lower.append(np.full(len(bound), -np.inf))
-            upper.append(bound-coefficients @ xr[stage,:4])
-        a = sp.vstack(rows, format="csc")
-        lo, hi = np.concatenate(lower), np.concatenate(upper)
-        problem = QpProblem(H=h.tocsc(), f=f, A=a, lower=lo, upper=hi,
-                            Ax=np.empty((0, 0)), Bu=np.empty((0, 0)), D=np.empty(0),
-                            rate_operator=t, rate_offset=prev_offset)
+        if self.fast_assembly:
+            problem, affine_offsets, defects, t, prev_offset = self._fast_problem(
+                x, previous, xr, ur, cfg, q, r, p, terminal_value,
+                physical_profile, direction, stage_reference)
+            a, lo, hi = problem.A, problem.lower, problem.upper
+        else:
+            h = sp.lil_matrix((size, size))
+            f = np.zeros(size)
+            for k in range(1, nstage + 1):
+                theta = xr[k, 2]
+                c = np.zeros((3, nx))
+                c[0, :2] = [-np.sin(theta), np.cos(theta)]
+                c[1, 2], c[2, 3] = 1.0, 1.0
+                qq = np.zeros((nx,nx)) if k == nstage and terminal_value is not None else c.T @ q @ c
+                tangent = np.zeros(nx)
+                tangent[:2] = [np.cos(theta), np.sin(theta)]
+                qq += self.longitudinal_weight * np.outer(tangent, tangent)
+                h[k * nx:(k + 1) * nx, k * nx:(k + 1) * nx] = 2 * qq
+            t = sp.eye(input_count, format="csc") - sp.diags(np.ones(input_count - 2), -2, shape=(input_count, input_count), format="csc")
+            pbar, rbar = sp.kron(sp.eye(nstage), p), sp.kron(sp.eye(nstage), r)
+            href = ur.ravel()
+            prev_offset = np.zeros(input_count)
+            prev_offset[:2] = previous
+            rate_ref = t @ href - prev_offset
+            h[state_count:, state_count:] = 2 * (rbar + t.T @ pbar @ t)
+            f[state_count:] = 2 * t.T @ pbar @ rate_ref
+            if terminal_value is not None:
+                # Terminal previous-steering error is the last input-error decision.
+                # Its cross terms with pose are part of the Riccati value, not an
+                # extra input-increment penalty or a change to any command bound.
+                transform=np.zeros((4,size))
+                theta=xr[-1,2]
+                transform[0,nstage*nx:nstage*nx+2]=[-np.sin(theta),np.cos(theta)]
+                transform[1,nstage*nx+2]=1.
+                transform[2,nstage*nx+3]=1.
+                transform[3,state_count+input_count-2]=1.
+                h=h+sp.csc_matrix(2.*transform.T@terminal_value@transform)
+            eq = sp.lil_matrix(((nstage + 1) * nx, size))
+            rhs = np.zeros((nstage + 1) * nx)
+            eq[:nx, :nx] = np.eye(nx)
+            rhs[:nx] = x - xr[0]
+            affine_offsets, defects = [], []
+            for k in range(nstage):
+                next_x, ad, bd, offset = linearized_rk4(xr[k], ur[k], cfg, speed_tau=self.speed_tau, speed_bias=self.speed_bias, residual_model=self.residual_model,
+                    physical_speed=None if physical_profile is None else float(physical_profile[k]))
+                row = slice((k + 1) * nx, (k + 2) * nx)
+                eq[row, k * nx:(k + 1) * nx] = -ad
+                eq[row, (k + 1) * nx:(k + 2) * nx] = np.eye(nx)
+                eq[row, state_count + 2 * k:state_count + 2 * k + 2] = -bd
+                rhs[row] = next_x - xr[k + 1]
+                affine_offsets.append(offset)
+                defects.append(rhs[row].copy())
+            transition = np.asarray(stage_reference.get("speed_transition", np.zeros(nstage, dtype=bool)), dtype=bool)
+            if transition.shape != (nstage,):
+                raise ValueError("speed_transition must have shape [N]")
+            vlo, vhi = compute_stagewise_directional_V1_bounds(ur[:, 1], direction, {"active": transition}, cfg)
+            if physical_profile is not None:
+                if np.any(ur[:, 1] < vlo - 1e-12) or np.any(ur[:, 1] > vhi + 1e-12):
+                    raise ValueError("fixed speed preview commands exceed existing directional bounds")
+                vlo, vhi = ur[:, 1].copy(), ur[:, 1].copy()
+            ulo = np.column_stack([np.full(nstage, cfg.umin), vlo]).ravel()
+            uhi = np.column_stack([np.full(nstage, cfg.umax), vhi]).ravel()
+            rates = np.tile([cfg.Ts * cfg.max_steer_rate_radps, cfg.Ts * cfg.V1_rate_max_mps2], nstage)
+            zero = sp.csc_matrix((input_count, state_count))
+            rows = [eq.tocsc(), sp.hstack([zero, sp.eye(input_count)], format="csc"), sp.hstack([zero, t], format="csc")]
+            lower, upper = [rhs, ulo - href, -rates - rate_ref], [rhs, uhi - href, rates - rate_ref]
+            if self.maximum_articulation is not None:
+                gamma_rows = sp.lil_matrix((nstage + 1, size))
+                for k in range(nstage + 1):
+                    gamma_rows[k, k * nx + 3] = 1
+                rows.append(gamma_rows.tocsc())
+                lower.append(-self.maximum_articulation - xr[:, 3])
+                upper.append(self.maximum_articulation - xr[:, 3])
+            state_inequalities = stage_reference.get("state_inequalities", ())
+            for item in state_inequalities:
+                stage = item["stage"]
+                coefficients = np.asarray(item["A"], dtype=float)
+                bound = np.asarray(item["b"], dtype=float)
+                if (not isinstance(stage, (int, np.integer)) or not 0 <= stage <= nstage
+                        or coefficients.ndim != 2 or coefficients.shape[1] != 4
+                        or bound.shape != (coefficients.shape[0],)
+                        or not np.isfinite(coefficients).all() or not np.isfinite(bound).all()):
+                    raise ValueError("state inequalities require stage in [0,N], finite A[m,4], b[m]")
+                extra = sp.lil_matrix((len(bound), size))
+                extra[:, stage*nx:stage*nx+4] = coefficients
+                rows.append(extra.tocsc())
+                lower.append(np.full(len(bound), -np.inf))
+                upper.append(bound-coefficients @ xr[stage,:4])
+            a = sp.vstack(rows, format="csc")
+            lo, hi = np.concatenate(lower), np.concatenate(upper)
+            problem = QpProblem(H=h.tocsc(), f=f, A=a, lower=lo, upper=hi,
+                                Ax=np.empty((0, 0)), Bu=np.empty((0, 0)), D=np.empty(0),
+                                rate_operator=t, rate_offset=prev_offset)
         if self.qp_observer is not None:
             # Detached arrays prevent a diagnostic observer from changing the QP.
             snapshot = replace(problem, H=problem.H.copy(), f=problem.f.copy(), A=problem.A.copy(),
@@ -469,7 +682,7 @@ class ExperimentalKinematicMpc:
                 conditioned_retry_rho = rho
                 conditioned_solver = QpSolver.from_config(
                     replace(self.solver_config, osqp_warm_start=False, osqp_polish=self.cold_retry_polish),
-                    rho=rho, row_scaling=self.cold_retry_row_scaling)
+                    rho=rho, row_scaling=self.cold_retry_row_scaling, **self._solver_options)
                 if self.qp_observer is not None:
                     self.qp_observer("conditioned_retry", dict(sequence_index=sequence_index,
                         rho=rho, maximum_iterations=self.solver_config.osqp_max_iter,
@@ -523,9 +736,9 @@ class ExperimentalKinematicMpc:
                 # eligibility on the following validated control tick.
                 cold_solver = QpSolver.from_config(
                     replace(self.solver_config, osqp_warm_start=False, osqp_polish=self.cold_retry_polish),
-                    rho=self.cold_retry_rho, row_scaling=self.cold_retry_row_scaling)
+                    rho=self.cold_retry_rho, row_scaling=self.cold_retry_row_scaling, **self._solver_options)
                 self.solver = QpSolver.from_config(self.solver_config, rho=self.solver_rho,
-                                                        row_scaling=self.solver_row_scaling)
+                                                        row_scaling=self.solver_row_scaling, **self._solver_options)
                 self._primary_solver_fresh = True
                 cold_started = time.perf_counter()
                 try:
@@ -569,9 +782,14 @@ class ExperimentalKinematicMpc:
             predicted = solution.U[:state_count].reshape(nstage + 1, nx) + xr
             rollout = [x.copy()]
             for k, command in enumerate(controls):
-                next_x, _, _, _ = linearized_rk4(rollout[-1], command, cfg,
-                    speed_tau=self.speed_tau, speed_bias=self.speed_bias, residual_model=self.residual_model,
-                    physical_speed=None if physical_profile is None else float(physical_profile[k]))
+                if self.fast_assembly and self.residual_model is None:
+                    next_x = rk4_flow(rollout[-1], command, cfg,
+                        speed_tau=self.speed_tau, speed_bias=self.speed_bias,
+                        physical_speed=None if physical_profile is None else float(physical_profile[k]))
+                else:
+                    next_x, _, _, _ = linearized_rk4(rollout[-1], command, cfg,
+                        speed_tau=self.speed_tau, speed_bias=self.speed_bias, residual_model=self.residual_model,
+                        physical_speed=None if physical_profile is None else float(physical_profile[k]))
                 rollout.append(next_x)
             rollout = np.asarray(rollout)
             if not np.all(np.isfinite(rollout)):
@@ -697,12 +915,15 @@ class ExperimentalKinematicMpc:
                  "solver_eps_abs": self.solver_config.osqp_eps_abs,
                  "solver_eps_rel": self.solver_config.osqp_eps_rel,
                  "solver_rho": self.solver_rho,
+                 "solver_backend": self.solver.backend,
                  "solver_row_scaling": self.solver_row_scaling,
                  "cold_retry_row_scaling": self.cold_retry_row_scaling if cold_retry_used else None,
                  "solver_polish": self.solver_config.osqp_polish,
                  "cold_retry_rho": self.cold_retry_rho if cold_retry_used else None,
                  "cold_retry_polish": self.cold_retry_polish if cold_retry_used else None,
                  "residual_model_active": self.residual_model is not None,
+                 "fast_assembly": self.fast_assembly, "qp_formulation": self.qp_formulation,
+                 "solver_timing": dict(self.solver.last_timing),
                  "assembly_seconds": assembled - started, "solver_call_seconds": solver_seconds,
                  "solver_attempts": solver_attempts, "cold_retry": cold_retry_used,
                  "warm_solver_failure": warm_solver_failure, "cold_retry_seconds": cold_retry_seconds,

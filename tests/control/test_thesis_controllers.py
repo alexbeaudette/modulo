@@ -1,6 +1,7 @@
 """Local controller conversion and robot reference/stop guards, without ROS."""
 
 from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -54,6 +55,11 @@ def test_adapter_commands_equal_direct_local_numerical_core(
 ):
     adapted = backend(name)
     direct = backend(name)
+    if name != "thesis_lqr":
+        direct.controller.config = replace(
+            direct.controller.config, V1_max_abs_mps=0.3,
+            V1_min_abs_mps=min(direct.controller.config.V1_min_abs_mps, 0.3),
+        )
     rows = straight_rows(direction, steering=steering)
     segment = split_path(rows, adapted)[0]
     row = segment.sample(0.2)
@@ -123,7 +129,7 @@ def test_baseline_preserves_controller_generated_articulation_and_tuning():
     assert b.mpc_config.geom.L1c == -0.28
     assert b.mpc_config.geom.L2 == 2.75
     assert b.mpc_config.V1_max_abs_mps == 0.5
-    assert b.mpc_config.umax == pytest.approx(np.deg2rad(25))
+    assert b.mpc_config.umax == pytest.approx(np.deg2rad(21))
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -210,3 +216,32 @@ def test_lqr_virtual_reference_end_does_not_strand_vehicle_short_of_stop_gate():
     assert follower.station == pytest.approx(0.8)
     assert speed > 0.0
     assert follower.status == "tracking"
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_stagewise_robot_period_recovers_lateral_offset_with_actuator_lag(direction):
+    """Offset recovery is checked with the real follower and simulated plant."""
+    import yaml
+    from agilex_sim.model import ModelParams, TruckTrailerModel
+
+    settings = yaml.safe_load((CONFIG / "thesis_controllers.param.yaml").read_text())
+    dt = settings["/**/thesis_new_mpc"]["ros__parameters"]["control_period_s"]
+    b = ThesisBackend("thesis_new_mpc", Limits(dt=dt, max_steering_rate=float(np.deg2rad(20))),
+                     directory=CONFIG)
+    follower = ThesisFollower(b)
+    follower.set_path(straight_rows(direction, length=15.))
+    plant = TruckTrailerModel(ModelParams())
+    plant.state.x, plant.state.y = 3.03, .25
+    errors = []
+    for step in range(round(18 / dt)):
+        s = plant.state
+        state = np.array([s.x, s.y, s.yaw, s.trailer_yaw, s.velocity])
+        errors.append(abs(b.tracking_point(state)[1]))
+        speed, steering = follower.step(state, s.steer, now_s=step*dt, speed_limit_mps=.3)
+        assert 0 <= direction*speed <= .3
+        assert abs(steering) <= b.config.max_steering
+        plant.command(speed, steering)
+        plant.advance(dt)
+    assert max(errors) < .27
+    assert errors[-1] < .08
+    assert abs(plant.state.gamma) < b.max_articulation_rad

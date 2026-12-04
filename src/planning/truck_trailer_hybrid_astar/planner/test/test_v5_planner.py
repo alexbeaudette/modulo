@@ -130,10 +130,10 @@ def test_v5_config_uses_robot_limits_in_scaled_units():
     settings = V5RobotSettings()
     scale = 2.75 / 8.0
     config = robot_v5_config(settings, scale)
-    assert config.replay.maximum_steering == pytest.approx(math.radians(25.0))
-    assert max(abs(v) for v in config.lane.steering_targets) == pytest.approx(math.radians(25.0))
-    assert max(abs(v) for v in config.fallback.search.steering_targets) <= math.radians(25.0) + 1e-12
-    assert max(config.approach.out_turn_steering_deg) == pytest.approx(25.0)
+    assert config.replay.maximum_steering == pytest.approx(math.radians(21.0))
+    assert max(abs(v) for v in config.lane.steering_targets) == pytest.approx(math.radians(21.0))
+    assert max(abs(v) for v in config.fallback.search.steering_targets) <= math.radians(21.0) + 1e-12
+    assert max(config.approach.out_turn_steering_deg) == pytest.approx(21.0)
     assert config.timing.maximum_forward_speed_mps * scale == pytest.approx(0.3)
     assert config.replay.maximum_articulation == pytest.approx(math.radians(68.75))
 
@@ -144,7 +144,7 @@ def test_v5_search_settings_reach_the_v5_config():
     assert not config.stages.enable_lane_stage
     assert config.direct.samples_per_section == 12
     assert config.direct.residual_step_m * scale == pytest.approx(0.35)
-    assert config.direct.exit_rs_steering_deg == (25.0, 15.0)
+    assert config.direct.exit_rs_steering_deg == (21.0, 15.0)
     assert config.direct.longer_families == ("RFR", "FRF") and config.direct.longer_families_seconds == 60.0
     assert robot_v5_config(V5RobotSettings(direct_three_gear_s=0.0), scale).direct.longer_families == ()
 

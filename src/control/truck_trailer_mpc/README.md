@@ -44,11 +44,11 @@ See [the shared interface](../../../docs/interfaces.md) for frames and units.
 
 - `config/truck_trailer_mpc.param.yaml`: ROS topics, input timeouts, and endpoint hold.
 - `config/core/controller.yaml`: horizon, weights, input limits, and reference mode.
-- `config/core/vehicle.yaml`: 0.65 m wheelbase, 0.28 m rearward hitch, 2.75 m trailer wheelbase.
+- `config/core/vehicle.yaml`: 0.65 m wheelbase, 0.28 m rearward hitch, 2.82 m trailer wheelbase.
 
 State is `[X2, Y2, psi2, gamma]` at the trailer rear axle, with
 `gamma = truck_yaw - trailer_yaw`. Inputs are `[delta, V1]`.
-The stack uses a 40-step horizon at 0.05 s, ±0.5 m/s speed and ±25° steering.
+The stack uses a 40-step horizon at 0.05 s, ±0.5 m/s speed and ±21° steering.
 
 `gamma_reference_mode: planned` uses the planner's truck and trailer headings.
 The ROS adapter computes `wrap(truck_yaw - trailer_yaw)` per paired sample;

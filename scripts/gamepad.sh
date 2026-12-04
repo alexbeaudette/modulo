@@ -7,9 +7,9 @@ mode=${1:-check}
 case "$mode" in
   check) vehicle=false ;;
   drive) vehicle=true ;;
-  *) echo "Usage: $0 [check|drive] [device_id:=0] [can_interface:=can0]"; exit 2 ;;
+  *) echo "Usage: $0 [check|drive] [device_id:=0] [can_interface:=can1]"; exit 2 ;;
 esac
-can=${CAN_INTERFACE:-can0}
+can=${CAN_INTERFACE:-can1}
 for argument in "$@"; do
   case "$argument" in
     can_interface:=*) can=${argument#*:=} ;;

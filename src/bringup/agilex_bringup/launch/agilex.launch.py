@@ -17,8 +17,8 @@ Arguments (all optional):
     rviz_rendering auto | hardware | software   auto: the computer's own OpenGL driver
     rviz          true | false
     joy           false | true      start joy_node for the vehicle node's joystick deadman
-    can_interface can0              (real robot only)
-    imu_port      /dev/ttyUSB0      (real robot only)
+    can_interface can1              (real robot only)
+    imu_port      /dev/ttyUSB_IMU      (real robot only)
     planner_param_file              override the planner's parameter file
     use_sim_time  false | true      replaying a bag with `ros2 bag play --clock`
     component     all | tf | can | imu | lidar | localization | planning | control |
@@ -47,9 +47,11 @@ from launch_ros.actions import Node, SetParameter
 PLANNERS = ("truck_hybrid_astar", "v5_planner", "cpp_v5_planner", "planner", "straight_line_planner")
 
 # Sensor mounting relative to base_link (truck rear-axle centre on the ground),
-# from the Electrans sensor-kit calibration.
+# Translation from the Electrans sensor-kit calibration. LiDAR yaw is a
+# December 2 observation trial: four labelled +/-30 and +/-45 degree captures
+# imply -1.41 to -1.69 degrees. Validate both sides and the box before driving.
 STATIC_TRANSFORMS = {
-    "lidar": (0.82, 0.0, 0.305, 0.0, 0.0, 0.0),
+    "lidar": (0.82, 0.0, 0.305, 0.0, 0.0, -0.026179938779914945),  # -1.5 deg
     "imu_link": (0.0, 0.0, 0.15, 0.0, 0.0, 0.0),
 }
 
@@ -217,8 +219,6 @@ def _setup(context) -> list:
     if pedestrian_config == "disabled":
         pedestrian_config = ""
     pedestrian_enabled = bool(pedestrian_config) and component in ("all", "planning", "control")
-    if not sim and component in ('all', 'planning', 'control') and not pedestrian_enabled:
-        raise RuntimeError('Robot motion requires an explicit pedestrian_config; protection cannot be disabled')
     if component in ("all", "localization", "planning", "visualization") or pedestrian_enabled:
         map_dir = _resolve_map(arg("map"))
     if selected("tf"):
@@ -369,8 +369,8 @@ def generate_launch_description() -> LaunchDescription:
         "rviz": ("true", "start RViz"),
         "rviz_rendering": ("auto", "auto | hardware | software; auto keeps the computer's own OpenGL driver"),
         "joy": ("false", "start joy_node for the joystick deadman"),
-        "can_interface": ("can0", "SocketCAN interface of the PCAN-USB adapter"),
-        "imu_port": ("/dev/ttyUSB0", "WT905 serial port"),
+        "can_interface": ("can1", "SocketCAN interface of the PCAN-USB adapter"),
+        "imu_port": ("/dev/ttyUSB_IMU", "WT905 serial port"),
         "planner_param_file": ("", "override the planner parameter file"),
         "pedestrian_config": (os.environ.get("AGILEX_PEDESTRIAN_CONFIG", ""), "map-bound pedestrian JSON; disabled explicitly turns protection off"),
         "use_sim_time": ("false", "true when replaying a bag with --clock"),

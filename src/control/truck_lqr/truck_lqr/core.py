@@ -16,7 +16,7 @@ class Limits:
     wheelbase: float = 0.65
     dt: float = 0.05
     max_speed: float = 0.5
-    max_steering: float = np.deg2rad(25)
+    max_steering: float = np.deg2rad(21)
     max_steering_rate: float = 1.18
     max_acceleration: float = 0.5
     gain_floor: float = 0.05

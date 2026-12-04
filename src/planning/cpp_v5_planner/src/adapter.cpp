@@ -140,6 +140,29 @@ RobotPlanner::RobotPlanner(YardMap map,RobotGeometry robot,Settings settings)
   raster_=rasterize(map_,settings_.grid_resolution_m,settings_.map_padding_m,settings_.occupied_space_ids);
   scaled_grid_=scale_grid(raster_,1./scale_);
 }
+void RobotPlanner::ignore_map_cells(const std::vector<std::size_t>& cells) {
+  for(auto index:cells) {
+    if(index>=raster_.cells.size())throw std::invalid_argument("ignored map cell outside raster");
+    // Unknown cells retain their original meaning.
+    if(raster_.cells[index]>=50)raster_.cells[index]=0;
+  }
+  scaled_grid_=scale_grid(raster_,1./scale_);
+}
+void RobotPlanner::block_map_boxes(const std::vector<std::array<double,4>>& boxes) {
+  // The lanelet raster is axis-aligned. Any cell touching a person box is
+  // occupied, matching the half-cell padding used by the polygon adapter.
+  for(const auto& b:boxes) {
+    for(double value:b)if(!std::isfinite(value))throw std::invalid_argument("nonfinite obstacle box");
+    if(b[0]>b[2]||b[1]>b[3])throw std::invalid_argument("inverted obstacle box");
+    const int c0=static_cast<int>(std::clamp(std::floor((b[0]-1e-9-raster_.origin_x)/raster_.resolution),0.,double(raster_.width)));
+    const int c1=static_cast<int>(std::clamp(std::floor((b[2]+1e-9-raster_.origin_x)/raster_.resolution),-1.,double(raster_.width-1)));
+    const int r0=static_cast<int>(std::clamp(std::floor((b[1]-1e-9-raster_.origin_y)/raster_.resolution),0.,double(raster_.height)));
+    const int r1=static_cast<int>(std::clamp(std::floor((b[3]+1e-9-raster_.origin_y)/raster_.resolution),-1.,double(raster_.height-1)));
+    for(int row=r0;row<=r1;++row)for(int column=c0;column<=c1;++column)
+      raster_.cells[static_cast<std::size_t>(row)*raster_.width+column]=100;
+  }
+  scaled_grid_=scale_grid(raster_,1./scale_);
+}
 v5::State RobotPlanner::start_state(const StartState& start) const {
   if(!std::isfinite(start.x)||!std::isfinite(start.y)||!std::isfinite(start.yaw)||!std::isfinite(start.hitch_angle)||!std::isfinite(start.steering))
     throw std::invalid_argument("nonfinite measured start");
@@ -312,6 +335,56 @@ std::map<std::string,CollisionHit> collisions_ahead(const std::vector<v5::State>
     if((!checker||found.count("map"))&&(!points||points->empty()||found.count("lidar")))break;
   }
   return found;
+}
+bool CollisionException::advance(double now,Point position) {
+  travelled_m+=std::hypot(position.first-previous_position.first,position.second-previous_position.second);
+  previous_position=position;
+  return !empty() && std::isfinite(now) && now<expires_at && travelled_m<1.;
+}
+void CollisionException::filter(std::vector<Point>& points) const {
+  points.erase(std::remove_if(points.begin(),points.end(),[this](const Point& p){
+    return std::any_of(lidar_points.begin(),lidar_points.end(),[&](const Point& seed){
+      return std::hypot(p.first-seed.first,p.second-seed.second)<=.10;
+    });
+  }),points.end());
+}
+CollisionException capture_collision(const std::vector<v5::State>& states,const v5::Geometry& geometry,
+    const v5::Grid& grid,const std::vector<Point>& points,const std::string& source,double now,Point position) {
+  CollisionException result;
+  if(source!="map"&&source!="lidar")return result;
+  // Capture the first affected body only, at its first collision. The mask
+  // stays in map coordinates and never follows the vehicle or expands.
+  for(const auto& state:states) {
+    const auto hit=collisions_ahead({state},geometry,source=="map"?&grid:nullptr,
+      source=="lidar"?&points:nullptr);
+    if(!hit.count(source))continue;
+    const auto body=bodies(state,geometry)[hit.at(source).body=="truck"?0:1];
+    const double c=std::cos(body.yaw),s=std::sin(body.yaw);
+    auto inside=[&](const Point& p,double pad){
+      const double dx=p.first-body.x,dy=p.second-body.y;
+      const double along=dx*c+dy*s,across=-dx*s+dy*c;
+      return along<=body.front+pad&&along>=-body.rear-pad&&std::abs(across)<=body.width/2+pad;
+    };
+    if(source=="lidar") {
+      for(const auto& p:points)if(inside(p,0.))result.lidar_points.push_back(p);
+    } else {
+      // Include a cell intersecting the outline even when its centre is just
+      // outside it. Out-of-map space and unknown cells cannot be overridden.
+      const double gc=std::cos(grid.origin_yaw),gs=std::sin(grid.origin_yaw);
+      for(int row=0;row<grid.height;++row)for(int column=0;column<grid.width;++column) {
+        const auto index=static_cast<std::size_t>(row)*grid.width+column;
+        if(grid.cells[index]<50)continue;
+        const double x=(column+.5)*grid.resolution,y=(row+.5)*grid.resolution;
+        if(inside({grid.origin_x+gc*x-gs*y,grid.origin_y+gs*x+gc*y},grid.resolution/std::sqrt(2.)))
+          result.map_cells.push_back(index);
+      }
+    }
+    if(!result.empty()) {
+      result.source=source;result.expires_at=now+30.;result.previous_position=position;
+    }
+    break;
+  }
+  return result;
 }
 Segment stop_reference(const Segment& segment,double x,double y,int samples) {
   if(segment.size()<2||samples<2)throw std::invalid_argument("invalid stopped reference request");

@@ -61,11 +61,11 @@ def test_installed_simulation_source_drift_fails_instead_of_skipping(tmp_path, m
         path = Path(record["local_path"])
         if path.parts[0] == "mpc" and record["changes"] == "none":
             (tmp_path / path.name).write_bytes((CORE / path).read_bytes())
-    drifted = tmp_path / "experimental_mpc.py"
+    drifted = tmp_path / "models.py"
     drifted.write_bytes(drifted.read_bytes() + b"\n# Simulated upstream source drift\n")
     package = SimpleNamespace(__file__=str(tmp_path / "__init__.py"))
     monkeypatch.setattr(pytest, "importorskip", lambda *args, **kwargs: package)
-    with pytest.raises(pytest.fail.Exception, match="source drift at experimental_mpc.py"):
+    with pytest.raises(pytest.fail.Exception, match="source drift at models.py"):
         simulation_package("four_state_mpc")
 
 

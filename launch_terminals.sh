@@ -11,8 +11,8 @@ profile=sensors
 if [[ ${1:-} != *:=* && ${1:-} != --* && $# -gt 0 ]]; then profile=$1; shift; fi
 dry_run=false
 args=()
-imu=${IMU_PORT:-/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0}
-can=${CAN_INTERFACE:-can0}
+imu=${IMU_PORT:-/dev/ttyUSB_IMU}
+can=${CAN_INTERFACE:-can1}
 trailer=true
 joy=false
 for option in "$@"; do

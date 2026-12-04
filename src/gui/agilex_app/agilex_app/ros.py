@@ -128,6 +128,7 @@ class RosBridge:
         self.lidar = Latest()          # (frame, Nx3 array)
         self.obstacles = Latest()      # (frame, Nx3 array): what the LiDAR collision stop checks
         self.collision_stop = {"map": True, "lidar": True}
+        self.collision_override = Latest()
         self.paths = {name: Latest() for name in ("planned", "trailer", "prediction")}
         self.markers = {}              # (topic, ns, id) -> Marker
         self.descriptions = {"vehicle": None, "goal": None}
@@ -144,6 +145,7 @@ class RosBridge:
         sub(String, "/planning/hybrid_astar/status", lambda m: self.planner_status.update(truck_hybrid_astar=m.data),
             latched)
         sub(String, "/planner/status", lambda m: self.planner_status.update(v5_planner=m.data), latched)
+        sub(String, "/safety/collision_override/status", self._collision_override_status, 1)
         sub(PoseStamped, "/planning/mission_planning/goal", self._goal, 1)
         sub(PointCloud2, "/map/pointcloud", self._map_cloud, latched)
         sub(PointCloud2, "/rslidar_points", self._lidar, qos_profile_sensor_data)
@@ -175,6 +177,7 @@ class RosBridge:
         self._collision_pubs = {source: node.create_publisher(Bool, f"/safety/collision_stop/{source}", latched)
                                 for source in self.collision_stop}
         self.Bool = Bool
+        self._override_pub = node.create_publisher(Bool, "/safety/collision_override/command", 1)
         for source, on in self.collision_stop.items():
             self.set_collision_stop(source, on)
         self._executor = SingleThreadedExecutor()
@@ -352,6 +355,22 @@ class RosBridge:
         """Switch the V5 planner's collision stop for "map" walls or "lidar" obstacles."""
         self.collision_stop[source] = bool(on)
         self._collision_pubs[source].publish(self.Bool(data=bool(on)))
+
+    def _collision_override_status(self, msg):
+        try:
+            data = json.loads(msg.data)
+            if (type(data.get("active")) is not bool or type(data.get("available")) is not bool
+                    or data.get("source") not in ("", "map", "lidar")
+                    or data.get("blocked_reason", "") not in ("", "pedestrian_hold")
+                    or any(type(data.get(key)) not in (int, float) or not math.isfinite(data[key])
+                           or data[key] < 0 for key in ("seconds", "metres"))):
+                return
+        except (ValueError, TypeError, AttributeError):
+            return
+        self.collision_override.set(data)
+
+    def ignore_current_obstacle(self, ignore=True):
+        self._override_pub.publish(self.Bool(data=bool(ignore)))
 
     def send(self, command, **fields):
         request = self.Command.Request(command=getattr(self.Command.Request, command), **fields)

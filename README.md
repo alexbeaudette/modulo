@@ -28,6 +28,26 @@ Target: **Ubuntu 26.04 + ROS 2 Lyrical** on a laptop connected to the robot.
 The code also runs on Humble/Jazzy; it was developed and tested on the
 robot's Jetson (Humble), and the Python parts were also tested under numpy 2.
 
+The Hunter operating steering cap is **21 degrees** across robot controllers,
+planners and the stack simulator. Stationary CAN tests on December 2 saturated
+at +/-21.64 degrees with the existing calibration. The driver caps commands at
+557 raw CAN units (about 20.97 degrees); feedback decoding is unchanged. Thesis
+controllers retain their 20 degrees/s command rate. Restart the session after
+updating so the new profiles are loaded.
+
+LiDAR mounting yaw currently has a **-1.5-degree observation trial** in
+`agilex.launch.py` and `scripts/mapping.yaml`. Fits to four labelled +/-30 and
++/-45 degree recordings imply -1.41 to -1.69 degrees. December 2 stationary
+checks covered straight and approximately -43.6/+43.4 degree hitch poses;
+visible-side/model angle differences were about 0.2/0.4 degrees in the angled
+poses. A box beside the left side remained in all 100 validation scans with
+128-139 filtered returns per scan. One pose still had isolated rear returns,
+at most one per scan; these are not proof of clear space or an actual obstacle.
+Moving tracking and collision-stop validation remain outstanding. Restart the
+session to load changed profiles. Hitch-angle calibration is unchanged: it
+operates on raw sensor-frame points and already has its own physical-angle
+correction. Reset both LiDAR yaw values to zero to revert the trial.
+
 ```
                 planner  (cpp_v5_planner | v5_planner | your plan() slot | straight_line_planner)
                    │  /planning/planner/trajectory + /planning/planner/trailer_path
@@ -119,8 +139,9 @@ receive-only CAN, TF, and recording. Drive with the RC transmitter. Press **Ctrl
 terminal** when finished; it flushes the recording, stops the sensors, then
 creates the map offline using **LiDAR + IMU yaw rate + encoder wheel speed**.
 The launcher brings up a down CAN interface at 500 kbit/s (sudo may prompt).
-The default IMU path is the stable USB ID from the working old launcher;
-use `IMU_PORT=/dev/ttyUSB0 ./scripts/map.sh record my_lab_run` if needed.
+The Jetson defaults are IMU port `/dev/ttyUSB_IMU` and CAN interface `can1`.
+For sensors plugged directly into a laptop, use the
+[laptop overrides](RUN_SEQUENCE.md#sensors-plugged-directly-into-a-laptop).
 Add `--trailer` if one was attached; this applies a conservative rear filter.
 
 To record only, use `./launch_terminals.sh mapping`. To map an existing bag:
@@ -173,7 +194,7 @@ Use `--symlink-install` (already set by the build helper) for Python/YAML edits.
 ./launch_terminals.sh sim               # TF, simulator, planner, controller, visualization
 ./launch_terminals.sh robot             # full hardware driving stack
 ./launch_terminals.sh sim trailer:=false
-./launch_terminals.sh robot joy:=true imu_port:=/dev/ttyUSB0
+./launch_terminals.sh robot joy:=true
 ./launch_terminals.sh mapping --dry-run # print each command, start nothing
 ```
 
@@ -268,6 +289,28 @@ planner debug markers and, on the robot, the LiDAR. It works for the simulator
 and the robot, and the session behaves exactly as in the GUI: Start, Engage,
 Disengage and Stop, the feedback watchdog, recording and logs.
 
+With **Trailer parking (C++ V5)**, the Session card offers **Ignore current
+obstacle** directly below the planner/stop message after a collision stop, or
+after a mapped obstacle rejects the starting pose. Once stopped, inspect the area and click to resume
+the retained path or retry the retained goal. The button captures only the
+first affected body's local map cells or LiDAR points; the other source and
+other locations keep their checks. A countdown shows the active exception;
+**Restore checks** ends it immediately. It also ends after 30 seconds or 1 metre
+of accumulated travel, on stale pose/hitch feedback, a new goal or planner
+restart. The saved map and the Map/LiDAR stop switches are unchanged.
+
+The exception is spatial, not object tracking: LiDAR points within 10 cm of
+captured points are ignored, including anything entering that same patch.
+Map exceptions cover occupied cells intersecting the affected body's footprint
+at the first predicted collision (up to 0.3 m ahead). Unknown/out-of-map space
+is not cleared. One exception can be active at a time. This action is disabled
+with other planners. With pedestrian supervision enabled, it requires fresh
+clear permission; an active pedestrian stop or stale supervision still blocks
+it. Person occupancy is added after the map exception, so even a person in
+the ignored cells remains an obstacle during planning and validation. Physical e-stop,
+feedback watchdogs and chassis controls remain independent. The override has
+automated synthetic-feedback tests; it still needs a controlled hardware test.
+
 - **Map.** Mouse wheel zooms, dragging pans. **Set pose** and **Set goal** work
   like RViz's tools: press at the position, drag towards the heading, release.
   Esc or a right click cancels.
@@ -289,6 +332,15 @@ Disengage and Stop, the feedback watchdog, recording and logs.
      **Map** and draws it. Recordings made in a terminal are listed too.
 
   During a robot session the chips show the sensors live.
+
+With **Robot + Trailer**, **Hitch calibration** sits directly below Session
+while idle, observing or recording. **Start calibration recording** starts the
+sensors in receive-only mode and records them. Align the truck and trailer,
+hold still, and press **Set 0° (straight)** when the readout says it is ready.
+The button remains visible while collecting samples, with the blocking reason
+beside it. Rejected or unstable estimates need their detection points/region
+checked; they cannot be zeroed. Recording or stopping a bag alone does not save
+a calibration. Zeroing needs the live sensors, including stationary CAN feedback.
 
 **Terminals** opens a Terminator window with a pane per part (simulator or
 sensors, localization, planner, controller, recorder), each following its
@@ -346,16 +398,17 @@ ros2 launch agilex_bringup agilex.launch.py sim:=true planner:=planner          
 
 ## Run on the robot
 
-Hardware, all into the laptop:
+Hardware connected to the Jetson (the default). For sensors plugged directly
+into a laptop, use the overrides in [the run sequence](RUN_SEQUENCE.md#sensors-plugged-directly-into-a-laptop).
 
 | Device | Connection | Notes |
 |---|---|---|
-| PCAN-USB adapter → Hunter CAN | USB | Shows up as `can0`. Bring it up with `./scripts/can_up.sh can0` (sudo, once per boot). |
+| PCAN-USB adapter → Hunter CAN | USB | Jetson interface `can1`. Bring it up with `./scripts/can_up.sh can1` (sudo, once per boot). |
 | RoboSense Helios | Ethernet | Configure the Jetson's wired interface as `192.168.51.100/24` for the Hunter LiDAR at `192.168.51.50`. The driver listens on UDP `2371` (scan) and `8311` (configuration). Check with `ros2 topic hz /rslidar_points`. |
-| WT905 IMU (CH340 USB-serial) | USB | Usually `/dev/ttyUSB0`; pass `imu_port:=...` otherwise. It must already be in continuous-output mode at 115200 baud. |
+| WT905 IMU (CH340 USB-serial) | USB | Jetson port `/dev/ttyUSB_IMU`; pass `imu_port:=...` otherwise. It must already be in continuous-output mode at 115200 baud. |
 
 ```bash
-./scripts/can_up.sh can0
+./scripts/can_up.sh can1
 ros2 launch agilex_bringup agilex.launch.py                 # trailer + C++ V5 planner + scan matching
 ros2 launch agilex_bringup agilex.launch.py trailer:=false planner:=straight_line_planner
 ros2 launch agilex_bringup agilex.launch.py localization:=dead_reckoning
@@ -477,6 +530,15 @@ existing MPC's local-core structure. They use the measured Hunter geometry
 and explicit robot limits. The normal controller build includes them.
 See [thesis controller usage](src/control/thesis_controllers/README.md).
 
+The stagewise robot profile (`thesis_new_mpc`) retains its four-second preview
+and now uses a Riccati terminal cost, batched assembly and a condensed active-set
+QP solver. The local dependency setup installs quadprog. Configuration bags
+record the effective constructor and solver version. Restart the session to
+load the profile; its delayed-model tracking tests still require robot validation.
+The robot profile also increases the planned-steering and steering-change
+weights to reduce hunting observed in the follow-up recording; both costs
+are recorded in the effective controller configuration.
+
 The app and RViz controller menus expose the same compatible options. Start
 with the simulation examples above after building; the LQR ROS runtime and
 hardware operation must still be checked on the target ROS machine.
@@ -499,7 +561,7 @@ above. A folder alone is not discovered and launched automatically.
 
 - **Shared vehicle geometry.** The CAN interface, simulator, planners and
   controllers use a 0.65 m truck wheelbase, 0.28 m rearward hitch offset,
-  and 2.75 m trailer wheelbase. The RViz truck body matches the planner:
+  and 2.82 m trailer wheelbase. The RViz truck body matches the planner:
   0.74 m wide, with 0.30 m front and 0.15 m rear overhang (1.10 m total).
   Raw CAN steering uses its measured calibration, with the same wheelbase
   in the command interface and the kinematic models. See [geometry](docs/interfaces.md#geometry).

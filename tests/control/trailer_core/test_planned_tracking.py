@@ -74,8 +74,8 @@ def test_stopped_controller_keeps_planned_steering_authority(tiny_speed):
 
 
 @pytest.mark.parametrize("gamma,initial_steering,planned_steering,speed", [
-    (0.0, math.radians(25.0), -0.3, -0.2),    # forward-to-reverse cusp
-    (0.0, math.radians(-25.0), 0.3, 0.2),     # reverse-to-forward cusp
+    (0.0, math.radians(21.0), -0.3, -0.2),    # forward-to-reverse cusp, robot cap
+    (0.0, math.radians(-21.0), 0.3, 0.2),     # reverse-to-forward cusp, robot cap
     (math.radians(62.8), 0.0, 0.3, -0.2),     # stopped, highly articulated rig
 ])
 def test_segment_starts_and_finishes_without_stall_or_gear_recovery(

@@ -40,6 +40,29 @@ def test_bad_calibrations_are_rejected(pairs):
         fit_alignment(pairs, "lab")
 
 
+@pytest.mark.parametrize('failure', ['wrong_map', 'missing_map', 'write_failure'])
+def test_failed_verification_preserves_saved_alignment(tmp_path, monkeypatch, failure):
+    import json
+    import agilex_app.pedestrian_alignment as module
+
+    source = tmp_path / 'candidate.json'
+    source.write_text(json.dumps(module.Alignment('lab', 'ground_aligned_3', 0., 0., 0., .01, .02).as_dict()))
+    destination = tmp_path / 'pedestrian_alignment.json'
+    destination.write_bytes(source.read_bytes())
+    original = destination.read_bytes()
+    map_file = tmp_path / 'lanelet2_map.osm'
+    if failure != 'missing_map':
+        map_file.write_text('<osm/>')
+    if failure == 'write_failure':
+        def fail_replace(*args):
+            raise OSError('Read-only map')
+        monkeypatch.setattr(module.os, 'replace', fail_replace)
+    with pytest.raises((OSError, ValueError)):
+        module.verify_map_alignment(source, destination, 'other' if failure == 'wrong_map' else 'lab', map_file)
+    assert destination.read_bytes() == original
+    assert not list(tmp_path.glob('.pedestrian_alignment-*'))
+
+
 def test_cli_creates_loadable_file_and_preserves_existing_output(tmp_path):
     points = tmp_path / "points.csv"
     points.write_text("0,0,10,-3\n4,0,10,1\n0,3,7,-3\n")

@@ -2,8 +2,8 @@
 # Start only the requested driver(s), collect bounded samples, then stop.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
-imu=${IMU_PORT:-/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0}
-can=${CAN_INTERFACE:-can0}
+imu=${IMU_PORT:-/dev/ttyUSB_IMU}
+can=${CAN_INTERFACE:-can1}
 components=()
 for arg in "$@"; do
   case "$arg" in

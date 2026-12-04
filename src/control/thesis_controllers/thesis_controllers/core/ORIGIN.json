@@ -5,7 +5,8 @@
   "runtime_dependencies": [
     "numpy",
     "scipy",
-    "osqp"
+    "osqp",
+    "quadprog"
   ],
   "files": [
     {
@@ -66,9 +67,9 @@
       "local_path": "mpc/experimental_mpc.py",
       "source_workspace_path": "FourStateMPC_Experimental_20261111/src/four_state_mpc/experimental_mpc.py",
       "source_sha256": "c51d5215f68ff3a36fbda20f88667f29dd60d5884bc90deef3da70868267eab8",
-      "local_sha256": "c51d5215f68ff3a36fbda20f88667f29dd60d5884bc90deef3da70868267eab8",
-      "changes": "none",
-      "local_lf_sha256": "c7567df485b2957f4a7a40740556aa874a85ff322aebfba53b14ecb795b4d053",
+      "local_sha256": "9b2a355169e5555c03dbe1226efe5cef22be057c19565e3bc76425bde4943446",
+      "changes": "Optional equivalent batched RK4/Jacobians, cached sparse assembly and terminal values, flow-only nonlinear validation; configurable condensed solver/backend. Original defaults, objectives, limits and bounded nonlinear feasibility checks retained.",
+      "local_lf_sha256": "9b2a355169e5555c03dbe1226efe5cef22be057c19565e3bc76425bde4943446",
       "source_lf_sha256": "c7567df485b2957f4a7a40740556aa874a85ff322aebfba53b14ecb795b4d053"
     },
     {
@@ -129,9 +130,9 @@
       "local_path": "mpc/qp_solver.py",
       "source_workspace_path": "FourStateMPC_Experimental_20261111/src/four_state_mpc/qp_solver.py",
       "source_sha256": "dad57818e5e5ec825c54bb301c39c1d7c26d8cdbaaaede62c4afe6f2320e560a",
-      "local_sha256": "993d907914ee4b82d1310136fdf4d369a412b6673759761a43f3301d8f92c4a4",
-      "changes": "Reuse identical matrix powers and input/affine products within each condensed prediction assembly; retain multiplication and summation order.",
-      "local_lf_sha256": "576c51a5ab881f267fb7cce1edeaf3c823d940dfb66bc53d56b399006ce1d10e",
+      "local_sha256": "874bbc3d93adac701056e0bba8b62a48d41faf714bbb186353bb6e7d794a2f6d",
+      "changes": "Retain cached matrix-power assembly; optional exact state-equality elimination with Jacobi variable scaling, persistent OSQP workspace, or condensed Goldfarb/Idnani (quadprog) solve with stationarity/dual/complementarity audits. Original OSQP defaults retained.",
+      "local_lf_sha256": "874bbc3d93adac701056e0bba8b62a48d41faf714bbb186353bb6e7d794a2f6d",
       "source_lf_sha256": "5815e5e1b51307df99cf17210c4ac4b22df5a7cebdb1101a23556ac7eb1ccf91"
     },
     {

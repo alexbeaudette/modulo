@@ -87,8 +87,8 @@ class HitchAngleEstimatorFiltered(Node):
         self.declare_parameter('lidar_x', 0.82)
         self.declare_parameter('lidar_y', 0.0)
         self.declare_parameter('trailer_front_oh', 0.395)
-        self.declare_parameter('trailer_wheel_base', 2.75)
-        self.declare_parameter('trailer_rear_oh', 0.51)
+        self.declare_parameter('trailer_wheel_base', 2.82)
+        self.declare_parameter('trailer_rear_oh', 0.46)
         self.declare_parameter('trailer_width', 0.62)
         self.declare_parameter('use_dimension_prior', True)
         self.declare_parameter('dimension_prior_weight', 1.0)
@@ -105,16 +105,24 @@ class HitchAngleEstimatorFiltered(Node):
         self.declare_parameter('hitch_angle_offset_deg', 0.0)
         self.declare_parameter('max_abs_hitch_angle_deg', 90.0)
         self.declare_parameter('calibration_file', '')
+        self.declare_parameter('hitch_angle_correction_input_deg', [-90.0, 0.0, 90.0])
+        self.declare_parameter('hitch_angle_correction_output_deg', [-90.0, 0.0, 90.0])
         self.calibration = CalibrationWindow()
         self._latest_bounds = None
         self._settings = ('roi_x_min', 'roi_x_max', 'roi_y_half', 'roi_z_min', 'roi_z_max',
                           'roi_max_y_shift', 'hitch_angle_sign', 'hitch_angle_offset_deg')
+        self._curve_settings = ('hitch_angle_correction_input_deg', 'hitch_angle_correction_output_deg')
         self._calibration_file = str(self.get_parameter('calibration_file').value)
         if self._calibration_file and Path(self._calibration_file).is_file():
             values = yaml.safe_load(Path(self._calibration_file).read_text()) or {}
             from rclpy.parameter import Parameter
-            self.set_parameters_atomically([Parameter(key, value=float(value)) for key, value in values.items()
-                                            if key in self._settings])
+            result = self.set_parameters_atomically([
+                Parameter(key, value=([float(v) for v in value] if key in self._curve_settings else float(value)))
+                for key, value in values.items() if key in self._settings + self._curve_settings])
+            if not result.successful:
+                raise ValueError(f'Could not load hitch calibration: {result.reason}')
+        if not self._valid_curve(self._values()):
+            raise ValueError('Hitch correction needs increasing paired angles including (0, 0)')
         self.add_on_set_parameters_callback(self._validate_settings)
         # Humble has no post-set callback; there the filters reset when a change is
         # accepted, which is equivalent (the reset does not read the new values).
@@ -219,10 +227,8 @@ class HitchAngleEstimatorFiltered(Node):
             self._publish_calibration(n_roi, None, None)
             return
         self._pub_float(self.angle_raw_pub, raw_angle)
-        sign = float(self.get_parameter('hitch_angle_sign').value)
-        offset = float(self.get_parameter('hitch_angle_offset_deg').value)
         limit = float(self.get_parameter('max_abs_hitch_angle_deg').value)
-        if limit > 0 and abs(sign * raw_angle + offset) > limit:
+        if limit > 0 and abs(self._calibrated_angle(raw_angle)) > limit:
             self._reset_recovery()
             self.calibration.samples.clear()
             self._publish_calibration(n_roi, raw_angle, None)
@@ -239,7 +245,7 @@ class HitchAngleEstimatorFiltered(Node):
             self.calibration.samples.clear()
             self._publish_calibration(n_roi, raw_angle, None)
             return
-        if limit > 0 and abs(sign * kalman_angle + offset) > limit:
+        if limit > 0 and abs(self._calibrated_angle(kalman_angle)) > limit:
             # Overshoot must not move the tracking reference outside its range.
             self.kf_x, self.kf_P = previous_x, previous_P
             self.kf_x[1, 0] = 0.0
@@ -279,7 +285,40 @@ class HitchAngleEstimatorFiltered(Node):
     # ══════════════════════════════════════════════════════════════════════════
 
     def _values(self):
-        return {key: float(self.get_parameter(key).value) for key in self._settings}
+        values = {key: float(self.get_parameter(key).value) for key in self._settings}
+        values.update({key: list(self.get_parameter(key).value) for key in self._curve_settings})
+        return values
+
+    @staticmethod
+    def _valid_curve(values):
+        x = np.asarray(values['hitch_angle_correction_input_deg'], dtype=float)
+        y = np.asarray(values['hitch_angle_correction_output_deg'], dtype=float)
+        return (x.ndim == y.ndim == 1 and len(x) == len(y) and len(x) >= 3
+                and np.all(np.isfinite(x)) and np.all(np.isfinite(y))
+                and np.all(np.diff(x) > 0) and np.all(np.diff(y) > 0)
+                and np.any((x == 0.) & (y == 0.)))
+
+    def _calibrated_angle(self, angle):
+        baseline = (float(self.get_parameter('hitch_angle_sign').value) * float(angle)
+                    + float(self.get_parameter('hitch_angle_offset_deg').value))
+        x = self.get_parameter('hitch_angle_correction_input_deg').value
+        y = self.get_parameter('hitch_angle_correction_output_deg').value
+        # Piecewise linear interpolation cannot overshoot between measured poses.
+        # Continue the end segment beyond the measured range; never clamp feedback.
+        if baseline < x[0]:
+            return float(y[0] + (baseline - x[0]) * (y[1] - y[0]) / (x[1] - x[0]))
+        if baseline > x[-1]:
+            return float(y[-1] + (baseline - x[-1]) * (y[-1] - y[-2]) / (x[-1] - x[-2]))
+        return float(np.interp(baseline, x, y))
+
+    def _calibrated_rate(self, angle, rate):
+        sign = float(self.get_parameter('hitch_angle_sign').value)
+        baseline = sign * float(angle) + float(self.get_parameter('hitch_angle_offset_deg').value)
+        x = self.get_parameter('hitch_angle_correction_input_deg').value
+        y = self.get_parameter('hitch_angle_correction_output_deg').value
+        index = int(np.clip(np.searchsorted(x, baseline, side='right') - 1, 0, len(x) - 2))
+        slope = (y[index + 1] - y[index]) / (x[index + 1] - x[index])
+        return float(sign * slope * rate)
 
     def _validate_settings(self, parameters):
         values = self._values()
@@ -287,11 +326,14 @@ class HitchAngleEstimatorFiltered(Node):
         for parameter in parameters:
             if parameter.name in values:
                 try:
-                    values[parameter.name] = float(parameter.value)
+                    values[parameter.name] = ([float(v) for v in parameter.value]
+                                              if parameter.name in self._curve_settings
+                                              else float(parameter.value))
                 except (TypeError, ValueError):
                     return SetParametersResult(successful=False, reason='Calibration settings must be numbers')
                 changed = True
-        if (not all(np.isfinite(value) for value in values.values())
+        if (not all(np.isfinite(values[key]) for key in self._settings)
+                or not self._valid_curve(values)
                 or values['roi_x_min'] >= values['roi_x_max']
                 or values['roi_z_min'] >= values['roi_z_max']
                 or values['roi_y_half'] <= 0 or values['roi_max_y_shift'] < 0
@@ -309,7 +351,7 @@ class HitchAngleEstimatorFiltered(Node):
         return SetParametersResult(successful=True)
 
     def _settings_changed(self, parameters):
-        if any(parameter.name in self._settings for parameter in parameters):
+        if any(parameter.name in self._settings + self._curve_settings for parameter in parameters):
             self.calibration.samples.clear()
             self.angle_buffer.clear()
             self.kf_P = np.diag([100.0, 10.0])
@@ -333,7 +375,7 @@ class HitchAngleEstimatorFiltered(Node):
         status.update(self._values())
         status.update(points=count, raw_deg=raw, filtered_deg=filtered,
                       roi_bounds=list(self._latest_bounds) if self._latest_bounds is not None else None,
-                      angle_deg=(status['hitch_angle_sign'] * filtered + status['hitch_angle_offset_deg'])
+                      angle_deg=self._calibrated_angle(filtered)
                       if filtered is not None else None)
         self.calibration_pub.publish(String(data=json.dumps(status, allow_nan=False)))
 
@@ -505,8 +547,37 @@ class HitchAngleEstimatorFiltered(Node):
         distances = residuals(best)
         if np.mean(distances < 0.05 ** 2) < 0.6 or score(best) > 0.04 ** 2:
             return float('nan')
+        # A complete front face supplies its own direction. Small mounting or
+        # surface-offset errors must not rotate that face to satisfy the hinge
+        # prior, particularly when no side face is visible near straight ahead.
+        refined = self._refine_visible_front(xy, relative, best, front, half_width)
+        if refined is not None and score(refined) <= 0.04 ** 2:
+            best = refined
         self._supported_angle = best
         return best
+
+    @staticmethod
+    def _refine_visible_front(xy, relative, angle, front, half_width):
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        u = relative[:, 0] * c + relative[:, 1] * s
+        v = -relative[:, 0] * s + relative[:, 1] * c
+        points = xy[(np.abs(u - front) < 0.08) & (np.abs(v) < half_width - 0.04)]
+        if len(points) < 20:
+            return None
+        for _ in range(3):
+            center = np.mean(points, axis=0)
+            _, _, axes = np.linalg.svd(points - center, full_matrices=False)
+            normal = axes[-1]
+            if normal[0] < 0:
+                normal = -normal
+            distances = np.abs((points - center) @ normal)
+            points = points[distances <= max(0.006, np.quantile(distances, 0.85))]
+        span = np.ptp(points @ axes[0])
+        rms = np.sqrt(np.mean(((points - center) @ normal) ** 2))
+        refined = float(np.degrees(np.arctan2(normal[1], normal[0])))
+        if span < 1.29 * half_width or rms > 0.012 or abs(refined - angle) > 12.0:
+            return None
+        return refined
 
     def _rectangle_fit_score(self, pts2d: np.ndarray, theta: float) -> float:
         c, s = np.cos(theta), np.sin(theta)
@@ -765,18 +836,16 @@ class HitchAngleEstimatorFiltered(Node):
         if not bool(self.get_parameter('publish_trailer_state').value):
             return
 
-        sign = float(self.get_parameter('hitch_angle_sign').value)
-        offset_deg = float(self.get_parameter('hitch_angle_offset_deg').value)
         max_abs_deg = float(self.get_parameter('max_abs_hitch_angle_deg').value)
 
-        calibrated_deg = sign * float(angle_deg) + offset_deg
+        calibrated_deg = self._calibrated_angle(angle_deg)
         if not np.isfinite(calibrated_deg) or (max_abs_deg > 0.0 and abs(calibrated_deg) > max_abs_deg):
             return
 
         msg = TrailerState()
         msg.stamp = stamp
         msg.hitch_angle = float(np.radians(calibrated_deg))
-        msg.hitch_rate = float(np.radians(sign * float(self.kf_x[1, 0])))
+        msg.hitch_rate = float(np.radians(self._calibrated_rate(angle_deg, float(self.kf_x[1, 0]))))
         self.trailer_state_pub.publish(msg)
 
 

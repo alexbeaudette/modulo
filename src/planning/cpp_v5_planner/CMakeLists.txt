@@ -65,6 +65,16 @@ if(CPP_V5_WITH_ROS)
           --executable $<TARGET_FILE:cpp_v5_planner> --direction ${direction})
       set_tests_properties(cpp_v5_ros_${direction} PROPERTIES TIMEOUT 40 RUN_SERIAL TRUE)
     endforeach()
+    foreach(source map lidar)
+      add_test(NAME cpp_v5_override_${source}
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ros_collision_override.py
+          --executable $<TARGET_FILE:cpp_v5_planner> --source ${source})
+      set_tests_properties(cpp_v5_override_${source} PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
+      add_test(NAME cpp_v5_override_${source}_pedestrian
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ros_collision_override.py
+          --executable $<TARGET_FILE:cpp_v5_planner> --source ${source} --pedestrian)
+      set_tests_properties(cpp_v5_override_${source}_pedestrian PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
+    endforeach()
   endif()
   install(TARGETS cpp_v5_planner cpp_v5_plan_offline DESTINATION lib/${PROJECT_NAME})
   install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})

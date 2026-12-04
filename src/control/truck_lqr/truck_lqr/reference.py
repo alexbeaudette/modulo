@@ -137,8 +137,12 @@ def truck_rows(points, config):
             )
             edge_direction = np.where(points[:-1, 3] != 0, rows[:-1, 8], rows[1:, 8])
             curvature = np.divide(
-                dyaw, ds * edge_direction, out=np.zeros_like(ds), where=ds > 1e-8
+                2 * np.sin(dyaw / 2), ds * edge_direction,
+                out=np.zeros_like(ds), where=ds > 1e-8
             )
+            # ds is the chord between sampled poses, not travelled arc length.
+            # dyaw/ds overestimates curvature and rejects valid full-lock arcs
+            # as exceeding the physical steering limit (including short replans).
             steering = np.arctan(config.wheelbase * curvature)
             rows[:-1, 7], rows[-1, 7] = steering, steering[-1]
     return rows

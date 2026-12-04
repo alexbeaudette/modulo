@@ -42,7 +42,11 @@ Defaults are copied from `planner/config/v5_planner.param.yaml`:
 - Normal goals preserve trailer heading and accept either arrival gear;
   bay-specific gear tags remain authoritative. Parallel targets retain the
   existing either-facing policy without enabling the yard's coupled search.
-- The primary direct tier tries R/FR/F/RF. Only an unsuccessful primary tier
+- The primary direct tier searches single-gear F/R before two-gear FR/RF.
+  The single-gear pass can use half the primary time/evaluations; the rest is
+  retained for shunts if it finds no valid solution. Arrival gear is ranked by
+  seed residual, without a reverse-arrival preference; explicit requested or
+  bay-tagged arrival restrictions still apply. Only an unsuccessful primary tier
   permits RFR/FRF, with the last 60 seconds of the 80-second direct allowance
   reserved for it. The complete mission allowance is 90 seconds. Each tier
   has the existing 20,000 evaluation allowance.

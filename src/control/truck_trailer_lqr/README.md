@@ -15,7 +15,7 @@ AgileX checkout to the ROS machine is sufficient.
 ## Robot model and feedback
 
 The explicit profile is truck wheelbase **0.65 m**, hitch **0.28 m behind** the
-truck rear axle, and hitch-to-trailer axle **2.75 m**. These values agree with
+truck rear axle, and hitch-to-trailer axle **2.82 m**. These values agree with
 `docs/interfaces.md` and the simulator. They are deliberately different from
 the thesis CarSim vehicle. Articulation is `gamma = psi1 - psi2`.
 
@@ -76,7 +76,7 @@ planned articulations beyond that bound. Steering holds its measured value at a
 stop. No optimized predicted path is published; the shared adapter clears the
 previous controller's visualization.
 
-Defaults are 20 Hz, speed +/-0.5 m/s, steering +/-25 degrees and steering rate
+Defaults are 20 Hz, speed +/-0.5 m/s, steering +/-21 degrees and steering rate
 1.18 rad/s, matching the stack's control envelope. The additional explicit
 development acceleration bound is 0.5 m/s2. All resolved settings are visible
 in `config/truck_trailer_lqr.param.yaml`.

@@ -84,4 +84,4 @@ def test_trailer_goal_preview_puts_the_truck_ahead_of_the_trailer_axle(viz):
     assert transform.header.stamp.nanosec == 50_000_000
     # Facing +y: the truck rear axle is trailer wheelbase + hitch offset ahead.
     assert transform.transform.translation.x == pytest.approx(1.0)
-    assert transform.transform.translation.y == pytest.approx(2.75 + 0.28)
+    assert transform.transform.translation.y == pytest.approx(2.82 + 0.28)

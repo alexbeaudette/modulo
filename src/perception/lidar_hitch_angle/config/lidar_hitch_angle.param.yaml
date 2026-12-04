@@ -18,8 +18,8 @@
     lidar_x: 0.82
     lidar_y: 0.0
     trailer_front_oh: 0.395
-    trailer_wheel_base: 2.75
-    trailer_rear_oh: 0.51
+    trailer_wheel_base: 2.82
+    trailer_rear_oh: 0.46
     trailer_width: 0.62
     use_dimension_prior: true
     dimension_prior_weight: 1.0

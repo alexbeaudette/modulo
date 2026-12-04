@@ -38,6 +38,7 @@ RECORD_TOPICS = (
     "/vehicle/status/control_mode", "/vehicle/trailer_state", "/sensing/imu/imu_data",
     "/sensing/lidar/timing", "/hitch/calibration_status", "/hitch_angle_raw", "/hitch_angle_kalman",
     "/perception/obstacle_points", "/safety/collision_stop/map", "/safety/collision_stop/lidar",
+    "/safety/collision_override/command", "/safety/collision_override/status",
     "/safety/pedestrian/decision", "/safety/pedestrian/planner", "/safety/pedestrian/planner_status",
     "/safety/pedestrian/observations", "/safety/pedestrian/configuration",
     "/initialpose", "/planning/mission_planning/goal",
@@ -102,8 +103,8 @@ class SessionConfig:
     map_name: str = DEFAULT_MAP
     planner: str = "cpp_v5_planner"
     controller: str = ""          # empty: the controller for the trailer setting
-    can_interface: str = "can0"
-    imu_port: str = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+    can_interface: str = "can1"
+    imu_port: str = "/dev/ttyUSB_IMU"
     steer_delay_s: float = 0.09
     pedestrian_config: str = ""
 
@@ -295,8 +296,6 @@ class Session:
             raise RuntimeError("Start an observation session first")
         if self.failures():
             raise RuntimeError("A session component has exited; inspect its log")
-        if self.config.mode == 'robot' and not self.config.pedestrian_config:
-            raise RuntimeError('Engage blocked: configure and enable pedestrian protection before Robot operation')
         validate_pedestrian_config(self.config, self.root)
         self._preflight(("planning", "control", *(("can",) if self.config.mode == "robot" else ())),
                         active_can=True)

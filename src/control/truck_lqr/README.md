@@ -59,7 +59,7 @@ speed input. An explicit governor lowers the nominal speed target by
 `1/(1+1.4*ey^2+0.18*epsi^2)` when tracking is difficult. This is separate from
 the LQR law. Physical deceleration is bounded from measured velocity, so the
 command may temporarily exceed a newly reduced governor target. Commands
-are bounded to 0.5 m/s, 25 degrees, 0.5 m/s² per measured-velocity step and
+are bounded to 0.5 m/s, 21 degrees, 0.5 m/s² per measured-velocity step and
 1.18 rad/s per measured-steering step at 20 Hz. Emergency/endpoint stopping
 commands zero velocity immediately; the chassis speed loop supplies the
 physical deceleration.

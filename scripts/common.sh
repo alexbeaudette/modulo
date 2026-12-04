@@ -31,7 +31,7 @@ source_stack() {
 }
 
 check_can() {
-  local interface=${1:-can0}
+  local interface=${1:-can1}
   ip -details link show "$interface" 2>/dev/null | grep -Eq '<[^>]*\bUP\b' || {
     echo "$interface is missing/down. Run: $STACK_ROOT/scripts/can_up.sh $interface" >&2
     return 1
@@ -39,7 +39,7 @@ check_can() {
 }
 
 check_imu() {
-  local port=${1:-/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0}
+  local port=${1:-/dev/ttyUSB_IMU}
   [[ -r $port && -w $port ]] || {
     echo "IMU missing/inaccessible: $port. Set IMU_PORT or imu_port:=...; check dialout permissions." >&2
     return 1

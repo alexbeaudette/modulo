@@ -15,7 +15,7 @@
     pedestrian_decision_timeout_s: 0.3
     # Shared planner/MPC/vehicle/simulator wheelbase.
     wheel_base: 0.65
-    max_steer_rad: 0.4363323129985824
+    max_steer_rad: 0.3665191429188092
     max_speed_mps: 0.5
     # Two seconds at 20 Hz (the original standalone core used 20 steps at 10 Hz).
     horizon: 40

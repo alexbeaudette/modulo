@@ -9,7 +9,7 @@
 
     # Trailer geometry, matching the MPC (config/core/vehicle.yaml).
     hitch_offset: 0.28        # rear axle -> hitch [m], hitch BEHIND the axle
-    trailer_wheelbase: 2.75   # hitch -> trailer rear axle [m]
+    trailer_wheelbase: 2.82   # hitch -> trailer rear axle [m]
     max_hitch_angle: 1.3963   # [rad] 80 deg; reaching it is a jackknife (logged)
 
     # Steering actuator, measured on the real Hunter 2026-08-03 (step responses,
@@ -19,7 +19,7 @@
     steer_delay_s: 0.09           # CAN + control-loop transport delay [s], >= 0
     steer_time_constant_s: 0.11   # first-order lag (small, unclipped steps)
     steer_rate_limit: 1.18        # [rad/s] large steps clip here
-    max_steer: 0.4363323129985824               # [rad] 25 degrees, matching the planner/MPC limit
+    max_steer: 0.3665191429188092               # [rad] 21 degrees, matching the planner/MPC limit
 
     # Speed: first-order lag, and the chassis cap the vehicle node enforces.
     speed_time_constant_s: 0.1

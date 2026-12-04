@@ -20,7 +20,8 @@ def require_fresh_command(elapsed_s, now_s, input_stamps, maximum_age_s):
         or any(age < 0 or age > maximum_age_s for age in ages)
     ):
         raise TimeoutError(
-            "computed command/state exceeded command-age limit; command discarded"
+            "computed command/state exceeded command-age limit; command discarded; "
+            f"compute_s={elapsed_s:.6f}, input_ages_s={ages}, maximum_s={maximum_age_s:.6f}"
         )
 
 
@@ -89,6 +90,10 @@ class ThesisBackend:
         hitch_offset=0.28,
         trailer_length=2.75,
         max_articulation_rad=1.1999138607461013,
+        stagewise_options=None,
+        minimum_moving_speed_mps=None,
+        steering_reference_weight=None,
+        steering_increment_weight=None,
         directory=None,
     ):
         if name not in NAMES:
@@ -102,6 +107,27 @@ class ThesisBackend:
             float(trailer_length),
         )
         self.max_articulation_rad = float(max_articulation_rad)
+        if minimum_moving_speed_mps is not None and (
+            not np.isfinite(minimum_moving_speed_mps)
+            or not 0 < minimum_moving_speed_mps <= self.config.max_speed
+        ):
+            raise ValueError("moving speed floor must be positive and within the speed limit")
+        self.minimum_moving_speed_mps = minimum_moving_speed_mps
+        self.steering_reference_weight = steering_reference_weight
+        self.steering_increment_weight = steering_increment_weight
+        for weight in (steering_reference_weight, steering_increment_weight):
+            if weight is not None and (not np.isfinite(weight) or weight < 0):
+                raise ValueError("Steering weights must be finite and nonnegative")
+        if name != "thesis_new_mpc" and any(
+            weight is not None
+            for weight in (steering_reference_weight, steering_increment_weight)
+        ):
+            raise ValueError("Steering weight overrides require the stagewise MPC")
+        self.stagewise_options = dict(stagewise_options or {})
+        if set(self.stagewise_options) - {
+            "fast_assembly", "qp_formulation", "solver_reuse_workspace", "terminal_cost", "solver_backend"
+        }:
+            raise ValueError("Unknown robot stagewise option")
         if not np.isfinite(
             [hitch_offset, trailer_length, max_articulation_rad]
         ).all() or (
@@ -156,14 +182,29 @@ class ThesisBackend:
             Geometry(self.config.wheelbase, -self.hitch_offset, self.trailer_length),
             self.directory,
         )
+        if self.name == "thesis_new_mpc" and self.minimum_moving_speed_mps is not None:
+            config = replace(config, V1_min_abs_mps=float(self.minimum_moving_speed_mps))
+        if self.steering_reference_weight is not None:
+            r = config.R_v1.copy()
+            r[0, 0] = float(self.steering_reference_weight)
+            config = replace(config, R=r[0, 0], R_v1=r)
+        if self.steering_increment_weight is not None:
+            p = config.P_v1.copy()
+            p[0, 0] = float(self.steering_increment_weight)
+            config = replace(config, P=p[0, 0], P_v1=p)
+        # Build the horizon and its Riccati terminal value with the same costs.
+        # Rebuild from the frozen profile on reset so the robot costs persist.
         self.mpc_config = config
+        self.effective_constructor = dict(self.profile["constructor"])
+        if self.name == "thesis_new_mpc":
+            self.effective_constructor.update(self.stagewise_options)
         self.controller = (
             ErrorStateV1MpcController(self.mpc_config)
             if self.name == "thesis_baseline_mpc"
             else ExperimentalKinematicMpc(
                 self.mpc_config,
                 maximum_articulation=self.max_articulation_rad,
-                **self.profile["constructor"],
+                **self.effective_constructor,
             )
         )
 
@@ -250,8 +291,14 @@ class ThesisBackend:
                 {"errors": [out.e_s, out.e_y, out.e_psi, out.e_gamma], **out.debug},
             )
         saved_config = self.controller.config
-        if pedestrian_speed_limit is not None:
-            cap = min(saved_config.V1_max_abs_mps, pedestrian_speed_limit)
+        ceilings = [saved_config.V1_max_abs_mps]
+        for ceiling in (speed_limit, pedestrian_speed_limit):
+            if ceiling is not None:
+                if not np.isfinite(ceiling) or ceiling < 0:
+                    raise ValueError("MPC speed ceiling must be finite and nonnegative")
+                ceilings.append(float(ceiling))
+        cap = min(ceilings)
+        if cap < saved_config.V1_max_abs_mps:
             self.controller.config = replace(saved_config, V1_max_abs_mps=cap,
                 V1_min_abs_mps=min(saved_config.V1_min_abs_mps, cap))
         try:
@@ -275,6 +322,10 @@ class ThesisBackend:
         )
 
     def provenance(self):
+        from importlib.metadata import version
+
+        solver = getattr(self.controller, "solver", None)
+        solver_backend = getattr(solver, "backend", "osqp") if solver is not None else None
         return {
             "controller": self.name,
             "robot_limits": asdict(self.config),
@@ -286,5 +337,9 @@ class ThesisBackend:
             "max_articulation_rad": self.max_articulation_rad,
             "source": self.identity,
             "effective_controller_config": asdict(self.controller.config),
+            "effective_constructor": getattr(self, "effective_constructor", None),
+            "minimum_moving_speed_mps": self.minimum_moving_speed_mps,
+            "solver_backend": solver_backend,
+            "solver_package_version": version(solver_backend) if solver_backend else None,
             "profile": self.profile,
         }

@@ -8,12 +8,11 @@ Truck Hybrid A*, Python V5 and C++ V5. Other planner selections fail preflight.
 
 ## Activation and engagement
 
-**Robot motion requires an explicit, valid pedestrian configuration.** The
-ordinary managed app refuses Robot Engage without it, before replacing the
-receive-only CAN process. Direct bringup of Robot planning/control also rejects
-missing configuration and `pedestrian_config:=disabled`. Observation and sensor
-recording remain available without enabling autonomous motion. Simulation can
-explicitly run without protection.
+Pedestrian protection is optional in Robot and Simulation modes. With protection
+off, the app allows Engage once the ordinary sensor feedback is ready. Direct
+bringup also accepts missing configuration or `pedestrian_config:=disabled`.
+Detections remain display only when protection is off; ordinary feedback
+watchdogs and collision checks still apply.
 
 With protection configured, the session-owned `/vehicle/auto_inhibit` heartbeat
 stays asserted until a valid supervisor heartbeat reports fresh source/state
@@ -23,8 +22,7 @@ the 0.3 s decision watchdog, including a final check after computation and befor
 command publication. Launch completion and the GUI toggle are not runtime
 permission. No additional publisher owns the actuator or inhibit topic.
 
-The app disables Robot Engage while protection is off and displays the blocker.
-A supervisor fault remains a hold. Configure protection while the session is
+With protection enabled, a supervisor fault remains a hold. Configure protection while the session is
 stopped; connecting the detection display alone does not enable it.
 
 ## Observation and geometry contracts
@@ -168,6 +166,14 @@ Both alignment and experiment-profile pickers use an app-owned Qt dialog,
 parented to the app/configuration window, rather than the native desktop picker.
 The alignment picker starts at the current map's saved alignment. Visibility,
 selection and cancellation are exercised with the actual Qt file dialog.
+
+In **Lab pedestrians**, **Verify alignment…** records the operator's physical
+position check for the loaded alignment and selected local map. Stop the session
+first. The confirmation defaults to Cancel; Yes saves `physical_validation:
+verified`, a UTC timestamp and the map hash to the map's alignment copy. Transform,
+fit errors and cloud provenance are preserved, and the original candidate export
+is unchanged. No independently measured error bound is inferred. Reconfigure
+protection after verification to bind its profile to the updated alignment hash.
 
 For `generated/lab_map_straight_nov30`, the operator confirmed the live alignment
 check on November 30 and supplied a screenshot. The map's saved alignment now

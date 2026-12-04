@@ -28,8 +28,8 @@ Ts: 0.05
 nx: 4
 nu: 2
 N: 40
-umin: -0.436332
-umax: 0.436332
+umin: -0.3665191429188092
+umax: 0.3665191429188092
 max_steer_rate_radps: 0.523599
 
 # Weights tuned 2026-10-06 for gamma_reference_mode: planned, by an offline

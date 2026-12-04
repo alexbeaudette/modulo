@@ -119,10 +119,14 @@ def test_every_controller_gets_guard_and_one_supervisor(launch_module, controlle
 
 
 @pytest.mark.parametrize('disabled', ['', 'disabled'])
-def test_robot_motion_cannot_launch_without_protection(launch_module, disabled):
-    module, _, _ = launch_module
-    with pytest.raises(RuntimeError, match='Robot motion requires'):
-        module._setup(configured_context(sim='false', pedestrian_config=disabled))
+@pytest.mark.parametrize('component', ['control', 'planning'])
+def test_robot_motion_can_launch_without_protection(launch_module, disabled, component):
+    module, Node, _ = launch_module
+    nodes = [a for a in module._setup(configured_context(
+        sim='false', pedestrian_config=disabled, component=component)) if isinstance(a, Node)]
+    assert len(nodes) == 1
+    assert nodes[0].executable == ('truck_mpc' if component == 'control' else 'truck_hybrid_astar_node')
+    assert not any(p.get('pedestrian_safety_enabled') for p in nodes[0].parameters if isinstance(p, dict))
 
 
 def test_simulation_config_cannot_enable_robot_deployment(launch_module):

@@ -17,7 +17,7 @@ def legacy_encode(velocity, steering_angle, max_speed_mps=0.6, max_speed_raw=333
 
 
 def test_encoding_matches_legacy_canbridge_within_new_speed_cap():
-    legacy_cal = hp.Calibration(wheel_base=0.65)
+    legacy_cal = hp.Calibration(wheel_base=0.65, max_steer_raw=640)
     for v in (-0.5, -0.31, -0.001, 0.0, 0.123, 0.3, 0.5):
         for d in (-0.5, -0.42, -0.1, 0.0, 0.05, 0.3, 0.42, 0.6):
             assert hp.encode_motion_command(v, d, legacy_cal) == legacy_encode(v, d)
@@ -54,7 +54,7 @@ def test_heading_rate_uses_calibration_wheelbase():
 
 
 def test_shared_wheelbase_preserves_measured_curvature():
-    for raw in (-640, -300, 0, 300, 640):
+    for raw in (-CAL.max_steer_raw, -300, 0, 300, CAL.max_steer_raw):
         reference_curvature = math.tan(raw * 0.657 / 1000) / 0.65
         steer = CAL.steering_from_raw(raw)
         assert math.isclose(math.tan(steer) / 0.65, reference_curvature, abs_tol=1e-12)

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 from truck_lqr.core import Limits, TruckLQR, discrete_lqr
-from truck_lqr.reference import truck_rows
+from truck_lqr.reference import split_path, truck_rows
 
 
 @pytest.mark.parametrize("direction", [-1, 1])
@@ -77,6 +77,31 @@ def test_legacy_curved_feedforward_is_signed_body_curvature(direction):
     )
     rows = truck_rows(points, Limits())
     np.testing.assert_allclose(rows[:, 7], np.arctan(0.65 / 5), atol=1e-5)
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+@pytest.mark.parametrize("turn", [-1, 1])
+@pytest.mark.parametrize("step", [0.03, 0.05, 0.2])
+def test_sampled_full_lock_arc_is_accepted_without_relaxing_limits(direction, turn, step):
+    backend = TruckLQR()
+    delta = turn * backend.config.max_steering
+    curvature = np.tan(delta) / backend.config.wheelbase
+    distance = direction * np.arange(10) * step
+    heading = curvature * distance
+    # Rotate near the angle wrap to exercise signed turns across +/-pi.
+    initial = np.pi - .01
+    x, y = np.sin(heading) / curvature, (1 - np.cos(heading)) / curvature
+    points = np.column_stack([x*np.cos(initial)-y*np.sin(initial),
+                              x*np.sin(initial)+y*np.cos(initial),
+                              np.arctan2(np.sin(heading+initial), np.cos(heading+initial)),
+                              np.full(len(x), direction*.3)])
+    points[-1, 3] = 0.
+    rows = truck_rows(points, backend.config)
+    np.testing.assert_allclose(rows[:, 7], delta, atol=1e-12)
+    assert len(split_path(rows, backend)) == 1
+    rows[:, 7] = turn * (backend.config.max_steering + np.deg2rad(.1))
+    with pytest.raises(ValueError, match="reference steering"):
+        split_path(rows, backend)
 
 
 @pytest.mark.parametrize(

@@ -131,6 +131,81 @@ def test_zero_service_saves_offset_and_rejects_stale_or_moving_data(estimator, m
     assert yaml.safe_load(Path(estimator._calibration_file).read_text()) == saved
 
 
+@pytest.mark.parametrize('angle', [-30., -15., 0., 15., 30.])
+def test_full_front_direction_tolerates_surface_offset_from_hinge_prior(estimator, angle):
+    theta = np.radians(angle)
+    rotation = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
+    # The visible surface is 3 cm behind the nominal body dimension. Its
+    # direction still measures heading; an anchored-only fit rotated it away.
+    lateral, height = np.meshgrid(np.linspace(-0.31, 0.31, 80), np.linspace(0.1, 0.6, 5))
+    xy = np.column_stack([np.full(lateral.size, 0.365), lateral.ravel()]) @ rotation.T + [-1.10, 0.]
+    points = np.column_stack([xy, height.ravel()])
+    measured = estimator._compute_hitch_angle_lshape(points)
+    assert measured == pytest.approx(angle, abs=0.3)
+
+
+def test_measured_curve_is_persistent_monotonic_and_shared_by_status_and_feedback(estimator, monkeypatch):
+    from rclpy.parameter import Parameter
+    from std_msgs.msg import String
+    from builtin_interfaces.msg import Time
+    from std_srvs.srv import Trigger
+    import json
+    import lidar_hitch_angle.hitch_filter_vis as module
+    curve = dict(hitch_angle_correction_input_deg=[-40., -20., 0., 16., 32., 48.],
+                 hitch_angle_correction_output_deg=[-45., -15., 0., 15., 30., 45.])
+    result = estimator.set_parameters_atomically([Parameter(k, value=v) for k, v in curve.items()])
+    assert result.successful
+    assert estimator._calibrated_angle(-16.) == pytest.approx(15.)
+    assert estimator._calibrated_angle(-24.) == pytest.approx(22.5)
+    # Beyond the last reference keep a positive slope; do not clamp to 45°.
+    assert estimator._calibrated_angle(-64.) == pytest.approx(60.)
+    state, status = [], []
+    estimator.trailer_state_pub = SimpleNamespace(publish=state.append)
+    estimator.calibration_pub = SimpleNamespace(publish=status.append)
+    estimator._publish_calibration(100, -16., -16.)
+    estimator.kf_x[1, 0] = 2.
+    estimator._publish_trailer_state(-16., Time())
+    assert json.loads(status[-1].data)['angle_deg'] == pytest.approx(15.)
+    assert np.degrees(state[-1].hitch_angle) == pytest.approx(15.)
+    assert np.degrees(state[-1].hitch_rate) == pytest.approx(-1.875)
+    # Zeroing and changing the ROI must retain the measured curve on disk.
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: 4.1))
+    fill_window(estimator.calibration)
+    assert estimator._zero(Trigger.Request(), Trigger.Response()).success
+    assert estimator._calibrated_angle(3.) == pytest.approx(0.)
+    assert estimator.set_parameters_atomically([Parameter('roi_y_half', value=0.7)]).successful
+    saved = yaml.safe_load(Path(estimator._calibration_file).read_text())
+    for key, value in curve.items():
+        assert saved[key] == value
+    # New node startup reads the same saved references.
+    from lidar_hitch_angle.hitch_filter_vis import HitchAngleEstimatorFiltered
+    reloaded = HitchAngleEstimatorFiltered()
+    try:
+        for key, value in curve.items():
+            assert list(reloaded.get_parameter(key).value) == value
+        assert reloaded._calibrated_angle(3.) == pytest.approx(0.)
+    finally:
+        reloaded.destroy_node()
+
+
+@pytest.mark.parametrize('inputs,outputs', [
+    ([-20., 0., 20.], [-20., 0.]),
+    ([-20., 0., 0.], [-20., 0., 20.]),
+    ([-20., 0., 20.], [20., 0., -20.]),
+    ([-20., 0., 20.], [-20., 1., 20.]),
+    ([-20., 0., float('nan')], [-20., 0., 20.]),
+])
+def test_invalid_curve_cannot_replace_saved_calibration(estimator, inputs, outputs):
+    from rclpy.parameter import Parameter
+    assert estimator.set_parameters_atomically([Parameter('roi_y_half', value=0.7)]).successful
+    before = Path(estimator._calibration_file).read_bytes()
+    result = estimator.set_parameters_atomically([
+        Parameter('hitch_angle_correction_input_deg', value=inputs),
+        Parameter('hitch_angle_correction_output_deg', value=outputs)])
+    assert not result.successful
+    assert Path(estimator._calibration_file).read_bytes() == before
+
+
 def test_sensor_qos_and_callback_publish_selected_points_and_diagnostics(estimator):
     from rclpy.qos import ReliabilityPolicy
     from sensor_msgs_py import point_cloud2

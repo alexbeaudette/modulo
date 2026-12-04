@@ -59,6 +59,13 @@ void check_native_plans() {
     r.goal.arrival_direction=0;
     result=v5::plan(r);
     check(result.success,"either-gear nominal-facing goal failed");
+    check(result.stages.back().reason==(direction>0?"direct_F":"direct_R"),
+          "either-arrival search chose a shunt before a valid single-gear path");
+    check(result.stages.back().counters.at("single_gear_started")==1&&
+          result.stages.back().counters.count("two_gear_started")==0&&
+          result.stages.back().counters.count("generated_FR")==0&&
+          result.stages.back().counters.count("generated_RF")==0,
+          "mixed-gear candidates were generated before the single-gear pass finished");
     r.cancel_requested=[](){return true;};result=v5::plan(r);
     check(!result.success&&result.reason=="cancelled","cancelled request accepted");
   }
@@ -70,6 +77,46 @@ void check_native_plans() {
   // A cancelled mission must not leak cancellation into the next call on the
   // same thread (scope restoration also applies to nested mission calls).
   r=fixture(-1);check(v5::plan(r).success,"cancellation leaked across requests");
+}
+void check_recorded_forward_starts() {
+  // December 2 forward goals: the old R/FR/F/RF first-valid search accepted
+  // FR without attempting F. These starts also exercise nonzero articulation.
+  const std::array<std::array<double,7>,3> cases{{
+    {{3.7169218919,.7358028748,.0164031096,-.1043218449,11.1545416297,1.0381326196,.0391956019}},
+    {{3.8371110716,.2976433094,-.2327053825,-.2531811595,10.1126254621,.7746595657,.0403820756}},
+    {{3.1989601960,-.7543240840,.1303130818,.0593419895,9.4671213418,.7902648920,.1304033079}}
+  }};
+  for(const auto& c:cases) {
+    auto r=fixture(1);r.geometry.trailer_wheelbase=2.82;r.geometry.trailer_rear_overhang=.46;
+    r.physical_grid={600,400,.1,-20,-20,0,std::vector<std::int8_t>(240000,0)};
+    r.transit_grid=r.parking_grid=r.physical_grid;
+    r.limits.steering=v5::radians(21);r.config.direct_seed_steering_deg={21,15};
+    r.goal.max_steering=r.limits.steering;
+    r.start={c[0],c[1],c[2],c[2]-c[3]};
+    r.goal.origin_x=c[4];r.goal.origin_y=c[5];r.goal.yaw=c[6];r.goal.arrival_direction=0;
+    auto result=v5::plan(r);
+    if(!result.success||result.stages.back().reason!="direct_F") {
+      std::cerr<<"Recorded forward start "<<c[0]<<": "<<result.reason<<'\n';
+      for(const auto& stage:result.stages)std::cerr<<stage.name<<": "<<stage.reason<<'\n';
+    }
+    check(result.success&&result.stages.back().reason=="direct_F"&&result.replay.valid,
+          "recorded forward goal failed the single-gear-first search");
+    check(result.stages.back().counters.count("two_gear_started")==0,
+          "recorded forward goal unnecessarily tried two gears");
+  }
+}
+void check_shunt_after_single_gear_pass() {
+  auto r=fixture(1);
+  // The goal is ahead but explicitly requires reverse arrival. A shunt must
+  // remain available after the bounded single-gear pass finds no solution.
+  r.goal.arrival_direction=-1;
+  const auto result=v5::plan(r);
+  check(result.success&&result.replay.valid&&result.stages.back().reason=="direct_FR",
+        "single-gear priority prevented a required reverse-arrival shunt");
+  const auto& counters=result.stages.back().counters;
+  check(counters.at("single_gear_started")==1&&counters.at("two_gear_started")==1&&
+        counters.count("generated_F")==0&&counters.count("accepted_R")==0,
+        "shunt search ignored the single-gear pass or explicit arrival restriction");
 }
 void check_longer_tier() {
   for(int arrival:{-1,1}) {
@@ -103,5 +150,5 @@ void check_longer_tier() {
         "longer tier did not receive exactly one fresh independent evaluation allowance");
 }
 }
-int main(){try{check_golden();check_native_plans();check_longer_tier();std::cout<<"AgileX native contracts passed\n";return 0;}
+int main(){try{check_golden();check_native_plans();check_recorded_forward_starts();check_shunt_after_single_gear_pass();check_longer_tier();std::cout<<"AgileX native contracts passed\n";return 0;}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -4,9 +4,9 @@ The device must already be in continuous-output mode at ``baud`` (set once with
 the WitMotion config tool). A silent device opens cleanly but publishes
 nothing; this node warns when no valid packet has arrived for 2 s.
 
-On the Jetson the CH340 adapter showed up as /dev/ttyCH341USB0 (vendor
-driver); with the mainline ch341 driver on a laptop it is /dev/ttyUSB0. Prefer
-a /dev/serial/by-id/... path if you have several USB serial devices.
+The Jetson defaults to /dev/ttyUSB_IMU. For sensors connected directly to a
+laptop, override the port with its /dev/serial/by-id/... path or /dev/ttyUSB0;
+see RUN_SEQUENCE.md for the laptop connection settings.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from . import wt905_protocol as wt
 class Wt905ImuNode(Node):
     def __init__(self) -> None:
         super().__init__("wt905_imu")
-        self.declare_parameter("port", "/dev/ttyUSB0")
+        self.declare_parameter("port", "/dev/ttyUSB_IMU")
         self.declare_parameter("baud", 115200)
         self.declare_parameter("frame_id", "imu_link")
         self.declare_parameter("topic", "/sensing/imu/imu_data")

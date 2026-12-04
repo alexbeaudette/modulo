@@ -48,6 +48,8 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/rslidar_points` | `sensor_msgs/PointCloud2`, frame `lidar`, best-effort (sensor-data QoS) | rslidar_sdk | localization, hitch-angle node, `lidar_obstacles` |
 | `/perception/obstacle_points` | `sensor_msgs/PointCloud2`, frame `base_link`, one per scan; without floor, truck and trailer; nothing while the hitch angle is stale | `lidar_obstacles` | V5 planner (collision stop), app |
 | `/safety/collision_stop/map`, `/safety/collision_stop/lidar` | `std_msgs/Bool` (latched): the collision stop switches | app | V5 planner |
+| `/safety/collision_override/command` | `std_msgs/Bool` (volatile): true captures the current local collision and resumes/retries; false restores checks. C++ V5 only; requires stopped, fresh pose/hitch feedback and, when supervised, fresh clear pedestrian permission. Never clears pedestrian occupancy or permission. | app | C++ V5 planner |
+| `/safety/collision_override/status` | `std_msgs/String` (volatile, 10 Hz by default): JSON `available`, `active`, `source` (`map`, `lidar`, or empty), `blocked_reason` (`pedestrian_hold` for holding/stale supervision, otherwise empty), `seconds`, `metres`. Exception expires after 30 s or 1 m accumulated travel, stale pose/hitch feedback, new goal or restart. | C++ V5 planner | app, recorder |
 | `/sensing/lidar/timing` | `std_msgs/String` JSON: `stamp_ns`, `arrival_gap_s`, `stamp_gap_s`, `age_s`, `points`; first intervals and age for a missing stamp are null | GUI session manager | experiment recorder |
 | `/sensing/imu/imu_data` | `sensor_msgs/Imu`, frame `imu_link` | WT905 IMU node | localization |
 | `/localization/kinematic_state` | `nav_msgs/Odometry`, frame `map`, child `base_link`, twist in `base_link` | localization, sim | planner, controllers, viz |
@@ -172,7 +174,7 @@ remain available.
 
 ## Pedestrian supervisor and controller adapters
 
-Pedestrian control (required for Robot motion through bringup/app) uses volatile heartbeat topics:
+Pedestrian control (optional in Robot and Simulation modes) uses volatile heartbeat topics:
 `/safety/pedestrian/decision` (`std_msgs/String` JSON,
 `agilex.pedestrian_decision.v1`) and `/safety/pedestrian/planner`
 (`std_msgs/Float64MultiArray`, `[1, hold, generation, xmin, ymin, xmax, ymax, ...]`,

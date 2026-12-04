@@ -27,16 +27,28 @@ class ThesisControllerNode(TruckTrailerLqrNode):
     def __init__(self, selection, **kwargs):
         self.selection = selection
         self._compute_ms = None
+        self._cycle_inputs = None
+        self._cycle_error = None
+        self._cycle_debug = {}
         super().__init__(
             name=selection,
             extra_defaults={
                 "max_steer_rate_rad_s": float(np.deg2rad(20)),
                 "max_articulation_rad": float(np.deg2rad(68.75)),
                 "gain_floor_mps": 0.1,
+                "stagewise_fast_assembly": False,
+                "stagewise_qp_formulation": "sparse",
+                "stagewise_solver_backend": "osqp",
+                "stagewise_reuse_solver": False,
+                "stagewise_terminal_cost": "none",
+                "stagewise_minimum_moving_speed_mps": 0.0,
+                "stagewise_steering_reference_weight": 15.0,
+                "stagewise_steering_increment_weight": 50.0,
             },
             **kwargs,
         )
         self.declare_parameter("maximum_command_age_s", 0.3)
+        self.declare_parameter("presteer_timeout_s", 5.0)
         self.maximum_command_age_s = float(self.p("maximum_command_age_s"))
         if (
             not np.isfinite(self.maximum_command_age_s)
@@ -50,6 +62,7 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             stop_distance=float(self.p("stop_distance_m")),
             stopped_speed=float(self.p("stopped_speed_mps")),
             presteer_tolerance=float(self.p("presteer_tolerance_rad")),
+            presteer_timeout_s=float(self.p("presteer_timeout_s")),
         )
         from rclpy.qos import DurabilityPolicy, QoSProfile
         from std_msgs.msg import String
@@ -70,6 +83,8 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             "endpoint_position_tolerance_m": self.follower.stop_distance,
             "measured_stop_speed_mps": self.follower.stopped_speed,
             "measured_stop_hold_s": self.follower.stop_hold_s,
+            "presteer_timeout_s": self.follower.presteer_timeout_s,
+            "presteer_timeout_recovery": "controller_restart",
             "real_time_delays_simulated": False,
         }
         self._configuration.publish(
@@ -86,6 +101,20 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             hitch_offset=float(node.p("hitch_offset_m")),
             trailer_length=float(node.p("trailer_length_m")),
             max_articulation_rad=float(node.p("max_articulation_rad")),
+            stagewise_options={
+                "fast_assembly": bool(node.p("stagewise_fast_assembly")),
+                "qp_formulation": str(node.p("stagewise_qp_formulation")),
+                "solver_backend": str(node.p("stagewise_solver_backend")),
+                "solver_reuse_workspace": bool(node.p("stagewise_reuse_solver")),
+                "terminal_cost": None if str(node.p("stagewise_terminal_cost")) == "none"
+                else str(node.p("stagewise_terminal_cost")),
+            } if self.selection == "thesis_new_mpc" else None,
+            minimum_moving_speed_mps=(float(node.p("stagewise_minimum_moving_speed_mps")) or None)
+            if self.selection == "thesis_new_mpc" else None,
+            steering_reference_weight=float(node.p("stagewise_steering_reference_weight"))
+            if self.selection == "thesis_new_mpc" else None,
+            steering_increment_weight=float(node.p("stagewise_steering_increment_weight"))
+            if self.selection == "thesis_new_mpc" else None,
         )
 
     def compute(self):
@@ -101,25 +130,47 @@ class ThesisControllerNode(TruckTrailerLqrNode):
         )
         measured_state = self.current_state()
         measured_steering = float(self.steering.steering_tire_angle)
+        self._cycle_inputs = {
+            "measured_state": measured_state.copy(),
+            "measured_steering": measured_steering,
+            "previous_command": None if self.follower.previous is None
+            else self.follower.previous.copy(),
+        }
         started = time.perf_counter()
-        command = self.follower.step(
-            measured_state,
-            measured_steering,
-            now_s=self._now_s(),
-            **self.pedestrian_limits(),
-        )
-        self._compute_ms = (time.perf_counter() - started) * 1000
-        now = self._now_s()
-        require_fresh_command(
-            self._compute_ms / 1000,
-            now,
-            input_stamps,
-            self.maximum_command_age_s,
-        )
+        try:
+            try:
+                command = self.follower.step(
+                    measured_state,
+                    measured_steering,
+                    now_s=self._now_s(),
+                    **self.pedestrian_limits(),
+                )
+            finally:
+                self._compute_ms = (time.perf_counter() - started) * 1000
+                # The shared transport may reset the follower after a failed
+                # solve. Preserve this attempt before that reset clears debug.
+                self._cycle_debug = dict(self.follower.last_debug)
+                now = self._now_s()
+                self._cycle_inputs["input_ages_s"] = dict(zip(
+                    ("odometry", "steering", "hitch"),
+                    (now - stamp for stamp in input_stamps),
+                ))
+            require_fresh_command(
+                self._compute_ms / 1000,
+                now,
+                input_stamps,
+                self.maximum_command_age_s,
+            )
+        except Exception as error:
+            self._cycle_error = f"{type(error).__name__}: {error}"
+            raise
         return command
 
     def _on_timer(self):
         self._compute_ms = None
+        self._cycle_inputs = None
+        self._cycle_error = None
+        self._cycle_debug = {}
         super()._on_timer()
         payload = {
             "controller": self.selection,
@@ -130,7 +181,9 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             and self._compute_ms > self.control_period_s * 1000,
             "status": self.follower.status,
             "stop_reason": self._last_reason,
-            "debug": self.follower.last_debug,
+            "cycle_error": self._cycle_error,
+            "inputs": self._cycle_inputs,
+            "debug": self._cycle_debug,
         }
         self._diagnostics.publish(
             self._diagnostic_type(data=json.dumps(payload, default=json_value))

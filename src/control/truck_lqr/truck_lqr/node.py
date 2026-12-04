@@ -32,7 +32,7 @@ class BaseLqrNode(Node):
             "control_period_s": 0.05,
             "input_timeout_s": 0.5,
             "wheel_base": 0.65,
-            "max_steer_rad": float(np.deg2rad(25)),
+            "max_steer_rad": float(np.deg2rad(21)),
             "max_speed_mps": 0.5,
             "max_acceleration_mps2": 0.5,
             "max_steer_rate_rad_s": 1.18,
@@ -282,16 +282,18 @@ class BaseLqrNode(Node):
         speed, steer = command if command is not None else (0.0, measured)
         if self.pedestrian_safety_enabled:
             speed, steer = limit_command((speed, steer), measured, self._pedestrian_decision.current())
-            # Thesis MPC history must describe the bounded input, including a
-            # watchdog expiring during a solve. Never reset route/cusp state.
-            if hasattr(self.follower, 'previous'):
-                self.follower.previous = np.array([steer, speed])
         msg.longitudinal.velocity = float(
             np.clip(speed, -self.max_speed_mps, self.max_speed_mps)
         )
         msg.lateral.steering_tire_angle = float(
             np.clip(steer, -self.max_steer_rad, self.max_steer_rad)
         )
+        # Thesis history is the command actually published after every guard
+        # and clamp, also with pedestrian supervision disabled or on failure.
+        if hasattr(self.follower, 'previous'):
+            self.follower.previous = np.array([
+                msg.lateral.steering_tire_angle, msg.longitudinal.velocity
+            ])
         self._control_pub.publish(msg)
 
 

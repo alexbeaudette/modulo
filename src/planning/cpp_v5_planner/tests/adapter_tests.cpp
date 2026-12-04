@@ -20,9 +20,9 @@ void geometry_and_contract() {
   const auto r=planner.request(start,goal);
   check(!r.config.enable_lane&&r.config.start_recovery=="off","lane and recovery disabled");
   check(r.config.agilex_direct_policy,"AgileX native policy");close(r.config.direct_longer_seconds,60.,"later tier");
-  check(r.config.direct_clearance_samples==12&&r.config.direct_seed_steering_deg==std::vector<double>({25.,15.}),"sample and seed settings");
+  check(r.config.direct_clearance_samples==12&&r.config.direct_seed_steering_deg==std::vector<double>({21.,15.}),"sample and seed settings");
   close(r.config.direct_residual_step,.35/planner.scale(),"coarse residual in scaled units");
-  close(r.limits.steering,v5::radians(25),"25 degree cap");check(r.start_direction==-1,"measured gear");
+  close(r.limits.steering,v5::radians(21),"21 degree cap");check(r.start_direction==-1,"measured gear");
   check(r.goal.arrival_direction==0&&r.goal.nominal_orientation&&!r.goal.either_yaw,"any gear preserves facing");
   check(v5::goal_contains({target.x1/planner.scale(),target.y1/planner.scale(),target.psi1,target.psi2},0,1,r.geometry,r.goal),"forward goal contained");
   check(v5::goal_contains({target.x1/planner.scale(),target.y1/planner.scale(),target.psi1,target.psi2},0,-1,r.geometry,r.goal),"reverse goal contained");
@@ -113,5 +113,46 @@ void bounded_native() {
   const auto parked=planner.plan({10,10,0,0,0,false},{current.first,current.second,0});
   check(parked.success&&parked.already_at_goal&&parked.segments.empty(),"inside goal preflight");
 }
+void local_collision_exceptions() {
+  const auto g=RobotGeometry().planner_geometry();
+  RobotPlanner original(floor());
+  const std::vector<v5::State> states{{10,10,0,0}};
+  const std::vector<Point> points{{10.5,10},{10.55,10},{10.6,10},{7.,10},{7.1,10},{7.2,10},{15,15}};
+  auto captured=capture_collision(states,g,original.raster(),points,"lidar",100.,{10,10});
+  check(captured.source=="lidar"&&captured.lidar_points.size()==3,"capture first body only");
+  auto filtered=points;captured.filter(filtered);
+  check(filtered.size()==4,"other body and distant detections remain");
+  const auto other=collisions_ahead(states,g,nullptr,&filtered);
+  check(other.count("lidar")&&other.at("lidar").body=="trailer","another detection still stops");
+  filtered={{10.51,10.01},{10.8,10},{10.85,10},{10.9,10}};captured.filter(filtered);
+  check(filtered.size()==3,"bounded scan noise match, no growing mask");
+  check(collisions_ahead(states,g,nullptr,&filtered).count("lidar"),"new nearby obstacle stops");
+  check(captured.advance(129.,{10.5,10}),"exception within time and distance");
+  check(!captured.advance(129.1,{10,10}),"travel accumulates even returning to start");
+  captured=capture_collision(states,g,original.raster(),points,"lidar",100.,{10,10});
+  check(!captured.advance(130.,{10,10}),"30 second expiry at rest");
+  check(capture_collision(states,g,original.raster(),{},"lidar",100.,{10,10}).empty(),"no blind override");
+  auto yard=floor();
+  yard.obstacles={{{10.15,9.9},{10.35,9.9},{10.35,10.1},{10.15,10.1}},
+                  {{14,9.9},{14.2,9.9},{14.2,10.1},{14,10.1}}};
+  RobotPlanner blocked(yard);
+  auto map_capture=capture_collision(states,g,blocked.raster(),{},"map",100.,{10,10});
+  check(!map_capture.map_cells.empty()&&map_capture.lidar_points.empty(),"capture occupied local map cells");
+  RobotPlanner temporary=blocked;temporary.ignore_map_cells(map_capture.map_cells);
+  check(collisions_ahead(states,g,&temporary.raster()).empty(),"local map collision cleared");
+  check(collisions_ahead(states,g,&blocked.raster()).count("map"),"original map preserved");
+  check(temporary.raster().occupied(14.1,10,50),"other mapped obstacle preserved");
+  const auto request=temporary.request({10,10,0,0,0,false},{8,10,0});
+  check(!request.physical_grid.occupied(10.2/temporary.scale(),10/temporary.scale(),50),
+        "planning grid uses same exception as runtime replay");
+  temporary.block_map_boxes({{10.15,9.9,10.35,10.1},{1e6,1e6,1e6+1,1e6+1}});
+  check(collisions_ahead(states,g,&temporary.raster()).count("map"),
+        "person occupancy inside ignored map patch remains blocked");
+  const auto protected_request=temporary.request({10,10,0,0,0,false},{8,10,0});
+  check(protected_request.physical_grid.occupied(10.2/temporary.scale(),10/temporary.scale(),50),
+        "person occupancy survives into planning and replay grids");
+  check(capture_collision({{-100,-100,0,0}},g,blocked.raster(),{},"map",100.,{-100,-100}).empty(),
+        "out of map cannot be overridden");
 }
-int main(){try{geometry_and_contract();maps();references_and_guards();bounded_native();std::cout<<"AgileX C++ adapter checks passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}
+}
+int main(){try{geometry_and_contract();maps();references_and_guards();bounded_native();local_collision_exceptions();std::cout<<"AgileX C++ adapter checks passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

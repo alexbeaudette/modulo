@@ -44,6 +44,10 @@ and source-header age must be under 0.5 seconds, including the HTTP request
 duration. A live HTTP server cannot keep a silent sensor looking fresh.
 Network errors, invalid data and disconnects show unavailable.
 
+**Pedestrian protection** is optional in Robot and Simulation modes. With it
+off, Engage remains available once the ordinary sensor feedback is ready;
+pedestrian detections are display only. Stop the session to change this toggle.
+
 The updated lab helper also sends pedestrian XY positions. After loading a
 measured alignment with **Load map alignment…**, the **People** layer draws a
 person silhouette and **Person** tag at each fresh map position. The card shows
@@ -54,6 +58,17 @@ restores it when that map is selected again or the app restarts. Keep the file
 at that location. A file for another map is rejected; generate an alignment
 against the active map rather than editing its map name. Old Boolean-only
 helpers still show status, without markers.
+To calculate an alignment in the app, select the map and click **Generate map
+alignment** in **Lab pedestrians**. It matches the bundled node 3 capture to
+that map in the background and saves a new result folder. Use **Open alignment
+results** to inspect `alignment_overlay.png`, then **Load generated alignment**
+to apply it. The current alignment stays in place until you load the result.
+If the node 3 sensor mounting or calibration changed, a fresh capture is needed.
+After checking person markers against actual positions in the lab, stop the
+session and click **Verify alignment…**. Confirming saves `physical_validation:
+verified` and a dated operator confirmation with the map hash, preserving the
+transform and cloud provenance. It does not measure a new error bound or enable
+protection. Then use **Configure protection…** to save and enable protection.
 See [person markers and calibration](../../../docs/indoor_perception_integration.md#person-markers-and-map-calibration)
 for measuring correspondences and generating the alignment file.
 
@@ -99,6 +114,14 @@ the path. Default ROI bounds assume the configured LiDAR mounting and trailer
 front overhang; check the selected points against the real trailer before zeroing.
 The filtered estimator uses sensor-data QoS and the same sign convention as
 the planner: hitch angle = truck heading minus trailer heading.
+Measured-angle calibration can also store paired `hitch_angle_correction_input_deg`
+and `hitch_angle_correction_output_deg` arrays in that file. Inputs are angles
+after applying sign and zero. Both arrays must increase and include `(0, 0)`.
+The estimator interpolates linearly between references and continues the end
+segment outside them; accuracy outside the measured range needs separate checking.
+The same correction applies to the app's calibrated angle and trailer feedback,
+including the corresponding rate. Zeroing and saving the detection region retain
+the curve. Calibration changes on disk load when the estimator next starts.
 The estimator fits front and side segments about the physical hitch, using the
 configured LiDAR mounting and trailer dimensions. This avoids fitting a diagonal
 across a short visible corner when articulation passes 45°. Sparse or poorly
@@ -106,6 +129,9 @@ supported geometry withholds feedback. Five consistent fits spanning at least
 0.4 seconds can restore tracking after a gate lockout; a correction beyond 40°
 requires support from the anchored face fit. Unsupported 90° axis switches,
 missing detections and out-of-range angles still withhold feedback.
+When a broad front face is visible, its robustly fitted direction refines the
+hinged estimate so small surface-position errors do not bias the angle. Short
+corners continue to use the anchored fit.
 
 Use **Stop** to flush the calibration recording and stop its sensors. Trailer
 sensor recordings include `/vehicle/trailer_state`, `/hitch_angle_raw`,

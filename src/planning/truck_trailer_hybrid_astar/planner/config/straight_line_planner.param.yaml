@@ -10,7 +10,7 @@
     plan_rate_hz: 10.0
     l1: 0.65
     l1c: 0.28
-    l2: 2.75
+    l2: 2.82
 
     # --- straight_line_planner only ---
     length_m: 5.0

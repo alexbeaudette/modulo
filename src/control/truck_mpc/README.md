@@ -74,7 +74,7 @@ infer clearance or resume from expired decisions.
 ## Limits and failure handling
 
 `config/truck_mpc.param.yaml` sets a 0.65 m wheelbase, ±0.5 m/s speed,
-±25° front steering, 1.18 rad/s steering rate, ±0.5 m/s² acceleration and a
+±21° front steering, 1.18 rad/s steering rate, ±0.5 m/s² acceleration and a
 0.05 s control period. The first three match the planner/simulator's shared
 geometry and limits; raw CAN steering retains its existing calibration.
 Weights retain the supplied core defaults. The 40-step horizon preserves

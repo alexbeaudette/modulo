@@ -46,8 +46,8 @@ class TruckTrailerMpcConfig:
     nx: int = 4
     nu: int = 2
     N: int = 40
-    umin: float = -0.436332
-    umax: float = 0.436332
+    umin: float = -0.3665191429188092
+    umax: float = 0.3665191429188092
     max_steer_rate_radps: float = np.deg2rad(30.0)
     Q_fwd: np.ndarray = field(
         default_factory=lambda: np.diag([200.0, 90.0, 50.0])

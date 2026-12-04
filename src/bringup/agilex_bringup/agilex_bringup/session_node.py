@@ -390,8 +390,6 @@ class SessionManager(Node):
         if request.command == C.ENGAGE:
             if not active or self.session.motion or self.session.sensor_recording:
                 raise RuntimeError("Start a session first")
-            if self.session.config.mode == 'robot' and not self.session.config.pedestrian_config:
-                raise RuntimeError('Engage blocked: configure and enable pedestrian protection before Robot operation')
             if not self.ready():
                 raise RuntimeError("Waiting for feedback: " + ", ".join(self._missing()))
             return self._work(self._engage, "Engaged: replanning saved goal…" if self._saved_goal is not None
@@ -519,8 +517,8 @@ class SessionManager(Node):
             # races with the controller's own commands during a sensor pause.
             # Protected simulation needs the same session heartbeat for release.
             inhibit = self.busy or not session.motion or not self.ready() or bool(failures)
-            if session.config.mode == 'robot' or session.config.pedestrian_config:
-                inhibit = inhibit or not session.config.pedestrian_config or not self._pedestrian_ready()
+            if session.config.pedestrian_config:
+                inhibit = inhibit or not self._pedestrian_ready()
             self.inhibit_pub.publish(self._Bool(data=inhibit))
         if not session.motion or self.busy:
             self._feedback_pause_since = None

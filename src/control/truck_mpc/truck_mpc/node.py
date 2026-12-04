@@ -38,7 +38,7 @@ class TruckMpcNode(Node):
             "control_period_s": 0.05,
             "input_timeout_s": 0.5,
             "wheel_base": 0.65,
-            "max_steer_rad": 0.4363323129985824,
+            "max_steer_rad": 0.3665191429188092,
             "max_speed_mps": 0.5,
             # Preserve the supplied core's two-second horizon at the stack's 20 Hz.
             "horizon": 40,
