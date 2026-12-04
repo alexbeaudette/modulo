@@ -145,7 +145,7 @@ def bare_node(files, node_class):
 def test_fresh_empty_source_tick_allows_route_without_manual_clearance(files, node_class, monkeypatch):
     monkeypatch.setattr("agilex_bringup.pedestrian_node.time.monotonic", lambda: 100.)
     node = bare_node(files, node_class)
-    node.source = NS(snapshot=lambda now: PedestrianSnapshot(available=True, xy=()))
+    node.source = NS(snapshot=lambda now: PedestrianSnapshot(available=True, xy=()), diagnostics=lambda now: {})
     node.tick()
     report = json.loads(node.published["decision"][-1].data)
     assert report['source_fresh'] and not report['stop_requested']
@@ -171,7 +171,7 @@ def test_only_sensor_person_class_creates_runtime_boxes_and_motion_hold(files, n
         assert state.observe(message, now-90.+.01, received_at=now)
         snapshot = decoder.decode(json.dumps(state.snapshot('nonce', now)).encode(), 'nonce', now, now)
         assert snapshot.fresh
-        node.source = NS(snapshot=lambda timestamp: snapshot)
+        node.source = NS(snapshot=lambda timestamp: snapshot, diagnostics=lambda now: {})
         node.tick()
         report = json.loads(node.published['decision'][-1].data)
         assert report['source_fresh'] and report['stop_requested'] is stop
@@ -184,7 +184,7 @@ def test_only_sensor_person_class_creates_runtime_boxes_and_motion_hold(files, n
 def test_missing_source_tick_holds_and_immediately_invalidates_planner(files, node_class, monkeypatch):
     monkeypatch.setattr("agilex_bringup.pedestrian_node.time.monotonic", lambda: 100.)
     node = bare_node(files, node_class)
-    node.source = NS(snapshot=lambda now: PedestrianSnapshot(reason="disconnected"))
+    node.source = NS(snapshot=lambda now: PedestrianSnapshot(reason="disconnected"), diagnostics=lambda now: {})
     node.tick()
     report = json.loads(node.published["decision"][-1].data)
     assert report["stop_requested"] and report["speed_limit_mps"] == 0.

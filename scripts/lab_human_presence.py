@@ -85,6 +85,11 @@ class DetectionState:
 
 def make_handler(state):
     class Handler(BaseHTTPRequestHandler):
+        # The robot polls at 20 Hz. Reuse its TCP connection instead of doing
+        # a new handshake for each request over the lab wireless network.
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
+
         def do_GET(self):
             url = urlsplit(self.path)
             ids = parse_qs(url.query).get("request_id", [])

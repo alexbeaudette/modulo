@@ -42,5 +42,5 @@
     stagewise_minimum_moving_speed_mps: 0.1
     # Penalize departures from the planned tire angle and rapid command
     # changes. Both costs also enter the Riccati terminal value.
-    stagewise_steering_reference_weight: 240.0
+    stagewise_steering_reference_weight: 120.0
     stagewise_steering_increment_weight: 12800.0

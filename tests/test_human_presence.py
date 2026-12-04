@@ -201,6 +201,20 @@ def test_real_http_round_trip_and_detection_dropout():
     thread.start()
     endpoint = f"http://127.0.0.1:{server.server_port}/human-presence"
     try:
+        from http.client import HTTPConnection
+        connection = HTTPConnection('127.0.0.1', server.server_port, timeout=1.)
+        try:
+            for nonce in ('first', 'second'):
+                connection.request('GET', '/human-presence?request_id='+nonce)
+                response = connection.getresponse()
+                assert response.version == 11 and not response.will_close
+                assert json.loads(response.read())['request_id'] == nonce
+                if nonce == 'first':
+                    socket = connection.sock
+                else:
+                    assert connection.sock is socket
+        finally:
+            connection.close()
         status = fetch_status(endpoint)
         assert status.display()[0] == "Person detected"
         assert status.positions() == ((1., 2.),)

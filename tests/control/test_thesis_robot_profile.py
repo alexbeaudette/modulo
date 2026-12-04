@@ -34,14 +34,15 @@ def test_deployed_controller_timer_and_prediction_model_use_same_period(selectio
             assert controller.solver.backend == "quadprog"
             assert controller.terminal_cost == "dare_steering_increment"
             assert controller.config.V1_min_abs_mps == .1
-            assert controller.config.R_v1[0, 0] == 240.
+            assert controller.config.R_v1[0, 0] == 120.
             assert controller.config.P_v1[0, 0] == 12800.
+            assert controller.config.Q_rev[2, 2] == 150.
             assert controller.config.R == controller.config.R_v1[0, 0]
             assert controller.config.P == controller.config.P_v1[0, 0]
             provenance = node.follower.backend.provenance()
             assert provenance["solver_backend"] == "quadprog"
             assert provenance["effective_constructor"]["terminal_cost"] == controller.terminal_cost
-            assert provenance["effective_controller_config"]["R_v1"][0, 0] == 240.
+            assert provenance["effective_controller_config"]["R_v1"][0, 0] == 120.
             assert provenance["effective_controller_config"]["P_v1"][0, 0] == 12800.
         assert any(timer.timer_period_ns == round(expected*1e9) for timer in node.timers)
         # A deployed controller must accept references built with the measured

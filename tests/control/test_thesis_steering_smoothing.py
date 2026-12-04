@@ -38,9 +38,10 @@ def test_costs_survive_resets_and_preserve_speed_costs_and_frozen_profile():
     backend = robot_backend()
     for _ in range(3):
         c = backend.controller.config
-        np.testing.assert_array_equal(c.R_v1, [[240., 0.], [0., 80.]])
+        np.testing.assert_array_equal(c.R_v1, [[120., 0.], [0., 80.]])
         np.testing.assert_array_equal(c.P_v1, [[12800., 0.], [0., 50.]])
-        assert c.R == 240. and c.P == 12800.
+        assert c.R == 120. and c.P == 12800.
+        assert c.Q_rev[2, 2] == 150.
         assert backend.controller.terminal_cost == 'dare_steering_increment'
         assert backend.profile['controller_config']['R_v1'][0][0] == 15.
         assert backend.profile['controller_config']['P_v1'][0][0] == 50.
@@ -98,8 +99,13 @@ def test_robot_corrects_offset_without_steering_hunting_with_delay_and_noise(dir
         assert abs(plant.state.gamma) < backend.max_articulation_rad
     rate = np.diff(np.r_[0., commands])/.1
     assert np.max(abs(rate)) <= backend.config.max_steering_rate+2e-6
+    # Retain both lateral recovery and a quiet settled steering response. The
+    # December 4 P=3200 candidate exceeded these reverse noise-response bounds.
     assert np.rad2deg(np.sqrt(np.mean(rate**2))) < 4.
     assert np.rad2deg(np.percentile(abs(rate), 95)) < 8.
-    assert np.max(np.abs(commands)) < np.deg2rad(15.)
+    settled_rate = np.diff(commands[200:])/.1
+    assert np.rad2deg(np.sqrt(np.mean(settled_rate**2))) < 3.
+    assert np.mean(abs(rate) > np.deg2rad(19.9)) < .01
+    assert np.max(np.abs(commands)) < np.deg2rad(18.)
     assert np.max(abs(np.array(errors))) < .26
     assert abs(errors[-1]) < .01

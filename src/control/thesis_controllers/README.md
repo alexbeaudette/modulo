@@ -92,13 +92,48 @@ The period and four-second preview are retained.
 The follow-up recording `new_statewise_mpc_1` contained 932 successful moving
 solves and no missed deadlines, but commanded steering repeatedly reached
 both 21-degree limits while the long-path reference stayed near a few degrees.
-Measured steering followed those commands. The robot profile therefore raises
+Measured steering followed those commands. The earlier robot profile raised
 the steering-reference cost `R_v1[0,0]` from 15 to 240 and the steering-increment
-cost `P_v1[0,0]` from 50 to 12800. Speed costs are unchanged. These weights enter
+cost `P_v1[0,0]` from 50 to 12800. The December 4 profile uses
+120 and 12800 respectively. A 3200 increment-cost trial was superseded after
+the hitch audit and reverse steering noise-response check. Speed costs are
+unchanged. These weights enter
 both the stage objective and its Riccati terminal value, including after a
 controller reset; there is no output smoothing filter.
 
-Offline trials use the actual recorded paths with steering deadtime/lag,
+The current stagewise objective uses `Q_forward=diag(400,50,90)` and
+`Q_reverse=diag(200,50,150)` for trailer lateral, trailer heading and articulation
+errors. `R_v1=diag(120,80)` penalizes steering/speed reference errors;
+`P_v1=diag(12800,50)` penalizes steering/speed command increments. All off-diagonal
+entries are zero. The explicit longitudinal-position weight is zero. The
+steering Riccati terminal matrix is calculated from these costs and the local
+reference dynamics; it is not a separately fixed weight. Stagewise uses hard
+articulation constraints and no slack-cost terms. Other controller profiles
+retain their own costs.
+
+In delayed/noisy 0.3 m/s straight-path model checks with a 25 cm starting offset,
+the December 4 profile settled within 5 cm after about 14 s forward and 15 s
+reverse, with final errors below 1 mm after 40 s. Steering-rate RMS was about
+2.5/3.6 degrees/s, compared with 3.4/6.1 for the 120/3200 trial. The settled
+reverse steering-rate RMS decreased from 4.8 to 2.6 degrees/s. A lower
+`R=60,P=800` candidate produced repeated reverse
+rate saturation. These are model results, not a hardware qualification.
+Single-step replay of the December 4 bag still selects the 0.1 m/s speed floor
+in several recorded states with reduced steering costs. Lower steering costs
+alone therefore do not establish that the slow section is resolved.
+
+The December 4 hitch audit compared the raw estimator, calibrated filtered
+`/vehicle/trailer_state`, planned articulation and steering in
+`dec4_swmpc_replan_fw` and the longer reverse run `dec4_swmpc_noreplan_2`.
+Above 0.5 Hz, the longer moving reverse run had about 0.10 degree RMS filtered
+variation (90% within about +/-0.17 degree), similar to the stationary floor
+of 0.08-0.11 degree RMS. The large angle changes followed planned turns.
+These recordings used the earlier 240/12800 steering costs. They do not show
+large hitch-measurement oscillation, so the reverse articulation cost remains
+150; damping is increased with the steering-increment cost instead.
+
+The earlier 240/12800 offline trials used the actual recorded paths with
+steering deadtime/lag,
 separate pose/hitch delays, feedback noise and a 1.2 turning-gain perturbation.
 On the long reverse/forward paths, steering-rate RMS fell from 15.4/9.5 to
 3.1/0.9 degrees/s. All four recorded segments completed from their nominal

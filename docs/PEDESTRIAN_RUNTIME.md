@@ -33,6 +33,20 @@ alignment bytes are checked. Repeated batches cannot refresh expiry. A source
 restart/reorder requires explicit source reset. Acquisition age and detection
 coverage remain unknown: `qualified_clear=false`.
 
+The HTTP worker reuses connections and retries failed requests after 50 ms,
+with a 150 ms socket timeout. A lost request retains the last validated batch
+only until its original 0.5 s age limit; it cannot refresh old observations.
+Invalid payloads still revoke the batch immediately. Update
+`scripts/lab_human_presence.py` on the lab host and restart that helper to enable
+HTTP/1.1 connection reuse at both ends. The client also accepts older HTTP/1.0
+helpers, which close each connection. Observations now record source/batch age,
+request duration, response age and consecutive transport failures, and the
+latched configuration records the polling and age limits.
+Restarting the lab helper creates a new source session. Restart the managed
+robot session afterward, or explicitly reset the source continuity while
+stopped; an existing client deliberately rejects an unacknowledged source
+restart. Restarting the managed session also loads updated controller weights.
+
 The ROS 1 node's object classification is available as `object.semantic.type`.
 The lab helper filters `/node3/lidar_euclidean/objects` to pedestrian type `6`
 before creating the HTTP `pedestrians` array; other types, including unknown,

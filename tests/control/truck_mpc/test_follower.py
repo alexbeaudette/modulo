@@ -140,6 +140,29 @@ def test_invalid_planner_controls_cancel_old_path(config, steering, direction):
     assert follower.step([0, 0, 0, 0], 0)[0] == 0
 
 
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_full_lock_roundoff_accepts_replan_and_preserves_progress(sign):
+    config = MPCConfig(wheelbase=0.65, max_steering=np.deg2rad(21))
+    follower = PathFollower(config)
+    follower.set_path(path())
+    # The failing December 4 bag published 21.00000080240327 degrees.
+    steering = sign * 0.3665191569233882
+    points = np.array([[0, 0, 0, .2, steering, 1], [1, 0, 0, 0, steering, 1]])
+    original = points.copy()
+    follower.set_path(points)
+    assert follower.step([0, 0, 0, 0], 0) == (0, sign * config.max_steering)
+    assert follower.step([0, 0, 0, 0], sign * config.max_steering)[0] > 0
+    station = follower.station
+    follower.set_path(points.copy())
+    assert follower.station == station and not follower._presteer
+    np.testing.assert_array_equal(points, original)
+    # A real limit violation must still cancel the accepted mission.
+    points[:, 4] = sign * (config.max_steering + 2e-6)
+    with pytest.raises(ValueError, match="reference steering exceeds"):
+        follower.set_path(points)
+    assert follower.step([0, 0, 0, 0], 0)[0] == 0
+
+
 def test_prediction_exists_only_while_the_mpc_tracks(config):
     follower = PathFollower(config)
     assert follower.prediction is None

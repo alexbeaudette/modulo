@@ -6,6 +6,7 @@ observations, not certified clearance. The runtime uses fresh continuing-route
 checks with a clear dwell before automatically resuming after a stop.
 """
 from dataclasses import dataclass, replace
+from http.client import HTTPConnection
 import hashlib
 import json
 import math
@@ -13,7 +14,6 @@ from pathlib import Path
 import threading
 import time
 from urllib.parse import urlencode, urlsplit, urlunsplit
-from urllib.request import ProxyHandler, Request, build_opener
 import uuid
 
 from .obstacle_layer import Bounds
@@ -91,6 +91,9 @@ class PedestrianSnapshot:
     map_id: str = ""
     qualified_clear: bool = False
     acquisition_age_s: None = None
+    request_started_at: float | None = None
+    reported_batch_age_s: float | None = None
+    reported_source_age_s: float | None = None
 
     @property
     def fresh(self):
@@ -212,7 +215,10 @@ class PedestrianDecoder:
         self.session_id, self.sequence, self.source_stamp, self._batch = session, sequence, stamp, batch
         self.latest = PedestrianSnapshot(True, xy, "fresh_xy", session,
                                          sequence, stamp, expiry, self.alignment_sha256,
-                                         self.source_frame, self.map_id)
+                                         self.source_frame, self.map_id,
+                                         request_started_at=started_at,
+                                         reported_batch_age_s=ages[0],
+                                         reported_source_age_s=ages[1])
         return self.latest
 
 
@@ -220,7 +226,7 @@ class HttpPedestrianSource:
     """Poll on a daemon thread; snapshot reads never perform network IO."""
 
     def __init__(self, url, alignment_path, map_id, max_age_s=.5, poll_interval_s=.05,
-                 request_timeout_s=.8):
+                 request_timeout_s=.15):
         self.url = endpoint_url(url)
         self.decoder = PedestrianDecoder(alignment_path, map_id, max_age_s)
         self.poll_interval_s = _number(poll_interval_s, "poll interval")
@@ -228,6 +234,9 @@ class HttpPedestrianSource:
         if not self.poll_interval_s or not self.request_timeout_s:
             raise ValueError("Poll interval and request timeout must be positive")
         self._lock, self._stop, self._thread = threading.Lock(), threading.Event(), None
+        self._last_response_at = self._last_request_duration_s = None
+        self._transport_error = None
+        self._consecutive_transport_failures = 0
 
     def start(self):
         if self._thread is not None:
@@ -239,28 +248,75 @@ class HttpPedestrianSource:
     def reset(self):
         with self._lock:
             self.decoder.reset()
+            self._transport_error = None
+            self._consecutive_transport_failures = 0
 
     def snapshot(self, now=None):
         now = time.monotonic() if now is None else now
         with self._lock:
-            return self.decoder.latest.at(now)
+            snapshot = self.decoder.latest.at(now)
+            if not snapshot.available and self._transport_error and not self._stop.is_set():
+                snapshot = replace(snapshot, reason=self._transport_error)
+            return snapshot
+
+    def diagnostics(self, now=None):
+        """Separate transport stalls from expired/rejected detection batches."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            snapshot = self.decoder.latest
+            elapsed = None if snapshot.request_started_at is None else max(0., now-snapshot.request_started_at)
+            return dict(
+                batch_age_s=None if elapsed is None else snapshot.reported_batch_age_s+elapsed,
+                source_age_s=None if elapsed is None else snapshot.reported_source_age_s+elapsed,
+                valid_for_s=max(0., snapshot.expires_at-now),
+                last_response_age_s=None if self._last_response_at is None else max(0., now-self._last_response_at),
+                last_request_duration_s=self._last_request_duration_s,
+                transport_error=self._transport_error,
+                consecutive_transport_failures=self._consecutive_transport_failures,
+            )
 
     def _run(self):
-        opener = build_opener(ProxyHandler({}))
-        while not self._stop.is_set():
-            nonce, started = uuid.uuid4().hex, time.monotonic()
-            try:
-                req = Request(self.url + "?" + urlencode({"request_id": nonce}),
-                              headers={"Cache-Control": "no-cache", "Accept": "application/json"})
-                with opener.open(req, timeout=self.request_timeout_s) as response:
+        url = urlsplit(self.url)
+        connection = HTTPConnection(url.hostname, url.port, timeout=self.request_timeout_s)
+        try:
+            while not self._stop.is_set():
+                nonce, started = uuid.uuid4().hex, time.monotonic()
+                try:
+                    connection.request("GET", url.path + "?" + urlencode({"request_id": nonce}),
+                                       headers={"Cache-Control": "no-cache", "Accept": "application/json"})
+                    response = connection.getresponse()
+                    if response.status != 200:
+                        with self._lock:
+                            self.decoder.invalidate(f"source_http_status:{response.status}")
+                        raise OSError(f"HTTP {response.status}")
                     raw = response.read(MAX_BYTES+1)
-                with self._lock:
-                    if not self._stop.is_set():
-                        self.decoder.decode(raw, nonce, started, time.monotonic())
-            except Exception as error:
-                with self._lock:
-                    self.decoder.invalidate(f"source_connection_error:{error}")
-            self._stop.wait(self.poll_interval_s)
+                    if len(raw) > MAX_BYTES:
+                        # An oversized body was not fully consumed; reconnect.
+                        connection.close()
+                    received = time.monotonic()
+                    with self._lock:
+                        if not self._stop.is_set():
+                            self._last_response_at = received
+                            self._last_request_duration_s = received-started
+                            self._transport_error = None
+                            self._consecutive_transport_failures = 0
+                            self.decoder.decode(raw, nonce, started, received)
+                except Exception as error:
+                    connection.close()
+                    with self._lock:
+                        self._last_request_duration_s = time.monotonic()-started
+                        self._transport_error = f"source_connection_error:{error}"
+                        self._consecutive_transport_failures += 1
+                        # A lost request does not invalidate an already checked
+                        # batch before its original expiry. No age is extended;
+                        # invalid payloads still revoke permission immediately.
+                # Poll at a fixed cadence, without adding the request duration
+                # to every healthy cycle. Failed requests retry after one tick.
+                elapsed = time.monotonic()-started
+                self._stop.wait(self.poll_interval_s if self._transport_error
+                                else max(0., self.poll_interval_s-elapsed))
+        finally:
+            connection.close()
 
     def close(self):
         self._stop.set()

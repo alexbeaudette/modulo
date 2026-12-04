@@ -128,6 +128,10 @@ def create_node_class():
             self.configuration_pub.publish(String(data=json.dumps({
                 'schema': 'agilex.pedestrian_configuration.v1', 'settings': self.settings,
                 'body': asdict(self.runtime.body), 'qualified_clear': False,
+                'source_transport': dict(persistent_http=True,
+                    max_age_s=self.source.decoder.max_age_s,
+                    poll_interval_s=self.source.poll_interval_s,
+                    request_timeout_s=self.source.request_timeout_s),
                 'path_clearance_m': policy.path_clearance_m,
                 'pedestrian_geometry': dict(shape='circle', radius_m=policy.person_radius_m),
                 'source_sha256': {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
@@ -286,6 +290,7 @@ def create_node_class():
                 self.observation_pub.publish(String(data=json.dumps(dict(
                     schema='agilex.pedestrian_observations.v1', source_session=snapshot.session_id,
                     sequence=snapshot.sequence, source_stamp_s=snapshot.source_stamp_s,
+                    source_reason=snapshot.reason, transport=self.source.diagnostics(now),
                     acquisition_age_s=None, qualified_clear=False, fresh=snapshot.fresh,
                     map_xy=snapshot.xy,
                     alignment_sha256=snapshot.alignment_sha256, cloud_stamp_s=(

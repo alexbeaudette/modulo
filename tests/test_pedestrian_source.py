@@ -4,6 +4,7 @@ import math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -139,8 +140,13 @@ def test_extent_rejects_invalid_settings(settings):
 
 
 def test_real_http_worker_maps_response_and_disconnect_cannot_restore_old_data(alignment):
+    peers = []
+
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
         def do_GET(self):
+            peers.append(self.client_address)
             nonce = parse_qs(urlsplit(self.path).query)["request_id"][0]
             body = payload(request_id=nonce, batch_age_s=0., source_age_s=0.)
             self.send_response(200)
@@ -162,6 +168,9 @@ def test_real_http_worker_maps_response_and_disconnect_cannot_restore_old_data(a
         while not source.snapshot().available and time.monotonic() < deadline:
             time.sleep(.005)
         assert source.snapshot().xy[0] == pytest.approx((8., 21.))
+        while len(peers) < 3 and time.monotonic() < deadline:
+            time.sleep(.005)
+        assert len(peers) >= 3 and len(set(peers)) == 1
         source.close()
         time.sleep(.03)
         assert not source.snapshot().available
@@ -171,3 +180,77 @@ def test_real_http_worker_maps_response_and_disconnect_cannot_restore_old_data(a
         server.shutdown()
         server.server_close()
         thread.join(1.)
+
+
+def run_worker(monkeypatch, alignment, outcomes, times):
+    """Drive transport failures deterministically without sockets or sleeps."""
+    import agilex_bringup.pedestrian_source as module
+
+    clock = [times[0]]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    source = HttpPedestrianSource("lab", alignment, "generated/current")
+    snapshots, diagnostics, connections = [], [], []
+
+    class Connection:
+        def __init__(self, host, port, timeout):
+            connections.append(self)
+            self.closed = 0
+
+        def request(self, method, path, headers):
+            self.nonce = parse_qs(urlsplit(path).query)["request_id"][0]
+
+        def getresponse(self):
+            value = outcomes[len(snapshots)]
+            if isinstance(value, Exception):
+                raise value
+            return SimpleNamespace(status=200, read=lambda size: value(self.nonce))
+
+        def close(self):
+            self.closed += 1
+
+    def tick(_):
+        snapshots.append(source.snapshot(clock[0]))
+        diagnostics.append(source.diagnostics(clock[0]))
+        if len(snapshots) == len(outcomes):
+            source._stop.set()
+        else:
+            clock[0] = times[len(snapshots)]
+
+    monkeypatch.setattr(module, "HTTPConnection", Connection)
+    monkeypatch.setattr(source._stop, "wait", tick)
+    source._run()
+    return snapshots, diagnostics, connections
+
+
+def test_transport_retry_retains_only_unexpired_batch_and_recovers(monkeypatch, alignment):
+    valid = lambda nonce: payload(request_id=nonce, batch_age_s=0., source_age_s=0.)
+    snapshots, diagnostics, connections = run_worker(monkeypatch, alignment,
+        [valid, TimeoutError("lost response"), valid, TimeoutError("offline"), valid],
+        [100., 100.1, 100.2, 100.51, 100.6])
+    assert [s.available for s in snapshots] == [True, True, True, False, False]
+    assert all(s.expires_at == 100.5 for s in snapshots)
+    assert diagnostics[1]['consecutive_transport_failures'] == 1
+    assert diagnostics[2]['consecutive_transport_failures'] == 0
+    assert diagnostics[2]['source_age_s'] == pytest.approx(.2)
+    assert diagnostics[3]['valid_for_s'] == 0.
+    assert len(connections) == 1  # one reusable connection manager, with reconnects
+    assert connections[0].closed == 3  # two failed sockets and final shutdown
+
+
+def test_invalid_payload_revokes_fresh_batch_during_retry(monkeypatch, alignment):
+    valid = lambda nonce: payload(request_id=nonce, batch_age_s=0., source_age_s=0.)
+    snapshots, _, _ = run_worker(monkeypatch, alignment,
+        [valid, lambda nonce: payload(request_id="wrong"), valid], [100., 100.1, 100.2])
+    assert [s.available for s in snapshots] == [True, False, False]
+
+
+def test_new_batch_after_transport_failure_gets_its_own_bounded_lifetime(monkeypatch, alignment):
+    first = lambda nonce: payload(request_id=nonce, batch_age_s=0., source_age_s=0.)
+    new = lambda nonce: payload(request_id=nonce, sequence=2, source_stamp_s=10.6,
+                                batch_age_s=.05, source_age_s=.1)
+    snapshots, diagnostics, _ = run_worker(monkeypatch, alignment,
+        [first, TimeoutError("offline"), new], [100., 100.51, 100.6])
+    assert [s.available for s in snapshots] == [True, False, True]
+    assert snapshots[-1].expires_at == pytest.approx(101.)
+    assert diagnostics[-1]['source_age_s'] == pytest.approx(.1)
+    assert diagnostics[-1]['transport_error'] is None

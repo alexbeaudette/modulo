@@ -45,10 +45,14 @@ class PathFollower:
         self.index = 0
         self.reset()
         braking = min(-self.config.min_acceleration, self.config.max_acceleration)
-        if points.ndim == 2 and points.shape[1] == 6 and np.any(
-                np.abs(points[:, 4]) > self.config.max_steering):
-            raise ValueError("reference steering exceeds configured limits")
-        self.segments = split_path(points, self.config.max_speed, braking)
+        reference = points.copy()
+        if points.ndim == 2 and points.shape[1] == 6:
+            # Planner float roundoff can put a full-lock angle just above the
+            # limit. Match the feedback tolerance, then bound presteer exactly.
+            if np.any(np.abs(points[:, 4]) > self.config.max_steering + 1e-6):
+                raise ValueError("reference steering exceeds configured limits")
+            reference[:, 4] = np.clip(points[:, 4], -self.config.max_steering, self.config.max_steering)
+        self.segments = split_path(reference, self.config.max_speed, braking)
         self.path = points.copy()
 
     def step(self, state, measured_steering, measured_acceleration=0.0, *,
