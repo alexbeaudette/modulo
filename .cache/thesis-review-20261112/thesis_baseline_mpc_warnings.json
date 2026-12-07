@@ -1,0 +1,140 @@
+[
+  {
+    "t": 0.4944946765899658,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 0.9130942821502686,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 1.3509557247161865,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 1.7774326801300049,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 2.2141571044921875,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 2.668097972869873,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 3.093499183654785,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 3.512601375579834,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 3.945451259613037,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 4.3759605884552,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 4.8029797077178955,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 5.229950904846191,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 5.65203595161438,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 6.073453903198242,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 6.49855899810791,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 6.937352418899536,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 7.352622985839844,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 7.777095794677734,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 8.20041275024414,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 8.632244110107422,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 9.05690884590149,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 9.480281591415405,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  },
+  {
+    "t": 9.903973579406738,
+    "name": "thesis_baseline_mpc.thesis_baseline_mpc",
+    "level": 30,
+    "message": "safe stop: TimeoutError: computed command/state exceeded command-age limit; command discarded"
+  }
+]

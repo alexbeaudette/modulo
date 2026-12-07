@@ -1,0 +1,28 @@
+[
+  {
+    "bag": "thesis_baseline_mpc",
+    "simulated_s": 10.0,
+    "final_speed_mps": -0.27865368244009825,
+    "max_command_mps": 0.30000001192092896,
+    "trailer_displacement_m": 2.8073584691572075,
+    "status": "tracking",
+    "pipeline_ms_median_p95_max": [
+      15.245603499920435,
+      19.480733750071977,
+      47.09831599984682
+    ]
+  },
+  {
+    "bag": "thesis_baseline_forward",
+    "simulated_s": 10.0,
+    "final_speed_mps": 0.26124182421135106,
+    "max_command_mps": 0.30000001192092896,
+    "trailer_displacement_m": 2.8320400416466036,
+    "status": "tracking",
+    "pipeline_ms_median_p95_max": [
+      15.450133000058486,
+      16.2162880498272,
+      17.010688000027585
+    ]
+  }
+]

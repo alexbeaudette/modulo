@@ -1,0 +1,373 @@
+{
+  "recordings": [
+    {
+      "bag": "thesis_baseline_forward",
+      "controller": "thesis_baseline_mpc",
+      "mode": [
+        "simulation"
+      ],
+      "direction": 1,
+      "gear_sequence": [
+        1
+      ],
+      "active_s": 11.872716665267944,
+      "diagnostics": 169,
+      "calculations": 48,
+      "timeout_count": 24,
+      "pipeline_ms_median_p95_max": [
+        240.89502999993329,
+        249.10025070005304,
+        252.72319100008644
+      ],
+      "tracking_pipeline_ms_median": 240.84553199986658,
+      "deadline_misses": 48,
+      "statuses": {
+        "waiting_reference": 121,
+        "tracking": 16,
+        "ready": 24,
+        "presteer": 8
+      },
+      "stop_reasons": {
+        "missing reference": 121,
+        "none": 24,
+        "TimeoutError: computed command/state exceeded command-age limit; command discarded": 24
+      },
+      "solver_statuses": {
+        "solved": 24
+      },
+      "safety_true_messages": {
+        "/safety/collision_stop/map": 0,
+        "/safety/collision_stop/lidar": 0
+      },
+      "command_abs_max_mps": 0.048208869993686676,
+      "command_nonzero_fraction": 0.32653061224489793,
+      "measured_abs_max_mps": 0.04425005979107035,
+      "trailer_distance_m": 0.14696847917449818,
+      "planned_trailer_length_m": 10.490454206352078,
+      "cross_track_rmse_m": 0.00023165901649693918,
+      "cross_track_abs_max_m": 0.0008936538028527049,
+      "heading_rmse_deg": 0.014060643229368452,
+      "endpoint_trailer_error_m": 8.83052711992777,
+      "last_status": "ready",
+      "gamma_abs_max_deg": 1.680220559407613
+    },
+    {
+      "bag": "thesis_baseline_mpc",
+      "controller": "thesis_baseline_mpc",
+      "mode": [
+        "simulation"
+      ],
+      "direction": -1,
+      "gear_sequence": [
+        -1
+      ],
+      "active_s": 17.950915098190308,
+      "diagnostics": 166,
+      "calculations": 84,
+      "timeout_count": 60,
+      "pipeline_ms_median_p95_max": [
+        208.0182379999087,
+        219.7426950999329,
+        232.9842510000617
+      ],
+      "tracking_pipeline_ms_median": 207.811199499929,
+      "deadline_misses": 84,
+      "statuses": {
+        "waiting_reference": 82,
+        "tracking": 17,
+        "ready": 60,
+        "presteer": 7
+      },
+      "stop_reasons": {
+        "missing reference": 82,
+        "none": 24,
+        "TimeoutError: computed command/state exceeded command-age limit; command discarded": 60
+      },
+      "solver_statuses": {
+        "solved": 24
+      },
+      "safety_true_messages": {
+        "/safety/collision_stop/map": 0,
+        "/safety/collision_stop/lidar": 0
+      },
+      "command_abs_max_mps": 0.04767009615898132,
+      "command_nonzero_fraction": 0.2,
+      "measured_abs_max_mps": 0.04225080598664361,
+      "trailer_distance_m": 0.12554200739466104,
+      "planned_trailer_length_m": 10.07097112842904,
+      "cross_track_rmse_m": 9.219387575469721e-05,
+      "cross_track_abs_max_m": 0.0001299364838104709,
+      "heading_rmse_deg": 0.09712449152764466,
+      "endpoint_trailer_error_m": 9.922984356737585,
+      "last_status": "tracking",
+      "gamma_abs_max_deg": 0.2294542821119075
+    },
+    {
+      "bag": "thesis_lqr_forward",
+      "controller": "thesis_lqr",
+      "mode": [
+        "simulation"
+      ],
+      "direction": 1,
+      "gear_sequence": [
+        1,
+        -1,
+        1
+      ],
+      "active_s": 50.162445068359375,
+      "diagnostics": 1543,
+      "calculations": 1003,
+      "timeout_count": 0,
+      "pipeline_ms_median_p95_max": [
+        3.107192000015857,
+        4.47786109982644,
+        5.7130920001782215
+      ],
+      "tracking_pipeline_ms_median": 3.1441209999911734,
+      "deadline_misses": 0,
+      "statuses": {
+        "waiting_reference": 540,
+        "tracking": 936,
+        "stopping_at_endpoint": 64,
+        "complete": 3
+      },
+      "stop_reasons": {
+        "missing reference": 540,
+        "none": 1003
+      },
+      "solver_statuses": {
+        "": 936
+      },
+      "safety_true_messages": {
+        "/safety/collision_stop/map": 0,
+        "/safety/collision_stop/lidar": 0
+      },
+      "command_abs_max_mps": 0.2999988794326782,
+      "command_nonzero_fraction": 0.9322709163346613,
+      "measured_abs_max_mps": 0.2999956522225831,
+      "trailer_distance_m": 11.828852072961496,
+      "planned_trailer_length_m": 11.952243485072316,
+      "cross_track_rmse_m": 0.012711690157534051,
+      "cross_track_abs_max_m": 0.024477016691205382,
+      "heading_rmse_deg": 0.426179966124923,
+      "endpoint_trailer_error_m": 0.022851562616658806,
+      "last_status": "stopping_at_endpoint",
+      "gamma_abs_max_deg": 63.00175369665683
+    },
+    {
+      "bag": "thesis_stagewise_forward",
+      "controller": "thesis_new_mpc",
+      "mode": [
+        "simulation"
+      ],
+      "direction": 1,
+      "gear_sequence": [
+        1
+      ],
+      "active_s": 40.71845364570618,
+      "diagnostics": 1195,
+      "calculations": 814,
+      "timeout_count": 0,
+      "pipeline_ms_median_p95_max": [
+        33.51031049999165,
+        37.572235199957035,
+        57.8613969998969
+      ],
+      "tracking_pipeline_ms_median": 33.553266000126314,
+      "deadline_misses": 2,
+      "statuses": {
+        "waiting_reference": 381,
+        "tracking": 799,
+        "stopping_at_endpoint": 15
+      },
+      "stop_reasons": {
+        "missing reference": 381,
+        "none": 814
+      },
+      "solver_statuses": {
+        "solved": 799
+      },
+      "safety_true_messages": {
+        "/safety/collision_stop/map": 0,
+        "/safety/collision_stop/lidar": 0
+      },
+      "command_abs_max_mps": 0.30000001192092896,
+      "command_nonzero_fraction": 0.9803680981595092,
+      "measured_abs_max_mps": 0.3000000119209287,
+      "trailer_distance_m": 10.806563847340602,
+      "planned_trailer_length_m": 10.82555390556519,
+      "cross_track_rmse_m": 0.0029386435602642186,
+      "cross_track_abs_max_m": 0.005039051957104723,
+      "heading_rmse_deg": 0.04014973892032693,
+      "endpoint_trailer_error_m": 0.023614794842033313,
+      "last_status": "stopping_at_endpoint",
+      "gamma_abs_max_deg": 41.01873179636284
+    },
+    {
+      "bag": "thesis_statewise_MPC",
+      "controller": "thesis_new_mpc",
+      "mode": [
+        "simulation"
+      ],
+      "direction": -1,
+      "gear_sequence": [
+        -1
+      ],
+      "active_s": 36.362812995910645,
+      "diagnostics": 777,
+      "calculations": 727,
+      "timeout_count": 0,
+      "pipeline_ms_median_p95_max": [
+        33.798887000102695,
+        39.02119790009237,
+        53.91487200017764
+      ],
+      "tracking_pipeline_ms_median": 33.88089100008074,
+      "deadline_misses": 1,
+      "statuses": {
+        "waiting_reference": 50,
+        "tracking": 687,
+        "stopping_at_endpoint": 26,
+        "complete": 14
+      },
+      "stop_reasons": {
+        "missing reference": 50,
+        "none": 727
+      },
+      "solver_statuses": {
+        "solved": 687
+      },
+      "safety_true_messages": {
+        "/safety/collision_stop/map": 0,
+        "/safety/collision_stop/lidar": 0
+      },
+      "command_abs_max_mps": 0.30000001192092896,
+      "command_nonzero_fraction": 0.9436813186813187,
+      "measured_abs_max_mps": 0.30000001192089354,
+      "trailer_distance_m": 10.15478686706373,
+      "planned_trailer_length_m": 10.18078627287088,
+      "cross_track_rmse_m": 0.0021417388978323556,
+      "cross_track_abs_max_m": 0.004024729338237195,
+      "heading_rmse_deg": 0.05606955052760888,
+      "endpoint_trailer_error_m": 0.02662889114821698,
+      "last_status": "complete",
+      "gamma_abs_max_deg": 8.544400165824932
+    },
+    {
+      "bag": "thesis_two_input_lqr",
+      "controller": "thesis_lqr",
+      "mode": [
+        "simulation"
+      ],
+      "direction": -1,
+      "gear_sequence": [
+        -1
+      ],
+      "active_s": 36.57287573814392,
+      "diagnostics": 810,
+      "calculations": 732,
+      "timeout_count": 0,
+      "pipeline_ms_median_p95_max": [
+        3.082003500026076,
+        4.10722739997027,
+        5.3386109998427855
+      ],
+      "tracking_pipeline_ms_median": 3.0972319998454623,
+      "deadline_misses": 0,
+      "statuses": {
+        "waiting_reference": 78,
+        "tracking": 691,
+        "stopping_at_endpoint": 24,
+        "complete": 17
+      },
+      "stop_reasons": {
+        "missing reference": 78,
+        "none": 732
+      },
+      "solver_statuses": {
+        "": 691
+      },
+      "safety_true_messages": {
+        "/safety/collision_stop/map": 0,
+        "/safety/collision_stop/lidar": 0
+      },
+      "command_abs_max_mps": 0.29999950528144836,
+      "command_nonzero_fraction": 0.9439890710382514,
+      "measured_abs_max_mps": 0.29999946663240856,
+      "trailer_distance_m": 10.136606273404382,
+      "planned_trailer_length_m": 10.159480271863924,
+      "cross_track_rmse_m": 0.004338675050243608,
+      "cross_track_abs_max_m": 0.007443432733976901,
+      "heading_rmse_deg": 0.10438682828406642,
+      "endpoint_trailer_error_m": 0.023097524969955777,
+      "last_status": "complete",
+      "gamma_abs_max_deg": 18.166455626063428
+    }
+  ],
+  "optimization": [
+    {
+      "bag": "thesis_baseline_mpc",
+      "samples": 24,
+      "before_ms_median_p95_max": [
+        322.505895499944,
+        326.4165789000572,
+        350.13702199989893
+      ],
+      "after_ms_median_p95_max": [
+        20.540811000046233,
+        21.747787099980087,
+        22.467120999863255
+      ],
+      "commands_and_qp_identical": true
+    },
+    {
+      "bag": "thesis_baseline_forward",
+      "samples": 24,
+      "before_ms_median_p95_max": [
+        223.9718209999637,
+        226.80955639999638,
+        227.36770899996372
+      ],
+      "after_ms_median_p95_max": [
+        17.302739499996278,
+        17.660034999948948,
+        20.042300999875806
+      ],
+      "commands_and_qp_identical": true
+    }
+  ],
+  "departure_check": [
+    {
+      "bag": "thesis_baseline_mpc",
+      "simulated_s": 10.0,
+      "final_speed_mps": -0.27865368244009825,
+      "max_command_mps": 0.30000001192092896,
+      "trailer_displacement_m": 2.8073584691572075,
+      "status": "tracking",
+      "pipeline_ms_median_p95_max": [
+        15.245603499920435,
+        19.480733750071977,
+        47.09831599984682
+      ]
+    },
+    {
+      "bag": "thesis_baseline_forward",
+      "simulated_s": 10.0,
+      "final_speed_mps": 0.26124182421135106,
+      "max_command_mps": 0.30000001192092896,
+      "trailer_displacement_m": 2.8320400416466036,
+      "status": "tracking",
+      "pipeline_ms_median_p95_max": [
+        15.450133000058486,
+        16.2162880498272,
+        17.010688000027585
+      ]
+    }
+  ],
+  "notes": [
+    "All six sessions record mode=simulation.",
+    "Forward LQR uses three planner segments with directions forward, reverse, forward. Tracking errors use the active published trailer path.",
+    "Projection errors reconstruct trailer pose from recorded rear-axle odometry and latest recorded hitch angle.",
+    "Optimized evaluations use recorded paths and sampled states with identical deterministic command histories before and after. This is not a new live ROS run."
+  ]
+}

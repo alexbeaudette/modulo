@@ -1,0 +1,32 @@
+[
+  {
+    "bag": "thesis_baseline_mpc",
+    "samples": 24,
+    "before_ms_median_p95_max": [
+      322.505895499944,
+      326.4165789000572,
+      350.13702199989893
+    ],
+    "after_ms_median_p95_max": [
+      20.540811000046233,
+      21.747787099980087,
+      22.467120999863255
+    ],
+    "commands_and_qp_identical": true
+  },
+  {
+    "bag": "thesis_baseline_forward",
+    "samples": 24,
+    "before_ms_median_p95_max": [
+      223.9718209999637,
+      226.80955639999638,
+      227.36770899996372
+    ],
+    "after_ms_median_p95_max": [
+      17.302739499996278,
+      17.660034999948948,
+      20.042300999875806
+    ],
+    "commands_and_qp_identical": true
+  }
+]

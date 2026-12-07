@@ -1,0 +1,272 @@
+{
+  "method": "global_raster_search_then_robust_planar_icp",
+  "physical_validation": "not_performed",
+  "all_heading_search_step_degrees": 3.0,
+  "refined_candidates": 100,
+  "source_height_band_m": [
+    0.3,
+    1.5
+  ],
+  "source_points": 3377,
+  "map_surface_points": 46439,
+  "source_xy_cells": 3183,
+  "xy_fraction_within_20cm": 0.7854225573358466,
+  "xy_inlier_rmse_m": 0.06373999489569392,
+  "point_plane_inlier_fraction": 0.5368670417530352,
+  "point_plane_inlier_rmse_m": 0.04128945908812268,
+  "point_plane_inlier_max_error_m": 0.07980901143372145,
+  "inlier_distance_limit_m": 0.2,
+  "inlier_plane_limit_m": 0.08,
+  "converged": true,
+  "fixed_map_ground_z_m": -0.32499999999999896,
+  "height_band_refits": [
+    {
+      "height_range_m": [
+        0.25,
+        0.7
+      ],
+      "points": 1139,
+      "x": 7.036548231393837,
+      "y": 8.41544117882118,
+      "yaw": 1.6573019584837865,
+      "inlier_fraction": 0.5250219490781387,
+      "inlier_rmse_m": 0.04096016329159165,
+      "shift_from_combined_m": 0.2649887198303175,
+      "converged": true
+    },
+    {
+      "height_range_m": [
+        0.7,
+        1.1
+      ],
+      "points": 1313,
+      "x": 7.02852974021635,
+      "y": 8.111462850307248,
+      "yaw": 1.645661969934701,
+      "inlier_fraction": 0.559025133282559,
+      "inlier_rmse_m": 0.04140924815604416,
+      "shift_from_combined_m": 0.0397071540481208,
+      "converged": true
+    },
+    {
+      "height_range_m": [
+        1.1,
+        1.5
+      ],
+      "points": 1184,
+      "x": 6.981587309516395,
+      "y": 8.131600673863916,
+      "yaw": 1.6351009872877849,
+      "inlier_fraction": 0.5447635135135135,
+      "inlier_rmse_m": 0.04024928684551985,
+      "shift_from_combined_m": 0.0457205050543215,
+      "converged": true
+    }
+  ],
+  "alternatives": [
+    {
+      "inlier_fraction": 0.5368670417530352,
+      "inlier_rmse_m": 0.04128945908812268,
+      "x": 7.023083715940949,
+      "y": 8.150794757230164,
+      "yaw": 1.6461012441920022
+    },
+    {
+      "inlier_fraction": 0.4512881255552265,
+      "inlier_rmse_m": 0.04155231488854943,
+      "x": 7.206904722320991,
+      "y": 3.7324192389054387,
+      "yaw": 1.6107138713680464
+    },
+    {
+      "inlier_fraction": 0.4308557891619781,
+      "inlier_rmse_m": 0.0414322900513861,
+      "x": 6.911035847120097,
+      "y": 4.333471915206461,
+      "yaw": 1.4543240477630461
+    },
+    {
+      "inlier_fraction": 0.4261178560852828,
+      "inlier_rmse_m": 0.0408799054226939,
+      "x": 6.990088459379974,
+      "y": 6.570579671908253,
+      "yaw": 1.6541714306677815
+    },
+    {
+      "inlier_fraction": 0.4246372519988155,
+      "inlier_rmse_m": 0.04218394583398668,
+      "x": 7.189600365365409,
+      "y": 5.488249896308763,
+      "yaw": 1.5984571792343272
+    },
+    {
+      "inlier_fraction": 0.42226828546046785,
+      "inlier_rmse_m": 0.04148647520586712,
+      "x": 6.451130834346095,
+      "y": 7.536635292384468,
+      "yaw": -1.56875174087057
+    },
+    {
+      "inlier_fraction": 0.4169381107491857,
+      "inlier_rmse_m": 0.04195579231548128,
+      "x": 7.369477283385446,
+      "y": 4.416501530625163,
+      "yaw": 1.5624900604769127
+    },
+    {
+      "inlier_fraction": 0.4086467278649689,
+      "inlier_rmse_m": 0.04270865501233998,
+      "x": 7.029938621762159,
+      "y": 6.214598188852603,
+      "yaw": 1.4743414110617066
+    },
+    {
+      "inlier_fraction": 0.4009475866153391,
+      "inlier_rmse_m": 0.04096659040333532,
+      "x": 7.252024317978126,
+      "y": 2.238252608044714,
+      "yaw": 1.6784578575747708
+    },
+    {
+      "inlier_fraction": 0.3973941368078176,
+      "inlier_rmse_m": 0.04276336276976332,
+      "x": 7.470882843845893,
+      "y": 1.290275277031937,
+      "yaw": 1.5594993544834368
+    },
+    {
+      "inlier_fraction": 0.39472904945217646,
+      "inlier_rmse_m": 0.042599552063485,
+      "x": 7.264582216130548,
+      "y": 5.208125391442022,
+      "yaw": 1.3170689088287784
+    },
+    {
+      "inlier_fraction": 0.3917678412792419,
+      "inlier_rmse_m": 0.041103859832487946,
+      "x": 7.468041848760126,
+      "y": 0.30305451625962004,
+      "yaw": 1.5642994952693476
+    },
+    {
+      "inlier_fraction": 0.38673378738525316,
+      "inlier_rmse_m": 0.041960741370157456,
+      "x": 7.629211700850177,
+      "y": 5.609193498547889,
+      "yaw": 1.2454097632215655
+    },
+    {
+      "inlier_fraction": 0.3778501628664495,
+      "inlier_rmse_m": 0.042361390243451626,
+      "x": 7.810852275396664,
+      "y": 1.9294567349074843,
+      "yaw": 1.7449306636983104
+    },
+    {
+      "inlier_fraction": 0.3654130885401244,
+      "inlier_rmse_m": 0.04195431583741998,
+      "x": 6.458996721219554,
+      "y": 4.38759356998261,
+      "yaw": 1.095054483822609
+    },
+    {
+      "inlier_fraction": 0.364524726088244,
+      "inlier_rmse_m": 0.042829547885866646,
+      "x": 6.856829334416309,
+      "y": 3.5185144066411125,
+      "yaw": 1.3141753351267322
+    },
+    {
+      "inlier_fraction": 0.361267397098016,
+      "inlier_rmse_m": 0.04207120608557724,
+      "x": 6.662878435155156,
+      "y": 5.669156908626872,
+      "yaw": 1.2033091367360014
+    },
+    {
+      "inlier_fraction": 0.35949067219425523,
+      "inlier_rmse_m": 0.04177295483272456,
+      "x": 6.863736036157599,
+      "y": 8.395348410458682,
+      "yaw": 1.4175492832144863
+    },
+    {
+      "inlier_fraction": 0.3482380811371039,
+      "inlier_rmse_m": 0.04254050836089805,
+      "x": 6.403622610193604,
+      "y": 6.339552094878583,
+      "yaw": 1.1538516924503277
+    }
+  ],
+  "limitations": [
+    "Recorded ground alignment and map floor height are assumed.",
+    "Inlier residuals exclude mismatched geometry and are not total position accuracy.",
+    "Height bands reuse one capture and are not an independent physical validation.",
+    "Candidate only; verify the cloud overlay and live person positions in the lab."
+  ],
+  "candidate_checks_passed": true,
+  "competing_fit_inlier_fraction_gap": 0.08557891619780872,
+  "max_height_band_position_shift_m": 0.2649887198303175,
+  "candidate_check_limits": {
+    "min_inlier_fraction": 0.45,
+    "min_alternative_gap": 0.04,
+    "max_band_shift_m": 0.5,
+    "required_height_bands": 3
+  },
+  "source_cloud_sha256": "05a80922e7228cdb74419fd2b33f88a6663fe2355f9df5b72d6caa3bac77833a",
+  "source_metadata_sha256": "08095ee942cdd87c8c82cbf78bce776925acc268675e5182911451ec0d15930e",
+  "map_name": "lab_T_map_oct_21",
+  "map_cloud_sha256": "180ce5442521a73a85b7b83ce202b62d5c7a834e9c6849e6dab6bc4bafeed3e3",
+  "matrix_map_from_ground_aligned_3": [
+    [
+      -0.07523376400359183,
+      -0.9971659243846293,
+      0.0,
+      7.023083715940949
+    ],
+    [
+      0.9971659243846293,
+      -0.07523376400359161,
+      0.0,
+      8.150794757230164
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      -0.32499999999999896
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "matrix_map_from_raw": [
+    [
+      0.7326051808110836,
+      -0.6801370164791825,
+      0.02651957510134464,
+      7.023083715940949
+    ],
+    [
+      -0.6805774112155182,
+      -0.7325505691140064,
+      0.013566540971401466,
+      8.150794757230164
+    ],
+    [
+      0.010199823132920066,
+      -0.027987541970343192,
+      -0.9995562320862768,
+      2.789200000000001
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "agilex.pedestrian_alignment.v1",
+  "target_frame": "map",
+  "map_name": "lab_T_map_oct_21",
+  "source_frame": "ground_aligned_3",
+  "x": 7.023083715940949,
+  "y": 8.150794757230164,
+  "yaw": 1.6461012441920022,
+  "rmse_m": 0.04128945908812268,
+  "max_error_m": 0.07980901143372145,
+  "method": "global_raster_search_then_robust_planar_icp",
+  "physical_validation": "not_performed",
+  "error_metric": "Point-to-plane residuals among accepted cloud correspondences only",
+  "source_cloud_sha256": "05a80922e7228cdb74419fd2b33f88a6663fe2355f9df5b72d6caa3bac77833a",
+  "map_cloud_sha256": "180ce5442521a73a85b7b83ce202b62d5c7a834e9c6849e6dab6bc4bafeed3e3"
+}
