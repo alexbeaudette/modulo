@@ -15,11 +15,13 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="agilex_stack",
-    maintainer_email="noreply@example.com",
+    maintainer='Alexandre Beaudette',
+    maintainer_email='a2beaude@uwaterloo.ca',
     description="Rear-hitch truck-trailer speed/steering LQR for AgileX.",
-    license="Apache-2.0",
+    license='Apache-2.0',
     entry_points={
         "console_scripts": ["truck_trailer_lqr = truck_trailer_lqr.node:main"]
     },
+    author='Alexandre Beaudette',
+    author_email='a2beaude@uwaterloo.ca',
 )

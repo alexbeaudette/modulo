@@ -5,7 +5,9 @@ setup(
     data_files=[("share/ament_index/resource_index/packages", ["resource/differential_drive"]),
                 ("share/differential_drive", ["package.xml"])],
     install_requires=["setuptools"], zip_safe=True,
-    maintainer="agilex_stack", maintainer_email="noreply@example.com",
-    description="Profile-based differential robot planning and control.", license="Apache-2.0",
+    maintainer='Alexandre Beaudette', maintainer_email='a2beaude@uwaterloo.ca',
+    description="Profile-based differential robot planning and control.", license='Apache-2.0',
     entry_points={"console_scripts": ['differential_state = differential_drive.state_node:main']},
+    author='Alexandre Beaudette',
+    author_email='a2beaude@uwaterloo.ca',
 )

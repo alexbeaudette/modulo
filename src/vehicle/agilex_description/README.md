@@ -22,6 +22,6 @@ lengthwise about the rear axle so its wheel arches sit on the stack's 0.65 m
 wheelbase (the stock Hunter 2.0 is 0.65 m). The trailer is built from primitives.
 
 The Hunter meshes (`meshes/hunter/*.dae`) come from Ben Schnapp's Autoware
-simulation (`electrans_robot_vehicle_description`), which copied them from a
+simulation vehicle-description package, which copied them from a
 `hunter_description` package. Their original license is not recorded; check it
 before redistributing the meshes outside the lab.

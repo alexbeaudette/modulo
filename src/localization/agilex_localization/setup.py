@@ -15,10 +15,10 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="agilex_stack",
-    maintainer_email="noreply@example.com",
+    maintainer='Alexandre Beaudette',
+    maintainer_email='a2beaude@uwaterloo.ca',
     description="Wheel/IMU dead reckoning corrected by point-to-plane ICP against a point-cloud map.",
-    license="Apache-2.0",
+    license='Apache-2.0',
     entry_points={
         "console_scripts": [
             "localization = agilex_localization.localization_node:main",
@@ -26,4 +26,6 @@ setup(
             "slam_bridge = agilex_localization.slam_node:main",
         ],
     },
+    author='Alexandre Beaudette',
+    author_email='a2beaude@uwaterloo.ca',
 )

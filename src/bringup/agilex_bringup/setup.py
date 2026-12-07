@@ -17,13 +17,15 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="agilex_stack",
-    maintainer_email="noreply@example.com",
+    maintainer='Alexandre Beaudette',
+    maintainer_email='a2beaude@uwaterloo.ca',
     description="Launch, transforms, RViz setup and the GUI session manager for the AgileX stack.",
-    license="Apache-2.0",
+    license='Apache-2.0',
     entry_points={
         "console_scripts": [
             "viz = agilex_bringup.viz_node:main",
         ],
     },
+    author='Alexandre Beaudette',
+    author_email='a2beaude@uwaterloo.ca',
 )

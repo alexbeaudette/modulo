@@ -4,7 +4,8 @@
   <name>agilex_rviz</name>
   <version>0.1.0</version>
   <description>The AgileX RViz panel: session controls, vehicle dashboard, layers and view tools for simulation and the robot.</description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

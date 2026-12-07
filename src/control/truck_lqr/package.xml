@@ -2,7 +2,8 @@
 <package format="3">
   <name>truck_lqr</name><version>0.1.0</version>
   <description>Two-input truck LQR and common reference execution.</description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer><license>Apache-2.0</license>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author><license>Apache-2.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>agilex_msgs</exec_depend>
   <exec_depend>truck_hybrid_astar</exec_depend><exec_depend>nav_msgs</exec_depend>

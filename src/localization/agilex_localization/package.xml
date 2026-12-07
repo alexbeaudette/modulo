@@ -9,7 +9,8 @@
     point-cloud map. Publishes /localization/kinematic_state and TF
     map -> base_link. Also map_cloud_publisher, which latches the map for RViz.
   </description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>

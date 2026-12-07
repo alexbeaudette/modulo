@@ -3,7 +3,8 @@
   <name>agilex_msgs</name>
   <version>0.1.0</version>
   <description>Local command, trajectory, vehicle-state and GUI-session interfaces for agilex_stack.</description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>

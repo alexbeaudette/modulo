@@ -9,7 +9,8 @@
     and trailer-state topics as the real robot, so the planner and controllers
     run unchanged.
   </description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>

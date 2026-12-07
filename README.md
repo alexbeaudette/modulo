@@ -155,3 +155,7 @@ ros2 launch agilex_bringup agilex.launch.py sim:=true \
 ## Contributing & feedback
 
 If you try this out, build a profile for your own robot, or want to add a new base or sensor adapter, feel free to open an issue or PR. I'd love to hear what works well, what feels clunky, or what would make this easier to get started with!
+
+Created October 2026. Package-specific licenses and third-party notices remain applicable.
+
+Built by [Alexandre Beaudette](https://github.com/alexbeaudette) · Licensed under [MIT](LICENSE)

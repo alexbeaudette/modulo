@@ -8,7 +8,8 @@
     steering, command timeout, CAN-mode supervision, joystick deadman) and a
     WT905 IMU serial driver. Pure Python: no CAN bridge, no can_msgs, no Qt.
   </description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
