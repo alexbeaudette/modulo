@@ -72,6 +72,49 @@ def test_control_component_starts_one_supervisor_and_guard_with_resolved_body(la
     assert nodes[1].parameters[-1]['pedestrian_safety_enabled'] is True
 
 
+@pytest.mark.parametrize('planner,forward,reverse,floor', [
+    ('truck_hybrid_astar', 'speed.max_speed_forward', 'speed.max_speed_reverse', 'speed.min_speed'),
+    ('v5_planner', 'maximum_forward_speed_mps', 'maximum_reverse_speed_mps', 'minimum_reference_speed_mps'),
+    ('cpp_v5_planner', 'maximum_forward_speed_mps', 'maximum_reverse_speed_mps', 'minimum_reference_speed_mps'),
+])
+def test_speed_limit_reaches_each_planner_and_its_speed_floor(launch_module, planner, forward, reverse, floor):
+    module, Node, directory = launch_module
+    parameter_file = directory / 'speed.param.yaml'
+    parameter_file.write_text('/**:\n  ros__parameters: {}\n')
+    nodes = [a for a in module._setup(configured_context(component='planning', planner=planner,
+        trailer='false' if planner == 'truck_hybrid_astar' else 'true',
+        max_speed_mps='0.05', planner_param_file=str(parameter_file))) if isinstance(a, Node)]
+    assert len(nodes) == 1
+    assert nodes[0].parameters[1][forward] == .05
+    assert nodes[0].parameters[1][reverse] == .05
+    assert nodes[0].parameters[1][floor] == .05
+
+
+@pytest.mark.parametrize('controller', [
+    'truck_mpc', 'truck_lqr', 'truck_trailer_mpc', 'truck_trailer_lqr',
+    'thesis_lqr', 'thesis_baseline_mpc', 'thesis_new_mpc',
+])
+def test_speed_limit_reaches_all_controller_selections(launch_module, controller):
+    module, Node, _ = launch_module
+    trailer = controller not in ('truck_mpc', 'truck_lqr')
+    nodes = [a for a in module._setup(configured_context(controller=controller,
+        trailer=str(trailer).lower(), planner='cpp_v5_planner' if trailer else 'truck_hybrid_astar',
+        pedestrian_config='disabled', max_speed_mps='0.05')) if isinstance(a, Node)]
+    assert len(nodes) == 1
+    assert nodes[0].parameters[-1]['max_speed_mps'] == .05
+    if controller == 'thesis_new_mpc':
+        assert nodes[0].parameters[-1]['stagewise_minimum_moving_speed_mps'] == .05
+
+
+@pytest.mark.parametrize('component,sim,key', [('sim', 'true', 'max_speed'), ('can', 'false', 'max_speed_mps')])
+def test_speed_limit_reaches_the_simulator_or_can_driver(launch_module, component, sim, key):
+    module, Node, _ = launch_module
+    nodes = [a for a in module._setup(configured_context(component=component, sim=sim,
+        max_speed_mps='0.2', can_interface='can1', receive_only='true')) if isinstance(a, Node)]
+    assert len(nodes) == 1
+    assert nodes[0].parameters[-1][key] == .2
+
+
 def test_planning_component_enables_guard_without_duplicate_supervisor(launch_module):
     module, Node, _ = launch_module
     nodes = [a for a in module._setup(configured_context(component='planning')) if isinstance(a, Node)]

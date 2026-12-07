@@ -57,12 +57,12 @@ class SimNode(Node):
         self.trailer_enabled = bool(params.trailer_enabled)
         rate_hz = float(self.get_parameter("integration_rate_hz").value)
         self.model = TruckTrailerModel(params, step_s=1.0 / rate_hz)
-        # Humble has no post-set callback; there the delay is applied when a change
+        # Humble has no post-set callback; there settings are applied when a change
         # is accepted, which is equivalent (it reads the new value from the request).
         self._apply_on_accept = not hasattr(self, "add_post_set_parameters_callback")
-        self.add_on_set_parameters_callback(self._validate_steering_delay)
+        self.add_on_set_parameters_callback(self._validate_settings)
         if not self._apply_on_accept:
-            self.add_post_set_parameters_callback(self._apply_steering_delay)
+            self.add_post_set_parameters_callback(self._apply_settings)
         x0, y0, yaw0 = (float(v) for v in self.get_parameter("initial_pose").value)
         self.model.reset(x0, y0, yaw0)
         self.map_frame = str(self.get_parameter("map_frame").value)
@@ -82,12 +82,18 @@ class SimNode(Node):
             f"steering delay {params.steer_delay_s:.3f} s"
         )
 
-    def _validate_steering_delay(self, parameters):
+    def _validate_settings(self, parameters):
         from math import isfinite
         from rcl_interfaces.msg import SetParametersResult
         from rclpy.parameter import Parameter
 
         for parameter in parameters:
+            if parameter.name == "max_speed" and (
+                parameter.type_ != Parameter.Type.DOUBLE
+                or not isfinite(parameter.value) or parameter.value <= 0
+            ):
+                return SetParametersResult(successful=False,
+                    reason="max_speed must be a finite, positive speed")
             if parameter.name == "steer_delay_s" and (
                 parameter.type_ != Parameter.Type.DOUBLE
                 or not isfinite(parameter.value) or parameter.value < 0
@@ -95,11 +101,14 @@ class SimNode(Node):
                 return SetParametersResult(successful=False,
                     reason="steer_delay_s must be a finite, nonnegative number of seconds")
         if self._apply_on_accept:
-            self._apply_steering_delay(parameters)
+            self._apply_settings(parameters)
         return SetParametersResult(successful=True)
 
-    def _apply_steering_delay(self, parameters):
+    def _apply_settings(self, parameters):
         for parameter in parameters:
+            if parameter.name == "max_speed":
+                self.model.params.max_speed = parameter.value
+                self.model._speed_target = max(-parameter.value, min(parameter.value, self.model._speed_target))
             if parameter.name == "steer_delay_s":
                 # Queue entries contain command arrival times; changing the delay
                 # preserves command order and applies to commands still pending.

@@ -8,7 +8,8 @@
     truck body and the trailer body (placed from the hitch angle). The V5
     planner's collision stop checks the rig's next second of travel against them.
   </description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>

@@ -3,7 +3,8 @@
   <name>truck_trailer_lqr</name>
   <version>0.1.0</version>
   <description>Independent rear-hitch truck-trailer speed/steering LQR.</description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>truck_lqr</exec_depend>

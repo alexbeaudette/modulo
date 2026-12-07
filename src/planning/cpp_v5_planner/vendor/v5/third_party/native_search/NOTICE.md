@@ -5,8 +5,8 @@ planner in `src/cpp_hybrid_astar_v2/cpp_autoware_planner`. Building the standalo
 package does not read or link that original directory.
 
 Original source hashes are recorded in `provenance.json`. Files retain their
-original notices, including Copyright 2026 Electrans, Copyright 2021 Tier IV,
-Inc., and the Reeds–Shepp implementation's Copyright 2016 Guan-Horng Liu.
+original copyright notices, including those for the native search and
+Reeds–Shepp implementations.
 Apache 2.0 license terms are included in `LICENSE_Apache_20`. The full BSD
 license for the Reeds–Shepp implementation remains at the top of
 `include/autoware/freespace_planning_algorithms/reeds_shepp.hpp` and

@@ -12,7 +12,7 @@ setup(
     ],
     install_requires=["numpy", "pyyaml", "scipy", "setuptools"],
     zip_safe=True,
-    maintainer="Electrans",
+    maintainer="Ben Schnapp",
     maintainer_email="ben.schnapp@cplaneai.com",
     description="Vendored ROS-independent truck-trailer planning core (V5 yard planner).",
     license="Apache-2.0",

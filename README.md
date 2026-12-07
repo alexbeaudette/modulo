@@ -97,7 +97,7 @@ Hybrid A* + Truck MPC**: checked slowdown, committed stop, retained mission,
 bounded obstacle detours and automatic recovery after a fresh clear-route dwell.
 Onboard obstacle-cloud points can enlarge person footprints. It requires a map-bound configuration and
 verified alignment; ordinary launches retain their existing behaviour. See
-[pedestrian runtime setup](docs/PEDESTRIAN_RUNTIME.md). Trailer/controller variants
+[pedestrian runtime setup](docs/pedestrian_operation.md). Trailer/controller variants
 are rejected when this option is selected. Linux/ROS and physical qualification
 remain separate from the offline checks.
 
@@ -288,6 +288,21 @@ hitch), the planned paths, the MPC prediction, a translucent goal preview,
 planner debug markers and, on the robot, the LiDAR. It works for the simulator
 and the robot, and the session behaves exactly as in the GUI: Start, Engage,
 Disengage and Stop, the feedback watchdog, recording and logs.
+
+Set **Max speed** in the Session card before Start or while observing/engaged.
+Press Enter or leave the field to apply a limit from **0.05 to 0.50 m/s**
+(default **0.30 m/s**). An engaged session pauses, waits for stationary feedback,
+updates the planner/controller and vehicle limits, then replans the saved goal
+from the current pose. The simulator keeps its pose and the sensors keep running.
+Lower configured reverse limits still apply. A failed update leaves motion
+stopped; its message explains the failure. The selection lasts until the app
+session manager exits. Rebuild after updating (`./scripts/build.sh sim`) and
+restart the app to load the new session messages.
+
+The map uses green reference paths and a **Prediction** layer for controller
+previews. A **Recording start** marker appears when the map has a saved base
+pose. Simulation hides the hardware-only LiDAR controls and chassis-mode badge;
+session messages wrap and can be selected and copied.
 
 With **Trailer parking (C++ V5)**, the Session card offers **Ignore current
 obstacle** directly below the planner/stop message after a collision stop, or
@@ -600,8 +615,12 @@ above. A folder alone is not discovered and launched automatically.
 |---|---|
 | `~/Alex` (working tree, 2026-10-07) | planner, planner_core, truck-trailer MPC, lidar_hitch_angle, maps, the calibrated canbridge's constants and encoding |
 | `~/agileX/agilex` | rslidar_sdk, rslidar_msg |
-| `~/Electrans_project` | sensor mounting (sensors_calibration.yaml), measured actuator delays |
+| Sensor-kit calibration | sensor mounting (sensors_calibration.yaml), measured actuator delays |
 | `~/Ben/rl_sim_to_real` | the Hunter meshes in agilex_description (originally from a `hunter_description` package) |
 | new | agilex_vehicle, agilex_localization, agilex_sim, truck_mpc, truck_lqr, truck_trailer_lqr, agilex_bringup, agilex_rviz, agilex_app, agilex_description |
 
 Changes made to copied code are marked `agilex_stack:` in comments.
+
+Created October 2026. Package-specific licenses and third-party notices remain applicable.
+
+Built by [Alexandre Beaudette](https://github.com/alexbeaudette) · Licensed under [MIT](LICENSE)

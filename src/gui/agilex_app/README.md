@@ -12,6 +12,22 @@ same commands, feedback watchdog, recording and logs, and closing the window
 stops the session. Run alone (`python3 -m agilex_app`), the window shows the
 vehicle and dashboard of a session started elsewhere.
 
+**Max speed** in **Session** accepts 0.05–0.50 m/s (default 0.30 m/s) before
+Start and while observing or engaged. Press Enter or leave the field to apply.
+While engaged, the manager pauses motion, waits for fresh stationary feedback,
+updates the simulator or CAN limits and restarts planning/control at the new
+limit, replaying the saved goal. The simulator retains its current pose and the
+observation processes remain running. Lower configured reverse limits remain
+in force. Failed updates leave motion stopped and show an error. The selection
+is reused for subsequent runs until this session manager exits. Rebuild with
+`./scripts/build.sh sim` and restart the app after pulling these changes.
+
+Reference paths are green; the **Prediction** layer shows any controller's
+predicted path. Maps with `recording_start` metadata or a `trajectory.csv`
+show the recorded base pose as **Recording start**. Simulation hides hardware
+LiDAR controls, the chassis-mode badge and the hardware stop note. Session
+messages wrap fully and support selecting/copying their text.
+
 **Clear map** in **Pose and goal** removes the displayed goal, paths and past
 pose/debug markers, and cancels an unfinished pose drag. The map, live LiDAR
 and current vehicle stay visible. Old periodically published overlays remain
@@ -69,7 +85,7 @@ session and click **Verify alignment…**. Confirming saves `physical_validation
 verified` and a dated operator confirmation with the map hash, preserving the
 transform and cloud provenance. It does not measure a new error bound or enable
 protection. Then use **Configure protection…** to save and enable protection.
-See [person markers and calibration](../../../docs/indoor_perception_integration.md#person-markers-and-map-calibration)
+See [person markers and calibration](../../../docs/sensor_node_integration.md#map-calibration-aligning-node-3-to-an-agilex-map)
 for measuring correspondences and generating the alignment file.
 
 For cloud alignment on the Jetson after a Git pull, the node 3 capture is
@@ -77,18 +93,18 @@ already included. Rebuild the app in its normal ROS 2 environment, then run
 `./scripts/align_pedestrians.sh --map EXACT_SELECTED_MAP` from the workspace
 root, using the Session card's map name. The command prints the new output
 folder; load its candidate JSON into the running app. See
-[the Jetson calculation workflow](../../../docs/indoor_perception_integration.md#calculate-against-the-jetsons-current-map-after-pulling-git).
+[the Jetson calculation workflow](../../../docs/sensor_node_integration.md#option-a-automatic-cloud-alignment-recommended).
 
 This first integration is display-only. It does not update map occupancy,
 publish vehicle commands, slow/stop the robot, or certify a clear crossing.
 The lab-side helper reads node 3 directly using its already installed ROS 1
 message definitions; AgileX adds no Autoware or ROS 1 dependencies. See
-[lab setup and status protocol](../../../docs/indoor_perception_integration.md#node-3-status-in-the-agilex-app)
+[lab setup and status protocol](../../../docs/sensor_node_integration.md#node-3-http-helper-agilex-connection)
 for installation, optional crossing bounds and tests.
 
 **Map stop** and **LiDAR stop** currently work with the Python V5 and C++ V5
 planners. With another planner, including Truck parking (Hybrid A*), the app
-disables these switches and explains that those collision stops are not
+hides these switches and explains that those collision stops are not
 implemented for the selection. These switches do not connect lab pedestrian
 detections to vehicle control.
 
@@ -147,7 +163,12 @@ cloud. Older maps keep their original display until regenerated under a new name
 | Module | Contents |
 |---|---|
 | `window.py` | Main window and entry point; the 30 Hz map and 10 Hz panel timers |
-| `panel.py` | The AgileX panel, ported from `agilex_rviz` |
+| `panel.py` | Assembles the panel and dispatches state refreshes |
+| `session_controls.py` | Session setup, maximum speed, simulation delay and lifecycle controls |
+| `mapping_controls.py`, `hitch_controls.py` | Sensor checks, recordings, map creation and hitch calibration |
+| `pedestrian_controls.py` | Lab presence, map alignment and pedestrian protection |
+| `vehicle_status.py`, `goal_controls.py`, `view_controls.py` | Telemetry, collision controls, pose/goal tools and map layers |
+| `widgets.py`, `panel_state.py` | Shared widgets, layouts, state labels and feedback tones |
 | `map_view.py` | Top-down map: lanelet areas and lines, map cloud raster, paths, markers, LiDAR, the vehicle model and goal preview, or the live LiDAR around the vehicle while recording; zoom, pan, pose and goal tools |
 | `model.py` | agilex_description's URDF as filled outlines: boxes and cylinders from their dimensions, meshes from their convex hull, placed with TF |
 | `ros.py` | One node in a background thread: subscriptions, TF, the session-command client, pose publishers |

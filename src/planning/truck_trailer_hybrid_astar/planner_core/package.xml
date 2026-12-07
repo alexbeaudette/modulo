@@ -9,7 +9,7 @@
     planner. Only the modules V5 imports are included; see VENDORED.md
     (provenance and local changes).
   </description>
-  <maintainer email="ben.schnapp@cplaneai.com">Electrans</maintainer>
+  <maintainer email="ben.schnapp@cplaneai.com">Ben Schnapp</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>

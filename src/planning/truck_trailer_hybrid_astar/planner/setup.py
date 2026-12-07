@@ -16,7 +16,7 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="Electrans",
+    maintainer="Ben Schnapp",
     maintainer_email="ben.schnapp@cplaneai.com",
     description="Truck/trailer reference planner for the truck-trailer MPC.",
     license="Apache-2.0",

@@ -185,6 +185,7 @@ class TruckTrailerMpcNode:
     def _declare_parameters(self) -> None:
         defaults = {
             "controller_config_path": "",
+            "max_speed_mps": 0.5,
             "control_period_s": 0.05,
             "input_timeout_s": 0.5,
             "reference_trajectory_topic": "/planning/planner/trajectory",
@@ -231,6 +232,13 @@ class TruckTrailerMpcNode:
         if not config_path:
             config_path = str(_installed_controller_config_path())
         config = load_controller_config(config_path)
+        from dataclasses import replace
+        from math import isfinite
+        speed = float(self._node.get_parameter("max_speed_mps").value)
+        if not isfinite(speed) or speed <= 0:
+            raise ValueError("max_speed_mps must be finite and positive")
+        config = replace(config, V1_min_mps=max(config.V1_min_mps, -speed),
+                         V1_max_mps=min(config.V1_max_mps, speed))
         self._controller = TruckTrailerMpcController(config)
 
     def _create_ros_interfaces(self) -> None:

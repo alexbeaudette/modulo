@@ -1,5 +1,6 @@
 """Shared simulation/experiment lifecycle, independent of the display."""
 from dataclasses import dataclass, replace
+import json
 from math import isfinite
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import threading
 import time
+
+from .speed_limits import DEFAULT_MAX_SPEED_MPS, validate_max_speed
 
 MODES = ("simulation", "robot")
 # id: (label, required trailer setting or None for either, simulation only)
@@ -107,8 +110,10 @@ class SessionConfig:
     imu_port: str = "/dev/ttyUSB_IMU"
     steer_delay_s: float = 0.09
     pedestrian_config: str = ""
+    max_speed_mps: float = DEFAULT_MAX_SPEED_MPS
 
     def __post_init__(self):
+        validate_max_speed(self.max_speed_mps)
         if not isfinite(self.steer_delay_s) or self.steer_delay_s < 0:
             raise ValueError("Steering delay must be finite and nonnegative")
         if self.mode not in MODES:
@@ -150,6 +155,7 @@ class SessionConfig:
         return [f"component:={component}", f"sim:={str(self.mode == 'simulation').lower()}",
                 f"trailer:={str(self.trailer).lower()}", f"planner:={self.planner}",
                 f"controller:={self.controller}", f"map:={self.map_name}",
+                f"max_speed_mps:={self.max_speed_mps}",
                 f"can_interface:={self.can_interface}", f"imu_port:={self.imu_port}",
                 f"pedestrian_config:={self.pedestrian_config or 'disabled'}",
                 "rviz:=false", f"receive_only:={str(not active_can).lower()}",
@@ -275,6 +281,17 @@ class Session:
         except Exception:
             self.stop()
             raise
+
+    def set_max_speed(self, speed):
+        """Change limits between motion runs, retaining the observation session."""
+        if not self.processes or self.motion or self.sensor_recording:
+            raise RuntimeError("Pause autonomous motion before updating max speed")
+        updated = self.config.updated(max_speed_mps=speed)
+        with (self.log_dir / "speed_limits.jsonl").open("a") as log:
+            log.write(json.dumps(dict(stamp_ns=time.time_ns(),
+                                      previous_max_speed_mps=self.config.max_speed_mps,
+                                      max_speed_mps=updated.max_speed_mps)) + "\n")
+        self.config = updated
 
     def record_sensors(self, config, name=""):
         """Start the sensors, CAN receive-only, and record them for a map, as ./launch_terminals.sh mapping does."""

@@ -3,7 +3,8 @@
   <name>cpp_v5_planner</name>
   <version>0.1.0</version>
   <description>Native C++ V5 trailer parking planner and ROS adapter for AgileX.</description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>

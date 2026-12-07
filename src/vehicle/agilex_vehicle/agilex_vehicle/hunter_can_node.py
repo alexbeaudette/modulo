@@ -6,8 +6,7 @@
   CAN 0x211 -> /vehicle/status/control_mode
   /vehicle/engage               (std_srvs/Trigger)                -> re-request CAN control
 
-Same calibration and command encoding as the calibrated canbridge from the
-Electrans stacks (see hunter_protocol.py). The differences are safety
+Same calibration and command encoding as the upstream calibrated canbridge (see hunter_protocol.py). The differences are safety
 features and talking to the kernel CAN interface directly:
 
 - a command older than ``cmd_timeout_s`` becomes a stop;

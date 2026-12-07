@@ -13,6 +13,7 @@ WARN = "#f5a524"
 BAD = "#f04f5f"
 TRAILER = "#f28c28"
 PREDICTION = "#ec5cd6"
+REFERENCE = "#1abf33"
 
 
 def color(name, alpha=255):

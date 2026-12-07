@@ -142,7 +142,7 @@ def test_model_outlines_match_the_stack_geometry_and_steer(urdf):
     assert chassis[:, 0].min() == pytest.approx(-0.16, abs=0.02) and chassis[:, 0].max() == pytest.approx(0.81, abs=0.02)
     assert outlines["front_left_wheel"][:, 0].mean() == pytest.approx(0.65, abs=0.01)  # the stack's wheelbase
     deck = outlines["trailer"]
-    assert deck[:, 0].min() == pytest.approx(-0.28 - 2.75 - 0.51) and deck[:, 0].max() == pytest.approx(-0.28 + 0.395)
+    assert deck[:, 0].min() == pytest.approx(-0.28 - 2.82 - 0.46) and deck[:, 0].max() == pytest.approx(-0.28 + 0.395)
     steered = {link: outline for link, outline, _ in
                model.outlines(kinematics(urdf, {"front_left_steer": 0.4, "hitch": 0.3}))}
     wheel = steered["front_left_wheel"]
@@ -943,6 +943,72 @@ def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
     panel.refresh()
     assert not panel.sim_delay_row.isVisible()
     panel.close()
+
+
+@pytest.mark.parametrize('mode', ['simulation', 'robot'])
+def test_app_max_speed_is_editable_before_and_during_a_session(app, mode):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    status = SessionStatus(mode=mode, state=SessionStatus.IDLE, map='lab',
+        planner='cpp_v5_planner', controller='thesis_new_mpc', trailer=True,
+        maps=['lab'], planners=['cpp_v5_planner'], planner_labels=['Trailer parking'],
+        controllers=['thesis_new_mpc'], controller_labels=['Stagewise MPC'], max_speed_mps=.2)
+    bridge.status.set(status)
+    panel.refresh()
+    assert panel.max_speed_row.isVisible() and panel.max_speed.isEnabled()
+    assert panel.max_speed.value() == .2
+    panel.max_speed.setValue(.15)
+    panel.max_speed.editingFinished.emit()
+    assert bridge.sent[-1] == ('SET_MAX_SPEED', {'max_speed_mps': .15})
+    assert panel._setup_fields()['max_speed_mps'] == .15
+    status.state, status.max_speed_mps = SessionStatus.ENGAGED, .15
+    panel.refresh()
+    assert not panel.setup.isEnabled() and panel.max_speed.isEnabled()
+    status.state = SessionStatus.STOPPING
+    panel.refresh()
+    assert not panel.max_speed.isEnabled()
+    panel.close()
+
+
+def test_simulation_hides_hardware_controls_and_keeps_the_full_status_message(app):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    bridge = FakeBridge()
+    bridge.control_mode.set(1)
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    message = 'Stopped: ' + 'long feedback details that can be selected and copied. ' * 12
+    status = SessionStatus(mode='simulation', planner='cpp_v5_planner', message=message)
+    bridge.status.set(status)
+    panel.refresh()
+    assert panel.message.text() == message and panel.message.wordWrap()
+    assert panel.message.textInteractionFlags() & QtCore.Qt.TextSelectableByMouse
+    assert panel.hardware_note.isHidden() and panel.mode.isHidden()
+    assert panel.layer_buttons['LiDAR'].isHidden() and panel.collision_rows['lidar'].isHidden()
+    assert not panel.collision_rows['map'].isHidden()
+    status.mode = 'robot'
+    panel.refresh()
+    assert not panel.hardware_note.isHidden() and not panel.mode.isHidden()
+    assert not panel.layer_buttons['LiDAR'].isHidden() and not panel.collision_rows['lidar'].isHidden()
+    panel.close()
+
+
+def test_recording_start_uses_saved_base_pose_and_falls_back_to_existing_csv(tmp_path):
+    from agilex_app.map_view import load_recording_start
+
+    assert load_recording_start(tmp_path) is None
+    (tmp_path / 'trajectory.csv').write_text('x,y,T00,T10\n1,2,0,1\n')
+    assert load_recording_start(tmp_path) == pytest.approx((1., 2., math.pi / 2))
+    metadata = tmp_path / 'map_metadata.yaml'
+    metadata.write_text('recording_start: {frame: map, x: 3, y: 4, yaw: 0.2}\n')
+    assert load_recording_start(tmp_path) == (3., 4., .2)
+    metadata.write_text('recording_start: {frame: odom, x: 9, y: 9, yaw: 0.0}\n')
+    assert load_recording_start(tmp_path) == pytest.approx((1., 2., math.pi / 2))
 
 
 def test_live_pedestrian_controls_automatically_resume_with_legacy_release_support(app):

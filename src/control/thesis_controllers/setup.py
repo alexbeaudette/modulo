@@ -14,10 +14,12 @@ setup(
     package_data={"thesis_controllers": ["core/ORIGIN.json"]},
     install_requires=["setuptools", "numpy", "scipy", "osqp", "quadprog>=0.1.13,<0.2"],
     zip_safe=True,
-    maintainer="agilex_stack",
-    maintainer_email="noreply@example.com",
+    author='Alexandre Beaudette',
+    author_email='a2beaude@uwaterloo.ca',
+    maintainer='Alexandre Beaudette',
+    maintainer_email='a2beaude@uwaterloo.ca',
     description="Standalone thesis LQR and MPC implementations with AgileX integration.",
-    license="Apache-2.0",
+    license='Apache-2.0',
     entry_points={
         "console_scripts": [
             "thesis_lqr = thesis_controllers.node:lqr_main",

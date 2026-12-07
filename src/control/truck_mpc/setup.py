@@ -15,10 +15,12 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="agilex_stack",
-    maintainer_email="noreply@example.com",
+    author='Alexandre Beaudette',
+    author_email='a2beaude@uwaterloo.ca',
+    maintainer='Alexandre Beaudette',
+    maintainer_email='a2beaude@uwaterloo.ca',
     description="Truck rear-axle MPC with a ROS 2 signed-velocity adapter.",
-    license="Apache-2.0",
+    license='Apache-2.0',
     entry_points={
         "console_scripts": [
             "truck_mpc = truck_mpc.node:main",

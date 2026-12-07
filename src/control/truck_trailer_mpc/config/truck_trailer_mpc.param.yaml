@@ -8,8 +8,8 @@
     # point-for-point synchronized with it and supplies the trailer rear-axle
     # pose/yaw that the truck-trailer MPC tracks.
     #
-    # In this stack both come straight from the `planner` package. Upstream in
-    # Electrans_project they came from four_state_reference_selector
+    # In this stack both come straight from the `planner` package. Upstream they
+    # came from four_state_reference_selector
     # (agilex_truck_trailer_bridge), which normalized several trailer-aware
     # planners into one latched, stamp-matched pair, and the topics were named
     # /control/four_state_lateral_mpc/reference_*. Neither that selector nor the

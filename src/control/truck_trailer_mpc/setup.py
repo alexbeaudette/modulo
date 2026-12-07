@@ -22,10 +22,12 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="TODO",
-    maintainer_email="TODO@example.com",
+    author='Alexandre Beaudette',
+    author_email='a2beaude@uwaterloo.ca',
+    maintainer='Alexandre Beaudette',
+    maintainer_email='a2beaude@uwaterloo.ca',
     description="ROS 2 adapter for the Python truck-trailer MPC controller.",
-    license="Apache-2.0",
+    license='Apache-2.0',
     entry_points={
         "console_scripts": [
             "truck_trailer_mpc = truck_trailer_mpc.node:main",

@@ -2,7 +2,8 @@
 <package format="3">
   <name>agilex_safety</name><version>0.1.0</version>
   <description>Controller independent pedestrian command and planner guards.</description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>std_msgs</exec_depend>

@@ -9,7 +9,8 @@
     map_server .yaml/.pgm or nav_msgs/OccupancyGrid map and publishes a signed-speed
     rear-axle trajectory one gear segment at a time. No Autoware dependencies.
   </description>
-  <maintainer email="noreply@example.com">agilex_stack</maintainer>
+  <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
+  <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

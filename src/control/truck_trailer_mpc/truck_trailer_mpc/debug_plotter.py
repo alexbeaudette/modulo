@@ -339,7 +339,7 @@ class TruckTrailerMpcDebugPlotter:
         from std_msgs.msg import Float64MultiArray
 
         self.node = Node("truck_trailer_mpc_debug_plotter")
-        self.node.declare_parameter("output_root", "electrans_debug_runs")
+        self.node.declare_parameter("output_root", "agilex_debug_runs")
         self.node.declare_parameter("sample_period_s", 0.05)
         # Defaults follow THIS stack's wiring: the `planner` package publishes the
         # reference pair and the MPC publishes straight to the vehicle interface.

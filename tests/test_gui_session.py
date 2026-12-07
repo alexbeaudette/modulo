@@ -141,6 +141,19 @@ def test_choices_follow_the_mode_and_trailer():
     assert controller_options(False) == ["truck_mpc", "truck_lqr"]
 
 
+@pytest.mark.parametrize("speed", [0., -.1, .01, .51, float("nan"), float("inf")])
+def test_max_speed_rejects_values_outside_the_hunter_envelope(speed):
+    with pytest.raises(ValueError, match="Max speed"):
+        SessionConfig(max_speed_mps=speed)
+
+
+def test_speed_limit_follows_configuration_changes_and_component_launches():
+    config = SessionConfig(max_speed_mps=.2).updated(trailer=False)
+    assert config.max_speed_mps == .2
+    for component in ("planning", "control", "can", "sim"):
+        assert "max_speed_mps:=0.2" in config.arguments(component)
+
+
 @pytest.mark.parametrize("trailer,controller", [(False, "truck_lqr"), (True, "truck_trailer_lqr"),
                                                (True, "thesis_lqr"), (True, "thesis_baseline_mpc"),
                                                (True, "thesis_new_mpc")])
@@ -223,6 +236,113 @@ def command(node, name, **fields):
 def feedback(node, *names):
     for name in names:
         node.seen[name] = time.monotonic()
+
+
+def test_max_speed_can_be_set_before_start_and_is_reported(manager):
+    node, _ = manager
+    assert command(node, "SET_MAX_SPEED", max_speed_mps=.2).accepted
+    assert node.config.max_speed_mps == .2 and not node.session.processes
+    statuses = []
+    node.status_pub = SimpleNamespace(publish=statuses.append)
+    node.publish_status(force=True)
+    assert statuses[-1].max_speed_mps == .2
+    assert command(node, "CONFIGURE", trailer=True, map="lab").accepted
+    assert node.config.max_speed_mps == .2  # clients without a speed control retain the selection
+    assert not command(node, "SET_MAX_SPEED", max_speed_mps=.6).accepted
+    assert node.config.max_speed_mps == .2
+
+
+@pytest.mark.parametrize("mode", ["simulation", "robot"])
+def test_live_speed_pauses_motion_keeps_observation_and_replans_saved_goal(manager, monkeypatch, mode):
+    from geometry_msgs.msg import PoseStamped
+
+    node, _ = manager
+    node.config = SessionConfig(mode=mode)
+    node.session.config, node.session.log_dir = node.config, node.root
+    for component in node.config.observation_components:
+        node.session._launch(component)
+    monkeypatch.setattr(node, "_wait_for_can_feedback", lambda: None)
+    feedback(node, *node.required_feedback(node.config))
+    assert command(node, "ENGAGE").accepted
+    observation = node.session.processes["sim" if mode == "simulation" else "localization"]
+    goal = PoseStamped()
+    goal.header.frame_id, goal.pose.position.x, goal.pose.orientation.w = "map", 3., 1.
+    node._goal(goal)
+    order = []
+
+    def stopped():
+        assert not node.session.motion
+        assert "planning" not in node.session.processes and "control" not in node.session.processes
+        order.append("stopped")
+
+    monkeypatch.setattr(node, "_wait_for_standstill", stopped)
+    node._sim_parameters = SimpleNamespace(service_is_ready=lambda: True)
+    monkeypatch.setattr(node, "_set_sim_speed", lambda speed: order.append(speed))
+    assert command(node, "SET_MAX_SPEED", max_speed_mps=.15).accepted
+    assert order == (["stopped", .15] if mode == "simulation" else ["stopped"])
+    assert node.config.max_speed_mps == node.session.config.max_speed_mps == .15
+    assert node.session.motion and node._goal_pending and node._saved_goal == goal
+    assert node.session.processes["sim" if mode == "simulation" else "localization"] is observation
+    assert '"max_speed_mps": 0.15' in (node.session.log_dir / "speed_limits.jsonl").read_text()
+    # Leaving an unchanged field must not stop and restart the vehicle.
+    node.session.events.clear()
+    assert command(node, "SET_MAX_SPEED", max_speed_mps=.15).accepted
+    assert not node.session.events
+
+
+def test_rejected_live_speed_leaves_motion_stopped_and_old_configuration(manager, monkeypatch):
+    node, _ = manager
+    command(node, "START")
+    feedback(node, "Pose", "Steering", "Hitch angle")
+    command(node, "ENGAGE")
+    monkeypatch.setattr(node, "_wait_for_standstill", lambda: None)
+    node._sim_parameters = SimpleNamespace(service_is_ready=lambda: True)
+
+    def rejected(speed):
+        raise RuntimeError("simulator rejected speed")
+
+    monkeypatch.setattr(node, "_set_sim_speed", rejected)
+    command(node, "SET_MAX_SPEED", max_speed_mps=.2)
+    assert not node.session.motion and node.session.processes
+    assert node.config.max_speed_mps == node.session.config.max_speed_mps == .3
+    assert "simulator rejected speed" in node.message
+
+
+def test_speed_update_requires_new_stationary_odometry(manager, monkeypatch):
+    import agilex_bringup.session_node as node_module
+    from nav_msgs.msg import Odometry
+
+    node, stops = manager
+    now = [10.]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    node._motion_feedback = (9.9, 0., 0.)
+    samples = []
+
+    def sample(period):
+        now[0] += period
+        samples.append(now[0])
+        msg = Odometry()
+        msg.header.frame_id = "map"
+        msg.pose.pose.orientation.w = 1.
+        msg.twist.twist.angular.z = .1 if len(samples) == 1 else 0.
+        node._odometry(msg)
+
+    monkeypatch.setattr(node_module.time, "sleep", sample)
+    node._wait_for_standstill()
+    assert len(samples) == 2 and stops
+    assert all(msg.longitudinal.velocity == 0. for msg in stops)
+
+
+def test_speed_update_timeout_leaves_motion_stopped(manager, monkeypatch):
+    import agilex_bringup.session_node as node_module
+
+    node, stops = manager
+    now = [10.]
+    monkeypatch.setattr(node_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(node_module.time, "sleep", lambda _: now.__setitem__(0, now[0] + 1.))
+    with pytest.raises(RuntimeError, match="stationary odometry"):
+        node._wait_for_standstill()
+    assert stops and not node.session.motion
 
 
 def test_lidar_timing_records_interruption_and_keeps_watchdog_freshness(manager, monkeypatch):

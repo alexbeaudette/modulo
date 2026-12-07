@@ -86,6 +86,7 @@ class SessionManager(Node):
         self._goal_pending = False
         self._last_replayed_goal = None
         self._sim_delay_pending = False
+        self._motion_feedback = None
         self._feedback_pause_since = None
         self._pedestrian_at = -math.inf
         self._pedestrian_healthy = False
@@ -159,6 +160,10 @@ class SessionManager(Node):
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         values = (p.x, p.y, q.z, q.w, msg.twist.twist.linear.x)
         self._seen("Pose", msg.header.frame_id == "map" and all(map(math.isfinite, values)))
+        yaw_rate = msg.twist.twist.angular.z
+        self._motion_feedback = ((time.monotonic(), values[-1], yaw_rate)
+                                 if msg.header.frame_id == "map" and all(map(math.isfinite, (*values, yaw_rate)))
+                                 else None)
 
     def _observing(self):
         return bool(self.session.processes) and not self.session.sensor_recording and not self.busy
@@ -210,6 +215,34 @@ class SessionManager(Node):
                 raise RuntimeError("Engage failed: waiting for fresh feedback (" + ", ".join(missing) + ")")
             self.message = "Engaging: waiting for fresh feedback (" + ", ".join(missing) + ")"
             time.sleep(0.05)
+
+    def _wait_for_standstill(self):
+        started = time.monotonic()
+        while True:
+            self.stop_command()
+            now = time.monotonic()
+            feedback = self._motion_feedback
+            if (feedback is not None and feedback[0] >= started and 0 <= now - feedback[0] < STALE_AFTER_S
+                    and abs(feedback[1]) <= .02 and abs(feedback[2]) <= .05):
+                return
+            if now - started >= 10.:
+                raise RuntimeError("Max speed update stopped: waiting for fresh stationary odometry. Engage again when ready.")
+            self.message = "Updating max speed: waiting for the vehicle to stop…"
+            time.sleep(.05)
+
+    def _set_sim_speed(self, speed):
+        from rcl_interfaces.srv import SetParametersAtomically
+        from rclpy.parameter import Parameter
+        request = SetParametersAtomically.Request(parameters=[
+            Parameter("max_speed", value=float(speed)).to_parameter_msg()])
+        future = self._sim_parameters.call_async(request)
+        finished = threading.Event()
+        future.add_done_callback(lambda _: finished.set())
+        if not finished.wait(5.):
+            raise RuntimeError("Max speed update timed out; motion remains stopped")
+        result = future.result().result
+        if not result.successful:
+            raise RuntimeError("Max speed update rejected: " + result.reason)
 
     def _resume_goal(self):
         if not (self._goal_pending and self._saved_goal is not None
@@ -304,7 +337,7 @@ class SessionManager(Node):
             self.config = self.config.updated(
                 mode=request.mode, trailer=request.trailer, map_name=request.map, planner=request.planner,
                 controller=request.controller, can_interface=request.can_interface, imu_port=request.imu_port,
-                steer_delay_s=request.steer_delay_s)
+                steer_delay_s=request.steer_delay_s, max_speed_mps=request.max_speed_mps or None)
             self._refresh_files()
             self.message = "Ready to start." if self.config.map_name in self.maps else \
                 f"Map {self.config.map_name} not found under maps/."
@@ -354,9 +387,40 @@ class SessionManager(Node):
 
             self._sim_parameters.call_async(parameters).add_done_callback(done)
             return "Updating simulation steering delay…"
+        if request.command == C.SET_MAX_SPEED:
+            updated = self.config.updated(max_speed_mps=request.max_speed_mps)
+            if self._sim_delay_pending or active and self.session.sensor_recording:
+                raise RuntimeError("Finish the current recording or settings update first")
+            if updated.max_speed_mps == self.config.max_speed_mps:
+                return f"Max speed: {updated.max_speed_mps:.2f} m/s"
+            if not active:
+                self.config = updated
+                self.message = f"Max speed: {updated.max_speed_mps:.2f} m/s"
+                return self.message
+            if self.session.config.mode == "simulation" and not self._sim_parameters.service_is_ready():
+                raise RuntimeError("Simulator is not ready to change max speed")
+            resume = self.session.motion
+
+            def update_speed():
+                if resume:
+                    self.session.stop_motion()
+                    self._wait_for_standstill()
+                if self.session.config.mode == "simulation":
+                    self._set_sim_speed(updated.max_speed_mps)
+                self.session.set_max_speed(updated.max_speed_mps)
+                self.config = self.session.config
+                if resume:
+                    if not self.ready():
+                        raise RuntimeError("Max speed updated; waiting for feedback. Engage again when ready.")
+                    self._engage()
+
+            return self._work(update_speed, f"Max speed: {updated.max_speed_mps:.2f} m/s."
+                              + (" Replanning saved goal…" if resume and self._saved_goal is not None else ""),
+                              stopping=resume)
         if request.command == C.START:
             self._check_idle()
             self.seen.clear()
+            self._motion_feedback = None
             self.check = None
             config = self.config
             return self._work(lambda: self._wait_for_others() or self.session.start(config),
@@ -594,6 +658,7 @@ class SessionManager(Node):
         msg.planner, msg.controller = config.planner, config.controller
         msg.can_interface, msg.imu_port = config.can_interface, config.imu_port
         msg.steer_delay_s = config.steer_delay_s
+        msg.max_speed_mps = config.max_speed_mps
         msg.pedestrian_config = config.pedestrian_config
         msg.maps = self.maps
         msg.planners = planner_options(config.mode, config.trailer)

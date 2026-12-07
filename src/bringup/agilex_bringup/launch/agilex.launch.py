@@ -19,6 +19,7 @@ Arguments (all optional):
     joy           false | true      start joy_node for the vehicle node's joystick deadman
     can_interface can1              (real robot only)
     imu_port      /dev/ttyUSB_IMU      (real robot only)
+    max_speed_mps 0.05 to 0.50       autonomous limit; empty keeps package defaults
     planner_param_file              override the planner's parameter file
     use_sim_time  false | true      replaying a bag with `ros2 bag play --clock`
     component     all | tf | can | imu | lidar | localization | planning | control |
@@ -47,7 +48,7 @@ from launch_ros.actions import Node, SetParameter
 PLANNERS = ("truck_hybrid_astar", "v5_planner", "cpp_v5_planner", "planner", "straight_line_planner")
 
 # Sensor mounting relative to base_link (truck rear-axle centre on the ground),
-# Translation from the Electrans sensor-kit calibration. LiDAR yaw is a
+# Translation from the sensor-kit calibration. LiDAR yaw is a
 # December 2 observation trial: four labelled +/-30 and +/-45 degree captures
 # imply -1.41 to -1.69 degrees. Validate both sides and the box before driving.
 STATIC_TRANSFORMS = {
@@ -210,6 +211,11 @@ def _setup(context) -> list:
     if component not in COMPONENTS:
         raise RuntimeError(f"unknown component {component}; choose {', '.join(COMPONENTS)}")
     sim, trailer = flag("sim"), flag("trailer")
+    speed_text = LaunchConfiguration("max_speed_mps", default="").perform(context)
+    max_speed = None
+    if speed_text:
+        from agilex_bringup.speed_limits import validate_max_speed
+        max_speed = validate_max_speed(float(speed_text))
     selected = lambda name: component in ("all", name)
     actions = []
     map_dir = None
@@ -255,10 +261,15 @@ def _setup(context) -> list:
         params = arg("planner_param_file") or (
             str(map_specific) if map_specific.is_file() else _share(package, "config", f"{planner}.param.yaml")
         )
+        speed_parameters = {}
+        if max_speed is not None:
+            from agilex_bringup.speed_limits import planner_speed_parameters
+            speed_parameters = planner_speed_parameters(planner, max_speed, params)
         actions.append(Node(package=package,
                             executable="truck_hybrid_astar_node" if planner == "truck_hybrid_astar" else planner,
                             name="planner", output="screen",
-                            parameters=[params, {"map_file" if planner == "truck_hybrid_astar" else "lanelet2_map_path": str(osm)},
+                            parameters=[params, {"map_file" if planner == "truck_hybrid_astar" else "lanelet2_map_path": str(osm),
+                                                **speed_parameters},
                                         *([{"pedestrian_safety_enabled": True}] if pedestrian_enabled else [])]))
     if selected("control"):
         controller = arg("controller")
@@ -268,6 +279,9 @@ def _setup(context) -> list:
             controller = expected[0]
         if controller not in expected:
             raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {' or '.join(expected)}")
+        speed_parameters = {"max_speed_mps": max_speed} if max_speed is not None else {}
+        if controller == "thesis_new_mpc" and max_speed is not None:
+            speed_parameters["stagewise_minimum_moving_speed_mps"] = min(.1, max_speed)
         if pedestrian_enabled:
             package = planner if planner in ('truck_hybrid_astar', 'cpp_v5_planner') else 'planner'
             planner_params = arg('planner_param_file') or str(map_dir / f'{planner}.param.yaml')
@@ -287,14 +301,14 @@ def _setup(context) -> list:
                 name=controller, namespace=controller, output="screen",
                 parameters=[_share(package, "config", "thesis_controllers.param.yaml"
                                    if controller in thesis_controllers else f"{controller}.param.yaml"),
-                            {"pedestrian_safety_enabled": pedestrian_enabled}],
+                            {"pedestrian_safety_enabled": pedestrian_enabled, **speed_parameters}],
             ))
         else:
             actions.append(Node(package=controller, executable=controller, name=controller,
                                 output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
                                     {"reference_format": "hybrid_astar" if planner == "truck_hybrid_astar" else "agilex",
                                      "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if planner == "truck_hybrid_astar" else "/planning/planner/trajectory",
-                                     **({"pedestrian_safety_enabled": True} if pedestrian_enabled else {})}]))
+                                     **({"pedestrian_safety_enabled": True} if pedestrian_enabled else {}), **speed_parameters}]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
@@ -314,6 +328,8 @@ def _setup(context) -> list:
     if sim:
         if selected("sim"):
             sim_overrides = {"trailer_enabled": trailer}
+            if max_speed is not None:
+                sim_overrides["max_speed"] = max_speed
             steer_delay = LaunchConfiguration("steer_delay_s", default="").perform(context)
             if steer_delay:
                 sim_overrides["steer_delay_s"] = float(steer_delay)
@@ -323,7 +339,8 @@ def _setup(context) -> list:
     if selected("can"):
         actions.append(Node(package="agilex_vehicle", executable="hunter_can", name="hunter_can", output="screen",
                             parameters=[_share("agilex_vehicle", "config", "hunter_can.param.yaml"),
-                                        {"can_interface": arg("can_interface"), "receive_only": flag("receive_only")}]))
+                                        {"can_interface": arg("can_interface"), "receive_only": flag("receive_only")},
+                                        *([{"max_speed_mps": max_speed}] if max_speed is not None else [])]))
     if selected("imu"):
         actions.append(Node(package="agilex_vehicle", executable="wt905_imu", name="wt905_imu", output="screen",
                             parameters=[_share("agilex_vehicle", "config", "wt905_imu.param.yaml"), {"port": arg("imu_port")}]))
@@ -361,6 +378,7 @@ def generate_launch_description() -> LaunchDescription:
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
         "steer_delay_s": ("", "simulator steering dead time in seconds; empty uses sim.param.yaml"),
+        "max_speed_mps": ("", "autonomous speed limit, 0.05 to 0.50 m/s; empty uses package defaults"),
         "trailer": ("true", "true: trailer attached; false: truck only"),
         "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | cpp_v5_planner | planner | straight_line_planner"),
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr | thesis_lqr | thesis_baseline_mpc | thesis_new_mpc (must match trailer setting)"),

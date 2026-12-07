@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using this metadata."
+type: software
+title: "agilex_stack"
+authors:
+  - family-names: "Beaudette"
+    given-names: "Alexandre"
+    email: "a2beaude@uwaterloo.ca"
+    website: "https://github.com/alexbeaudette"
+date-released: 2026-12-07
+url: "https://github.com/alexbeaudette/agileX"
+repository-code: "https://github.com/alexbeaudette/agileX"
+license: MIT
+abstract: "Autonomous driving stack for the AgileX Hunter 2.0, created in October 2026."
