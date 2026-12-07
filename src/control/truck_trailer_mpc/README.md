@@ -10,16 +10,17 @@ repository. Tests live at the workspace root in `tests/control/`.
 From the workspace root; these scripts source ROS and the workspace:
 
 ```bash
-./scripts/build.sh controller
-./launch_terminals.sh sim trailer:=true controller:=truck_trailer_mpc
+./scripts/build.sh sim
+vehicle_profile="$PWD/config/vehicles/agilex_hunter_2.json"
+./launch_terminals.sh sim vehicle_profile:="$vehicle_profile" trailer:=true controller:=truck_trailer_mpc
 ./scripts/test_software.sh controller
 ```
 
-For the robot, use `./launch_terminals.sh robot trailer:=true`. To run only the controller
+For the robot, use `./launch_terminals.sh robot vehicle_profile:="$vehicle_profile" trailer:=true`. To run only the controller
 with its inputs supplied by other processes:
 
 ```bash
-./scripts/run_component.sh control trailer:=true
+./scripts/run_component.sh control vehicle_profile:="$vehicle_profile" trailer:=true
 ```
 
 ## Interface
@@ -48,7 +49,12 @@ See [the shared interface](../../../docs/interfaces.md) for frames and units.
 
 State is `[X2, Y2, psi2, gamma]` at the trailer rear axle, with
 `gamma = truck_yaw - trailer_yaw`. Inputs are `[delta, V1]`.
-The stack uses a 40-step horizon at 0.05 s, ±0.5 m/s speed and ±25° steering.
+The standalone defaults use a 40-step horizon at 0.05 s, ±0.5 m/s speed and ±25° steering.
+Profile-based launch supplies `wheel_base`, `hitch_offset_m`, `trailer_length_m`
+and the profile's speed, steering, acceleration and articulation limits. The
+ROS adapter applies these before constructing the controller, preserving the
+YAML horizon, weights and reference settings. Unspecified physical parameters
+retain their standalone YAML values. See [vehicle profiles](../../../docs/vehicles.md#trailers).
 
 `gamma_reference_mode: planned` uses the planner's truck and trailer headings.
 The ROS adapter computes `wrap(truck_yaw - trailer_yaw)` per paired sample;

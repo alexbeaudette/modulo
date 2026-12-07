@@ -620,6 +620,44 @@ def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
     panel.close()
 
 
+def test_simulation_hides_robot_controls_and_sends_autonomy_after_manual(app):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+    bridge = FakeBridge()
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    status = SessionStatus(mode="robot", operation="manual", operations=["manual", "autonomy", "mapping"],
+        vehicle_profile=str(ROOT / "config/vehicles/diff_drive_robot.json"), controller="differential_controller")
+    bridge.status.set(status)
+    panel.refresh()
+    assert panel.operation_row.isVisible() and panel.hardware_note.isVisible()
+    assert panel.sensors_card.isVisible() and panel.layer_buttons["LiDAR"].isVisible()
+    # The click still sees the old operation list until the supervisor replies.
+    panel.simulation.click()
+    assert bridge.sent[-1][1]["mode"] == "simulation"
+    assert bridge.sent[-1][1]["operation"] == "autonomy"
+    status.mode, status.operation, status.operations = "simulation", "autonomy", ["autonomy"]
+    status.planner, status.controller = "v5_planner", "truck_trailer_mpc"
+    status.vehicle_profile = str(ROOT / "config/vehicles/agilex_hunter_2.json")
+    bridge.status.set(status)
+    bridge.control_mode.set(1)
+    panel.refresh()
+    assert not panel.operation_row.isVisible() and not panel.hardware_note.isVisible()
+    assert not panel.sensors_card.isVisible() and not panel.layer_buttons["LiDAR"].isVisible()
+    assert not panel.mode.isVisible() and not panel.collision_sources["lidar"].isVisible()
+    assert panel.collision_sources["map"].isVisible()
+    assert panel.sim_delay_row.isVisible() and panel.goal_card.isVisible()
+    status.mode = "robot"
+    bridge.status.set(status)
+    panel.refresh()
+    assert panel.operation_row.isVisible() and panel.collision_sources["lidar"].isVisible()
+    assert not panel.sim_delay_row.isVisible()
+    status.planner = "truck_hybrid_astar"
+    panel.refresh()
+    assert not any(row.isVisible() for row in panel.collision_sources.values())
+    panel.close()
+
+
 def test_vehicle_selector_sends_profile_and_keeps_active_session_configuration(app, tmp_path, monkeypatch):
     from agilex_app.panel import Panel, IDLE, ENGAGED
     from agilex_bringup.vehicle_profiles import save_profile, new_profile

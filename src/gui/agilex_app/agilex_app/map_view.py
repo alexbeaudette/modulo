@@ -167,6 +167,7 @@ class MapView(QtWidgets.QWidget):
         self.tool = ""
         self._anchor = self._cursor = None
         self._pan = None
+        self._mouse_position = None
         self._models = {}                # role -> (urdf, VehicleModel)
         self._map_version = -1
         self._map_image = self._map_rect = None
@@ -567,6 +568,11 @@ class MapView(QtWidgets.QWidget):
         for end in (x, x + bar):
             painter.drawLine(QtCore.QPointF(end, y - 4), QtCore.QPointF(end, y + 4))
         painter.drawText(QtCore.QPointF(x + bar + 8, y + 4), f"{metres:g} m")
+        if self._mouse_position is not None:
+            mx, my = self.to_world(self._mouse_position)
+            painter.drawText(QtCore.QRectF(0, self.height() - 38, self.width() - 16, 24),
+                             QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
+                             f"{self.frame}  x {mx:.2f} m   y {my:.2f} m")
         if self.tool:
             text = ("Initial pose" if self.tool == "pose" else "Goal") + \
                 ": press at the position, drag towards the heading. Esc cancels."
@@ -617,6 +623,8 @@ class MapView(QtWidgets.QWidget):
 
     def mouseMoveEvent(self, event):
         position = event_position(event)
+        self._mouse_position = position
+        self.update()
         if self.tool and self._anchor is not None:
             self._cursor = self.to_world(position)
             self.update()
@@ -626,6 +634,11 @@ class MapView(QtWidgets.QWidget):
             self.set_follow(False)
             self.center -= np.array([delta.x(), -delta.y()]) / self.scale
             self.update()
+
+    def leaveEvent(self, event):
+        self._mouse_position = None
+        self.update()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self.tool and self._anchor is not None and event.button() == QtCore.Qt.LeftButton:

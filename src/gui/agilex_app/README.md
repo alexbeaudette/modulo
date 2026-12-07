@@ -32,7 +32,8 @@ profiles preserves the selected simulation/robot mode.
 
 ## Drive and observe
 
-Choose Simulation or Robot and an available operation. For autonomy, select an
+Choose Simulation, or choose Robot and an available operation. Simulation always
+runs autonomy and hides hardware controls. For autonomy, select an
 existing reviewed map, then **Start → Initial pose → Engage → Set goal**.
 Engage requires the selected runtime's feedback. Disengage stops motion while
 observation continues; Stop closes the session. Feedback loss stops commands.
@@ -67,9 +68,11 @@ Check sensors resolves this profile's drivers and checks live feedback with
 motion inhibited. Rec records the run with profile/runtime snapshots. Logs and
 Terminals follow this session's component logs. Record rosbag and Make map use
 the configured LiDAR/IMU and the recording's saved sensor calibration.
-Differential map recording uses manual gamepad driving. Profile-based trailer
-runtime is not integrated; unsupported combinations show a reason.
-A hitch in the builder represents coupling geometry only.
+Differential map recording uses manual gamepad driving. Configure a trailer in
+Vehicle Builder's **Trailer** tab, save the profile, then attach it using the
+session's **Trailer** switch. Ackermann trailer sessions use V5 and trailer
+MPC/LQR; simulation also offers the existing straight-line smoke test. Geometry
+is shared with the simulator and goal preview. Unsupported combinations show a reason.
 
 Generated maps show a cyan **Recording start** marker and initial-heading arrow
 on the Map layer. It stays at the first recorded base pose independently of

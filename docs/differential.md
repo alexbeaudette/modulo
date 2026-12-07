@@ -7,7 +7,7 @@
 ./launch.sh
 ```
 
-Select **Diff drive robot**, choose **Simulation → Autonomous driving**, select
+Select **Diff drive robot**, choose **Simulation**, select
 a map, then **Start → Initial pose → Engage → Set goal**. The planner and
 controller menus select **Differential straight-line / A*** and
 **Differential Pure Pursuit**. Simulation uses differential kinematics, wheel

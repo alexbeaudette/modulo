@@ -19,13 +19,13 @@ class AppearancePreview(QtWidgets.QWidget):
         self.visuals, self.error, self.identity = [], "", None
         self.setMinimumHeight(260)
 
-    def set_profile(self, profile):
-        identity = json.dumps(profile, sort_keys=True)
+    def set_profile(self, profile, trailer=False):
+        identity = json.dumps((profile, trailer), sort_keys=True)
         if identity == self.identity:
             return
         self.identity, self.visuals, self.error = identity, [], ""
         try:
-            urdf = robot_description(profile, static=True)
+            urdf = robot_description(profile, static=True, trailer=trailer)
             root = ET.fromstring(urdf)
             transforms = {"base_link": np.eye(4)}
             pending = list(root.findall("joint"))

@@ -21,6 +21,7 @@ from .path_conversion import (
 from .core.geometry import measurement_from_state
 from .core.models import predict_states
 from .state_conversion import PlanarPose, explicit_state_from_full_poses, explicit_state_from_hitch_angle
+from .vehicle_parameters import VEHICLE_PARAMETERS, apply_vehicle_parameters
 
 
 def _installed_controller_config_path():
@@ -178,6 +179,7 @@ class TruckTrailerMpcNode:
 
     def _declare_parameters(self) -> None:
         defaults = {
+            **VEHICLE_PARAMETERS,
             "controller_config_path": "",
             "control_period_s": 0.05,
             "input_timeout_s": 0.5,
@@ -225,6 +227,8 @@ class TruckTrailerMpcNode:
         if not config_path:
             config_path = str(_installed_controller_config_path())
         config = load_controller_config(config_path)
+        config = apply_vehicle_parameters(config, {
+            key: self._node.get_parameter(key).value for key in VEHICLE_PARAMETERS})
         self._controller = TruckTrailerMpcController(config)
 
     def _create_ros_interfaces(self) -> None:

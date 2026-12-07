@@ -13,6 +13,14 @@ SENSORS = {"helios": "Helios LiDAR", "airy": "Airy LiDAR", "camera": "Camera", "
 CONNECTIONS = {"none": "Not connected", "can": "SocketCAN", "serial": "Serial / USB serial", "usb": "USB device",
                "udp": "UDP / Ethernet", "tcp": "TCP / Ethernet", "ros": "ROS topic"}
 
+# A detached trailer is still configured here; the session chooses whether to
+# attach it. New vehicles have no trailer until one is added in the builder.
+TRAILER_TEMPLATE = {
+    "wheelbase": 2.82, "front_overhang": 0.395, "rear_overhang": 0.46,
+    "width": 0.62, "height": 0.10, "track_width": 0.52,
+    "wheel_radius": 0.13, "wheel_width": 0.06, "max_hitch_angle_deg": 80.0,
+}
+
 
 def connection_defaults(kind="none"):
     return {"transport": kind, "endpoint": "", "port": 0, "baud_rate": 115200,
@@ -41,6 +49,7 @@ PROFILE_TEMPLATE = {
     "running_gear": {"axle_count": 2},
     "hardware": connection_defaults(),
     "hitch": {"enabled": False, "offset": 0.28, "height": 0.408},
+    "trailer": None,
     "sensors": [],
 }
 
@@ -146,10 +155,22 @@ def validate(profile):
             raise ValueError(f"Hitch {key} must be finite and nonnegative")
     if hitch["enabled"] and hitch["offset"] < g["rear_overhang"]:
         raise ValueError("Hitch offset must reach beyond the rear body")
+    trailer = profile.get("trailer")
+    if trailer is not None:
+        if not isinstance(trailer, dict):
+            raise ValueError("Trailer must contain geometry or be null")
+        for key in TRAILER_TEMPLATE:
+            value = trailer.get(key)
+            if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                    or value < 0 or value == 0 and key not in ("front_overhang", "rear_overhang")):
+                raise ValueError(f"Trailer {key} must be a finite positive number")
+        if trailer["max_hitch_angle_deg"] >= 90:
+            raise ValueError("Trailer hitch angle must be less than 90 degrees")
     if not isinstance(profile.get("sensors"), list):
         raise ValueError("Sensors must be a list")
     names = {"base_link", "chassis", "hitch_mount", "hitch_coupling", "front_left_wheel", "front_right_wheel", "rear_left_wheel", "rear_right_wheel",
-             "front_left_steer_link", "front_right_steer_link", "rear_left_steer_link", "rear_right_steer_link"}
+             "front_left_steer_link", "front_right_steer_link", "rear_left_steer_link", "rear_right_steer_link",
+             "trailer", "trailer_deck", "trailer_left_wheel", "trailer_right_wheel"}
     for index in range(count):
         for side in ('left', 'right'):
             prefix = f'{axle_name(index, count)}_{side}'
@@ -189,6 +210,7 @@ def load_profile(path=""):
         raise ValueError("Select a saved vehicle profile")
     profile = validate(json.loads(Path(path).read_text()))
     profile.setdefault("hitch", deepcopy(hitch_geometry(profile)))
+    profile.setdefault("trailer", None)
     profile.setdefault('running_gear', {'axle_count': 2})
     profile.setdefault('hardware', connection_defaults())
     for sensor in profile['sensors']:
@@ -236,7 +258,7 @@ def runtime_problem(profile, sim, trailer):
                            operation="manual" if profile["kinematics"] == "differential" and not sim else "autonomy").problem
 
 
-def parameter_overrides(profile):
+def parameter_overrides(profile, trailer=False):
     """Explicit adapters to existing ROS parameter names; profile wins over map tuning."""
     g = {key: float(value) for key, value in profile["geometry"].items()}
     limits = {key: float(value) for key, value in profile["limits"].items()}
@@ -272,7 +294,7 @@ def parameter_overrides(profile):
                          hitch["offset"] + .035 if hitch["enabled"] else 0.)
     collision_front = max(g["length"] - g["rear_overhang"], g["wheelbase"] + g["wheel_radius"])
     collision_width = max(g["width"], g["track_width"] + g["wheel_width"])
-    return {
+    parameters = {
         "sim": {"wheel_base": g["wheelbase"], "max_speed": forward, "max_reverse_speed": reverse, "max_steer": angle,
                 "steer_rate_limit": rate, "steer_delay_s": limits["steering_delay"]},
         "control": {"wheel_base": g["wheelbase"], "max_speed_mps": forward, "max_reverse_speed_mps": reverse, "max_steer_rad": angle,
@@ -289,6 +311,47 @@ def parameter_overrides(profile):
         "obstacles": {"truck_wheelbase": g["wheelbase"], "truck_front_overhang": collision_front - g["wheelbase"],
                       "truck_rear_overhang": collision_rear, "truck_width": collision_width},
     }
+    # The paired-reference planners use different parameter names from Hybrid
+    # A*. Keep both adapters explicit so tuning files cannot replace geometry.
+    parameters["paired_planning"] = {"l1": g["wheelbase"], "l1c": 0.0, "l2": 0.0}
+    if not trailer:
+        return parameters
+    t = profile.get("trailer")
+    if t is None or not hitch["enabled"]:
+        raise ValueError("Configure a trailer and rear hitch in Vehicle Builder")
+    t = {key: float(value) for key, value in t.items()}
+    width = max(t["width"], t["track_width"] + t["wheel_width"])
+    front = max(t["front_overhang"], t["wheel_radius"] - t["wheelbase"])
+    rear = max(t["rear_overhang"], t["wheel_radius"])
+    articulation = math.radians(t["max_hitch_angle_deg"])
+    trailer_geometry = {"hitch_offset": float(hitch["offset"]), "trailer_wheelbase": t["wheelbase"],
+                        "trailer_front_overhang": front, "trailer_rear_overhang": rear,
+                        "trailer_width": width}
+    parameters["sim"].update(hitch_offset=float(hitch["offset"]), trailer_wheelbase=t["wheelbase"],
+                             max_hitch_angle=articulation)
+    parameters["control"].update(hitch_offset_m=float(hitch["offset"]), trailer_length_m=t["wheelbase"],
+                                 max_articulation_rad=articulation)
+    parameters["paired_planning"] = {
+        "l1": g["wheelbase"], "l1c": float(hitch["offset"]), "l2": t["wheelbase"],
+        "truck_width": collision_width, "truck_front_overhang": collision_front - g["wheelbase"],
+        "truck_rear_overhang": collision_rear, "trailer_width": width,
+        "trailer_front_overhang": front, "trailer_rear_overhang": rear,
+        "maximum_steering_deg": limits["steering_angle_deg"],
+        "maximum_articulation_deg": min(68.75, t["max_hitch_angle_deg"]),
+        "maximum_forward_speed_mps": forward, "maximum_reverse_speed_mps": reverse,
+        "maximum_acceleration_mps2": limits["acceleration"], "maximum_deceleration_mps2": limits["acceleration"],
+        "minimum_reference_speed_mps": min(.1, forward, reverse),
+        "direct_seed_steering_deg": [limits["steering_angle_deg"], min(15., limits["steering_angle_deg"])],
+    }
+    parameters["viz"].update(trailer_geometry)
+    parameters["obstacles"].update(trailer_geometry)
+    parameters["localization"].update(trailer_filter_enabled=True,
+        **{key + "_m": value for key, value in trailer_geometry.items()})
+    lidar = next((sensor for sensor in profile["sensors"] if sensor["type"] in ("helios", "airy")), {})
+    parameters["hitch"] = {"tractor_base2hinge": float(hitch["offset"]), "lidar_x": float(lidar.get("x", 0.)),
+                           "lidar_y": float(lidar.get("y", 0.)), "trailer_front_oh": t["front_overhang"],
+                           "trailer_wheel_base": t["wheelbase"], "trailer_rear_oh": t["rear_overhang"], "trailer_width": t["width"]}
+    return parameters
 
 
 def mapping_parameters(profile):
@@ -306,7 +369,7 @@ def mapping_parameters(profile):
         raise ValueError("Mapping requires configured LiDAR and IMU adapters in the recorded profile")
     box = parameter_overrides(profile)["localization"]["self_filter_box"]
     g = profile["geometry"]
-    return {"lidar_xyz_m": [float(lidar[key]) for key in ("x", "y", "z")],
+    parameters = {"lidar_xyz_m": [float(lidar[key]) for key in ("x", "y", "z")],
             "lidar_rpy_rad": [math.radians(lidar[key]) for key in ("roll", "pitch", "yaw")],
             "imu_rpy_rad": [math.radians(imu[key]) for key in ("roll", "pitch", "yaw")],
             # base_link is on the floor; the displayed body starts at wheel
@@ -315,9 +378,16 @@ def mapping_parameters(profile):
                                           2 * float(g["wheel_radius"]))],
             "parking": {"vehicle_width_m": max(float(g["width"]), float(g["track_width"] + g["wheel_width"]))},
             "fusion": {"require_wheel_yaw_for_bias": profile["kinematics"] == "differential"}}
+    trailer = profile.get("trailer")
+    if trailer is not None:
+        width = max(trailer["width"], trailer["track_width"] + trailer["wheel_width"])
+        rear = trailer["wheelbase"] + max(trailer["rear_overhang"], trailer["wheel_radius"])
+        parameters["trailer_exclusion_radius_m"] = hitch_geometry(profile)["offset"] + math.hypot(
+            max(rear, trailer["front_overhang"]), width / 2) + .15
+    return parameters
 
 
-def robot_description(profile, static=False):
+def robot_description(profile, static=False, trailer=False):
     """Profile geometry and optional appearance assets, with stable joint names."""
     g = profile["geometry"]
     robot = ET.Element("robot", name="custom_vehicle")
@@ -371,6 +441,25 @@ def robot_description(profile, static=False):
              "box", {"size": f"{max(extension, .01)} 0.06 0.05"}, "0.28 0.34 0.42 1")
         part("hitch_coupling", "base_link", (-hitch["offset"], 0, hitch["height"]),
              "sphere", {"radius": "0.035"}, "0.65 0.72 0.80 1")
+    if trailer:
+        t = profile.get("trailer")
+        if t is None or not hitch["enabled"]:
+            raise ValueError("Configure a trailer and rear hitch in Vehicle Builder")
+        ET.SubElement(robot, "link", name="trailer")
+        joint = ET.SubElement(robot, "joint", name="hitch", type="fixed" if static else "revolute")
+        ET.SubElement(joint, "parent", link="base_link")
+        ET.SubElement(joint, "child", link="trailer")
+        ET.SubElement(joint, "origin", xyz=f"{-hitch['offset']} 0 0")
+        ET.SubElement(joint, "axis", xyz="0 0 -1")
+        if not static:
+            angle = math.radians(t["max_hitch_angle_deg"])
+            ET.SubElement(joint, "limit", lower=str(-angle), upper=str(angle), effort="1", velocity="10")
+        length = t["front_overhang"] + t["wheelbase"] + t["rear_overhang"]
+        part("trailer_deck", "trailer", (t["front_overhang"] - length / 2, 0, hitch["height"] + t["height"] / 2),
+             "box", {"size": f"{length} {t['width']} {t['height']}"}, "0.86 0.87 0.89 1")
+        for side, sign in (("left", 1), ("right", -1)):
+            part(f"trailer_{side}_wheel", "trailer", (-t["wheelbase"], sign * t["track_width"] / 2, t["wheel_radius"]),
+                 "cylinder", {"radius": str(t["wheel_radius"]), "length": str(t["wheel_width"])}, "0.10 0.18 0.24 1")
     # Sensors' geometry and transforms share one source; no duplicate TF publishers.
     for sensor in profile["sensors"]:
         part(sensor["name"], "base_link", tuple(sensor[a] for a in ("x", "y", "z")),

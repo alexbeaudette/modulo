@@ -175,10 +175,6 @@ def test_controller_selection_starts_exactly_one_compatible_controller(trailer, 
     context = LaunchContext()
     context.launch_configurations.update(component="control", sim="false", trailer=str(trailer).lower(),
                                          controller="auto", vehicle_profile=VEHICLE)
-    if trailer:
-        with pytest.raises(RuntimeError, match="profile-based trailer"):
-            launch._setup(context)
-        return
     for selected in ("auto", controller):
         context.launch_configurations["controller"] = selected
         nodes = [action for action in launch._setup(context) if isinstance(action, Node)]
@@ -208,10 +204,6 @@ def test_truck_controller_receives_selected_planner_format(controller, planner, 
     context = LaunchContext()
     context.launch_configurations.update(component="control", sim="true", trailer="false",
                                          controller=controller, planner=planner, vehicle_profile=VEHICLE)
-    if planner != "truck_hybrid_astar":
-        with pytest.raises(RuntimeError, match=r"Hybrid A\*"):
-            launch._setup(context)
-        return
     actions = launch._setup(context)
     assert len(actions) == 1
     assert actions[0]["parameters"][0].endswith(f"config/{controller}.param.yaml".replace("/", os.sep))
@@ -458,10 +450,6 @@ def test_default_planner_matches_vehicle_and_native_controller_format(trailer, p
     context = LaunchContext()
     context.launch_configurations.update(component='planning', sim='true', trailer=str(trailer).lower(),
                                          planner='auto', map='test', planner_param_file='', vehicle_profile=VEHICLE)
-    if trailer:
-        with pytest.raises(RuntimeError, match='profile-based trailer'):
-            module._setup(context)
-        return
     nodes = [a for a in module._setup(context) if isinstance(a, Node)]
     assert len(nodes) == 1
     assert perform_substitutions(context, normalize_to_list_of_substitutions(nodes[0].node_package)) == package

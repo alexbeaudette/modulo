@@ -95,7 +95,7 @@ def test_placeholder_profiles_never_start_hunter_components(tmp_path, monkeypatc
     monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
     path = save_profile(new_profile(kind))
     session = Session(tmp_path)
-    with pytest.raises(RuntimeError, match='placeholder|profile-based trailer'):
+    with pytest.raises(RuntimeError, match='placeholder|Configure a trailer'):
         session.start(SessionConfig().updated(vehicle_profile=path, mode=mode, trailer=trailer,
                                     planner='v5_planner' if trailer else 'truck_hybrid_astar'))
     assert not session.processes

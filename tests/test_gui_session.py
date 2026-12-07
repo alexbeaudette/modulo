@@ -177,7 +177,8 @@ def test_launch_failure_cleans_up_all_started_components(tmp_path, monkeypatch):
 
 def test_choices_follow_the_mode_and_trailer():
     assert planner_options("robot", True) == ["v5_planner", "planner"]
-    assert planner_options("simulation", False) == ["truck_hybrid_astar"]
+    assert planner_options("simulation", False) == ["truck_hybrid_astar", "planner", "straight_line_planner"]
+    assert planner_options("simulation", True) == ["v5_planner", "planner", "straight_line_planner"]
     assert controller_options(True) == ["truck_trailer_mpc", "truck_trailer_lqr"]
     assert controller_options(False) == ["truck_mpc", "truck_lqr"]
 
@@ -199,7 +200,7 @@ def test_updated_configuration_swaps_in_choices_that_fit():
     truck = config.updated(trailer=False)
     assert (truck.planner, truck.controller) == ("truck_hybrid_astar", "truck_mpc")
     smoke = truck.updated(planner="straight_line_planner")
-    assert smoke.planner == "truck_hybrid_astar"
+    assert smoke.planner == "straight_line_planner"
     assert smoke.updated(mode="robot").planner == "truck_hybrid_astar"
     assert config.updated(map_name="", planner="") == config  # blank fields keep their value
     with pytest.raises(ValueError, match="trailer"):
@@ -441,7 +442,7 @@ def test_manager_configures_only_while_idle_and_publishes_the_choices(manager):
     node.status_pub = SimpleNamespace(publish=published.append)
     node.publish_status(force=True)
     status = published[-1]
-    assert status.planners == ["truck_hybrid_astar"]
+    assert status.planners == ["truck_hybrid_astar", "planner", "straight_line_planner"]
     assert status.controllers == ["truck_mpc", "truck_lqr"] and status.feedback == ["Pose", "Steering"]
     assert command(node, "START").accepted and node.state() == status.OBSERVING
     rejected = command(node, "CONFIGURE", mode="robot", trailer=False)
@@ -648,7 +649,7 @@ def test_sensor_recording_runs_only_the_sensors_and_record_bag(tmp_path, monkeyp
     with pytest.raises(RuntimeError, match="Robot"):
         session.record_sensors(SupervisorConfig())
     session.record_sensors(robot_config(tmp_path))
-    assert set(session.processes) == {"tf", "can", "lidar", "imu"}
+    assert set(session.processes) == {"tf", "can", "lidar", "imu", "hitch"}
     assert all(not event[2] for event in session.events if event[0] == "start")  # CAN receive-only
     assert commands[0][0] == str(tmp_path / "scripts/record_bag.sh")
     assert Path(commands[0][1]).parent == tmp_path / "bags" and Path(commands[0][1]).name.startswith("mapping_")

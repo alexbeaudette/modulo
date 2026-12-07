@@ -70,6 +70,15 @@ def test_differential_autonomy_and_simulation_have_pose_feedback(differential):
     assert resolve_runtime(differential, mode="robot", operation="manual").mapping_problem
 
 
+@pytest.mark.parametrize("operation", ["manual", "mapping"])
+def test_switching_from_robot_to_simulation_selects_autonomy(differential, tmp_path, monkeypatch, operation):
+    monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    config = SessionConfig(vehicle_profile=save_profile(differential), mode="robot", operation=operation)
+    simulation = config.updated(mode="simulation", operation=operation)
+    assert simulation.operation == "autonomy"
+    simulation.runtime.require_supported()
+
+
 @pytest.mark.parametrize("settings", [{"max_rpm": 251.}, {"max_rpm": float("nan")},
                                       {"throttle_axis": True}, {"unknown": 1},
                                       {"gamepad_enable_button": 5}])

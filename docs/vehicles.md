@@ -43,8 +43,7 @@ while stopped. Start freezes its contents under `log/gui_*/vehicle_profile.json`
 later component launches and recordings use that snapshot until Stop.
 
 New profiles use editable estimated dimensions and have no connected hardware,
-sensors or hitch. The optional hitch is a coupling geometry, not an implemented
-trailer runtime. The app does not substitute a vehicle model or device path
+sensors, hitch or trailer. The app does not substitute a vehicle model or device path
 when a profile is missing.
 
 ## Automatic motion parameters
@@ -60,6 +59,7 @@ it before Start. No robot-specific planner/controller YAML is needed:
 | Forward and reverse speeds | Separate directional caps in planner, controllers, simulator and CAN commands |
 | Acceleration | Planner acceleration/braking and controller acceleration constraints |
 | Steering delay | Simulated actuator delay |
+| Trailer wheelbase, body/wheel dimensions and hitch angle | Trailer simulator, V5/paired references, MPC/LQR, display and self filters |
 
 The rectangular footprint encloses the body, straight wheels and optional hitch;
 planner collision margin adds clearance. Vehicle parameters are applied after
@@ -83,10 +83,41 @@ feedback are checked separately.
 | Configuration | Supported operation |
 |---|---|
 | Two-axle Ackermann | Simulation with Hybrid A* and truck MPC/LQR |
+| Two-axle Ackermann + configured hitch/trailer | Trailer simulation with V5 and trailer MPC/LQR; straight-line simulation with either attachment setting |
 | Ackermann + Hunter CAN adapter | Robot autonomy with configured LiDAR/IMU adapters; RC handles manual driving |
 | Single-axle differential | Differential simulation with geometric/A* planning and continuous Pure Pursuit |
 | Differential + ESP32 serial adapter | Robot manual/autonomous driving, sensor checks and run recording |
-| Four-wheel steering, multi-axle Ackermann, trailer attachments | Profile/preview; compatible runtime adapter still required |
+| Four-wheel steering, multi-axle Ackermann, differential trailers | Compatible runtime adapter still required |
+
+## Trailers
+
+In **Vehicle Builder → Trailer**, enable **Configure a trailer** and set its
+coupling-to-axle distance, body overhangs, width, wheels and maximum hitch angle.
+The builder fits a rear hitch when a trailer is added; its offset and height
+remain editable under **Geometry**. The Trailer tab previews the complete rig.
+Save and select the profile, then turn **Trailer** on in the Session card to
+attach it. Turning it off keeps the configured coupling and runs the base alone.
+
+The Hunter example includes the committed main branch's measured trailer:
+2.82 m from coupling to axle, 0.46 m behind the axle, and a 21° steering limit.
+Older profiles without a `trailer` object remain valid and run without a trailer;
+add its dimensions before attaching one. New profiles have `trailer: null`.
+
+Trailer autonomy uses V5 with trailer MPC or LQR. Simulation also offers the
+straight-line smoke test and the empty planner slot, with or without a trailer.
+The straight-line reference retains its configured forward/reverse direction
+and is capped by the profile's directional speed limit. It publishes a fixed
+line when engaged; it does not plan around obstacles or use the selected goal.
+Trailer goals and the goal preview refer to the trailer rear axle.
+
+On a Hunter CAN base, the existing hitch estimator supplies trailer feedback
+alongside the configured LiDAR and IMU. Its geometry priors and the localization
+and obstacle self filters use the same profile. This estimator requires a level,
+forward-facing LiDAR. Calibrate it for the physical mounting before driving.
+Sensor recording also starts the hitch estimator for calibration. The mapper's
+conservative trailer exclusion radius follows the recorded trailer dimensions.
+Other base/kinematics adapters still need
+explicit trailer support.
 
 The Hunter protocol is one explicit base adapter. Its CAN wheelbase/speed caps,
 model, planner/controller geometry, sensor transforms and self filters come
@@ -106,7 +137,7 @@ odometry limitations and bumper controls.
 
 ## App workflow
 
-**Simulation / Autonomous driving:** Start, place Initial pose, Engage, Set goal.
+**Simulation:** Start, place Initial pose, Engage, Set goal. Operation is implicit.
 **Robot / Autonomous driving:** check the profile's devices, Start, wait for its
 required feedback, place Initial pose, Engage, Set goal. ESP32 requires the ROS
 enable bumper while driving. **Robot / Manual driving:** Start, release both

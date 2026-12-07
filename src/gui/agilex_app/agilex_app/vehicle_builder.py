@@ -1,17 +1,18 @@
 """Standalone vehicle profile editor, also opened from the driving app."""
 from copy import deepcopy
+from pathlib import Path
 import signal
 import sys
 
 from agilex_bringup.vehicle_profiles import (
-    KINEMATICS, SENSORS, available_profiles, load_profile, new_profile,
+    KINEMATICS, SENSORS, TRAILER_TEMPLATE, available_profiles, load_profile, new_profile,
     runtime_problem, save_profile, validate, sensor_connection,
 )
 from . import theme
 from .qt import QtCore, QtWidgets, Signal
 from .vehicle_preview import VehiclePreview
 from .connection_editor import ConnectionEditor
-from .appearance_editor import AppearanceEditor
+from .appearance_editor import AppearanceEditor, AppearancePreview
 
 GEOMETRY = {
     "length": "Body length", "width": "Body width", "height": "Body height",
@@ -33,8 +34,9 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("Vehicle Builder")
         self.resize(1360, 930)
-        self.path, self.dirty, self.loading = path or None, False, True
-        self.profile = load_profile(path) if path else new_profile()
+        self.path = str(Path(path).expanduser().resolve()) if path else None
+        self.dirty, self.loading = False, True
+        self.profile = load_profile(self.path) if self.path else new_profile()
         central = QtWidgets.QWidget()
         central.setObjectName("VehicleBuilder")
         central.setAttribute(QtCore.Qt.WA_StyledBackground)
@@ -89,7 +91,11 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         self.tabs.tabBar().setDrawBase(False)
         splitter.addWidget(self.tabs)
         self.preview = VehiclePreview()
-        splitter.addWidget(self.preview)
+        self.preview_stack = QtWidgets.QStackedWidget()
+        self.preview_stack.addWidget(self.preview)
+        self.trailer_preview = AppearancePreview()
+        self.preview_stack.addWidget(self.trailer_preview)
+        splitter.addWidget(self.preview_stack)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([390, 920])
         self.preview.dimensionChanged.connect(self._edit_dimension)
@@ -151,6 +157,9 @@ class VehicleBuilder(QtWidgets.QMainWindow):
                     form.addRow(label, spin)
             self.tabs.addTab(page, group.title())
         self._sensor_tab()
+        self._trailer_tab()
+        self.tabs.currentChanged.connect(lambda index: self.preview_stack.setCurrentIndex(
+            1 if self.tabs.widget(index) is self.trailer_page else 0))
         self.stack = QtWidgets.QLabel()
         self.stack.setWordWrap(True)
         self.stack.setAlignment(QtCore.Qt.AlignTop)
@@ -172,6 +181,44 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         form.addRow(self.appearance_editor)
         self.tabs.addTab(page, "Appearance")
         self._populate()
+
+    def _trailer_tab(self):
+        self.trailer_page, form = self._form_page("TRAILER GEOMETRY",
+            "Save a trailer with this vehicle, then attach or detach it in the driving app.")
+        self.trailer_enabled = QtWidgets.QCheckBox("Configure a trailer")
+        self.trailer_enabled.toggled.connect(self._trailer_changed)
+        form.addRow(self.trailer_enabled)
+        self.trailer_fields = {}
+        labels = {"wheelbase": "Coupling to axle", "front_overhang": "Body ahead of coupling",
+                  "rear_overhang": "Body behind axle", "width": "Body width", "height": "Deck thickness",
+                  "track_width": "Wheel track", "wheel_radius": "Wheel radius", "wheel_width": "Wheel width",
+                  "max_hitch_angle_deg": "Maximum hitch angle"}
+        for key, label in labels.items():
+            spin = self._spin(0, 89.9 if key == "max_hitch_angle_deg" else 1000,
+                              " °" if key == "max_hitch_angle_deg" else " m")
+            spin.setValue(TRAILER_TEMPLATE[key])
+            spin.valueChanged.connect(self._trailer_changed)
+            self.trailer_fields[key] = spin
+            form.addRow(label, spin)
+        note = QtWidgets.QLabel("Supported with two-axle Ackermann vehicles. The hitch is configured in Geometry. "
+                               "Trailer goals refer to the trailer axle; the planner, controller and simulator share these dimensions.")
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        form.addRow(note)
+        self.tabs.addTab(self.trailer_page, "Trailer")
+
+    def _trailer_changed(self, *_):
+        if self.loading:
+            return
+        enabled = self.trailer_enabled.isChecked()
+        self.profile["trailer"] = {key: spin.value() for key, spin in self.trailer_fields.items()} if enabled else None
+        if enabled and not self.hitch_enabled.isChecked():
+            self.loading = True
+            self.hitch_enabled.setChecked(True)
+            self.fields["hitch", "offset"].setValue(max(self.fields["hitch", "offset"].value(),
+                                                       self.fields["geometry", "rear_overhang"].value()))
+            self.loading = False
+        self._changed()
 
     def _appearance_changed(self, value):
         if not self.loading:
@@ -304,6 +351,9 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         self.hardware.set_value(self.profile['hardware'])
         self.appearance_editor.set_value(self.profile.get('appearance'), self.profile)
         self.hitch_enabled.setChecked(self.profile['hitch']['enabled'])
+        self.trailer_enabled.setChecked(self.profile.get('trailer') is not None)
+        for key, spin in self.trailer_fields.items():
+            spin.setValue((self.profile.get('trailer') or TRAILER_TEMPLATE)[key])
         for (group, key), spin in self.fields.items():
             spin.setValue(self.profile[group][key])
         self.profiles.clear()
@@ -351,6 +401,12 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         for key in ('offset', 'height'):
             self.fields['hitch', key].setEnabled(self.profile['hitch']['enabled'])
         differential = self.profile['kinematics'] == 'differential'
+        trailer_supported = self.profile['kinematics'] == 'ackermann' and self.axles.value() == 2
+        self.trailer_enabled.setEnabled(trailer_supported)
+        for spin in self.trailer_fields.values():
+            spin.setEnabled(trailer_supported and self.trailer_enabled.isChecked())
+        self.trailer_preview.set_profile(self.profile, trailer=(self.profile.get('trailer') is not None
+                                                              and self.profile['hitch']['enabled']))
         self.axles.setMinimum(1 if differential else 2)
         count = self.profile['running_gear']['axle_count']
         single = count == 1
@@ -374,12 +430,14 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         simulation = resolve_runtime(self.profile, mode="simulation", trailer=False)
         hardware = resolve_runtime(self.profile, mode="robot", trailer=False,
                                    operation="manual" if differential else "autonomy")
+        trailer = resolve_runtime(self.profile, mode="simulation", trailer=True)
         self.stack.setText(f"Motion model: {model}\n\n"
                            f"Simulation: {simulation.problem or ('Supported · geometric/A* + Pure Pursuit' if differential else 'Supported · Hybrid A* + truck MPC/LQR')}\n\n"
                            f"Robot: {hardware.problem or ('Supported · manual driving / wheel-odometry autonomy' if differential else 'Supported · Hunter CAN + truck MPC/LQR')}\n\n"
                            f"Mapping: {hardware.mapping_problem or 'Supported'}\n\n"
                            "Start checks installed packages and device access. Live readiness appears in the app.\n"
-                           "Custom trailers and four-wheel steering remain unavailable.")
+                           f"Trailer simulation: {trailer.problem or 'Supported · V5 + trailer MPC/LQR'}\n\n"
+                           "Four-wheel steering requires a runtime adapter.")
         try:
             validate(self.profile)
             message = "New independent vehicle profile" if self.path is None else "Profile ready · " + self.profile["name"]

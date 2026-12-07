@@ -17,7 +17,7 @@
     "forward_speed": 0.5,
     "reverse_speed": 0.5,
     "acceleration": 0.5,
-    "steering_angle_deg": 25.0,
+    "steering_angle_deg": 21.0,
     "steering_rate_deg_s": 67.60901982543714,
     "yaw_rate_deg_s": 90.0,
     "steering_delay": 0.09
@@ -39,6 +39,17 @@
     "enabled": true,
     "offset": 0.28,
     "height": 0.408
+  },
+  "trailer": {
+    "wheelbase": 2.82,
+    "front_overhang": 0.395,
+    "rear_overhang": 0.46,
+    "width": 0.62,
+    "height": 0.1,
+    "track_width": 0.52,
+    "wheel_radius": 0.13,
+    "wheel_width": 0.06,
+    "max_hitch_angle_deg": 80.0
   },
   "sensors": [
     {

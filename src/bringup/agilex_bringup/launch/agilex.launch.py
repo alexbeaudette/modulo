@@ -172,7 +172,8 @@ def _setup(context) -> list:
         return _manual_actions(profile, runtime, component, profile_path)
     if profile["kinematics"] == "differential":
         return _differential_actions(context, profile, runtime, component, sim)
-    overrides = parameter_overrides(profile)
+    from agilex_bringup.session import default_planner, planner_options, controller_options
+    overrides = parameter_overrides(profile, trailer=trailer)
     selected = lambda name: component in ("all", name)
     actions = []
     map_dir = None
@@ -181,47 +182,53 @@ def _setup(context) -> list:
     if selected("tf"):
         actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
                             name="robot_state_publisher",
-                            parameters=[{"robot_description": robot_description(profile)}]))
+                            parameters=[{"robot_description": robot_description(profile, trailer=trailer)}]))
     planner = context.launch_configurations.get("planner", "auto")
     if planner == "auto":
-        planner = "truck_hybrid_astar"
-    if planner != "truck_hybrid_astar":
-        raise RuntimeError("Ackermann profiles require the Hybrid A* planner")
+        planner = default_planner(trailer)
+    if planner not in planner_options("simulation" if sim else "robot", trailer):
+        raise RuntimeError(f"Planner {planner} is incompatible with this mode and trailer setting")
+    hybrid_astar = planner == "truck_hybrid_astar"
     if selected("planning"):
         osm = map_dir / "lanelet2_map.osm"
-        if not osm.is_file():
+        if planner in ("truck_hybrid_astar", "v5_planner") and not osm.is_file():
             raise RuntimeError(f"{planner} needs reviewed drivable geometry: missing {osm}")
         map_specific = map_dir / f"{planner}.param.yaml"
+        package = "truck_hybrid_astar" if hybrid_astar else "planner"
         params = arg("planner_param_file") or (
-            str(map_specific) if map_specific.is_file() else _share(planner, "config", f"{planner}.param.yaml")
+            str(map_specific) if map_specific.is_file() else _share(package, "config", f"{planner}.param.yaml")
         )
+        planning = overrides["planning"] if hybrid_astar else overrides["paired_planning"]
+        if planner == "straight_line_planner":
+            planning = {**planning, "velocity_mps": _smoke_test_speed(params, profile)}
         # Explicit namespace makes launch_ros emit node-specific parameter files;
         # otherwise an older node-specific tuning file can beat profile overrides.
-        actions.append(Node(package=planner, executable="truck_hybrid_astar_node",
+        actions.append(Node(package=package, executable="truck_hybrid_astar_node" if hybrid_astar else planner,
                             name="planner", namespace="/", output="screen",
-                            parameters=[params, {"map_file": str(osm)},
-                                        overrides["planning"]]))
+                            parameters=[params, {"map_file" if hybrid_astar else "lanelet2_map_path": str(osm)}, planning]))
     if selected("control"):
         controller = arg("controller")
-        expected = ("truck_mpc", "truck_lqr")
+        expected = controller_options(trailer)
         if controller == "auto":
             controller = expected[0]
         if controller not in expected:
             raise RuntimeError(f"controller {controller} is incompatible with trailer:={str(trailer).lower()}; use {' or '.join(expected)}")
         if controller == "truck_mpc":
             overrides["control"]["min_acceleration_mps2"] = -profile["limits"]["acceleration"]
-        else:
+        elif controller in ("truck_lqr", "truck_trailer_lqr"):
             overrides["control"]["gain_floor_mps"] = min(.05, profile["limits"]["forward_speed"], profile["limits"]["reverse_speed"])
+        reference = {} if controller == "truck_trailer_mpc" else {
+            "reference_format": "hybrid_astar" if hybrid_astar else "agilex",
+            "reference_trajectory_topic": "/planning/hybrid_astar/trajectory" if hybrid_astar else "/planning/planner/trajectory"}
         actions.append(Node(package=controller, executable=controller, name=controller, namespace="/",
                             output="screen", parameters=[_share(controller, "config", f"{controller}.param.yaml"),
-                                {"reference_format": "hybrid_astar", "reference_trajectory_topic": "/planning/hybrid_astar/trajectory"},
-                                overrides["control"]]))
+                                reference, overrides["control"]]))
     if selected("visualization"):
         actions.append(Node(package="agilex_localization", executable="map_cloud_publisher", name="map_cloud_publisher",
                             parameters=[{"map_pcd_path": str(map_dir / "pointcloud_map.pcd")}]))
         actions.append(Node(package="agilex_bringup", executable="viz", name="agilex_viz",
                             parameters=[{"trailer": trailer}, overrides["viz"]]))
-        goal_description = robot_description(profile, static=True)
+        goal_description = robot_description(profile, static=True, trailer=trailer)
         # A static copy under goal/: viz_node places goal/base_link at the goal.
         actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
                             name="goal_state_publisher", namespace="goal",
@@ -264,10 +271,25 @@ def _setup(context) -> list:
         calibration_file = str((_maps_dir().parent if _maps_dir() else Path.cwd()) / "config" / "hitch_calibration.yaml")
         actions.append(Node(package="lidar_hitch_angle", executable="hitchangle_filtered", name="hitch_angle_estimator", output="screen",
                             parameters=[_share("lidar_hitch_angle", "config", "lidar_hitch_angle.param.yaml"),
-                                        {"calibration_file": calibration_file}]))
+                                        {"calibration_file": calibration_file, **overrides["hitch"]}]))
     if selected("joy") and flag("joy"):
         actions.append(Node(package="joy", executable="joy_node", name="joy_node"))
     return _supervise([LogInfo(msg=f"agilex component={component}, sim={sim}, trailer={trailer}")] + actions)
+
+
+def _smoke_test_speed(parameter_file, profile):
+    """Keep the configured travel direction while respecting profile limits."""
+    import math
+    import yaml
+    values = yaml.safe_load(Path(parameter_file).read_text()) or {}
+    speed = .3
+    for section in ("/**", "planner", "/planner"):
+        speed = values.get(section, {}).get("ros__parameters", {}).get("velocity_mps", speed)
+    speed = float(speed)
+    if not math.isfinite(speed):
+        raise RuntimeError("Straight-line speed must be finite")
+    limit = profile["limits"]["forward_speed" if speed >= 0 else "reverse_speed"]
+    return math.copysign(min(abs(speed), limit), speed)
 
 
 def _differential_actions(context, profile, runtime, component, simulation):
@@ -414,7 +436,7 @@ def generate_launch_description() -> LaunchDescription:
         "receive_only": ("false", "CAN telemetry only; never transmit or request control"),
         "sim": ("false", "true: simulator instead of the robot"),
         "steer_delay_s": ("", "simulator steering dead time in seconds; empty uses sim.param.yaml"),
-        "trailer": ("false", "true: requires a compatible profile-based trailer adapter"),
+        "trailer": ("false", "attach the trailer configured in the saved vehicle profile"),
         "planner": ("auto", "auto | truck_hybrid_astar | v5_planner | planner | straight_line_planner | differential_planner"),
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr | differential_controller"),
         "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),

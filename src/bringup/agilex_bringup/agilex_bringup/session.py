@@ -71,7 +71,6 @@ def default_planner(trailer, kinematics="ackermann"):
 def planner_options(mode, trailer, kinematics="ackermann"):
     return [name for name, (_, needs, simulation_only) in PLANNERS.items()
             if _compatible(name, kinematics) and needs in (None, trailer)
-            and (kinematics != "ackermann" or trailer or name == "truck_hybrid_astar")
             and (mode == "simulation" or not simulation_only)]
 
 
@@ -181,7 +180,7 @@ class SessionConfig:
         if not path:
             return replace(self, **{**values, "planner": "", "controller": "", "trailer": False})
         kinematics = load_profile(path)["kinematics"]
-        if mode == "simulation" and kinematics == "differential" and values.get("operation", self.operation) in ("manual", "mapping"):
+        if mode == "simulation":
             values["operation"] = "autonomy"
         if kinematics != "ackermann":
             trailer = values["trailer"] = False
@@ -406,7 +405,8 @@ class Session:
             components = tuple(dict.fromkeys((*config.runtime.components,
                                               *(node.component for node in config.runtime.nodes))))
         else:
-            components = tuple(dict.fromkeys(("tf", *(node.component for node in config.runtime.nodes))))
+            components = tuple(dict.fromkeys(("tf", *(node.component for node in config.runtime.nodes),
+                                              *(("hitch",) if config.trailer else ()))))
         self.start(config, components)
         self.sensor_recording = True
         try:

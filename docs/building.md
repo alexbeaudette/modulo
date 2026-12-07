@@ -5,7 +5,8 @@ builds the sensor/localization subset and installs the offline backend.
 `./scripts/setup.sh sensors`, `./scripts/setup.sh sim` and `./scripts/setup.sh all` cover other uses.
 Normal runs need no repeated setup: `./scripts/map.sh record <name>` records
 and creates a map with an explicitly calibrated offline mapping setup. Terminal simulation requires
-`./launch_terminals.sh sim vehicle_profile:=/path/to/vehicle.json`. The app's profile-based map creation is not integrated.
+`./launch_terminals.sh sim vehicle_profile:=/path/to/vehicle.json`. The app's Make map
+uses the sensor calibration saved with a profile-based recording.
 
 The table below is for selective builds and troubleshooting. Scripts source
 ROS and their overlay automatically. For direct `ros2` commands, source
@@ -34,6 +35,9 @@ The `controller` and `sim` profiles include `truck_mpc`, `truck_trailer_mpc`,
 `truck_lqr` and `truck_trailer_lqr`. LQR gains are calculated with SciPy in
 Python; MATLAB and the thesis folders are not needed on the ROS machine.
 Optional controllers remain outside the sensor-only build dependency closure.
+The simulation build also includes native Truck Hybrid A*, the paired-reference
+V5/straight-line planners and the differential runtime, so either supplied
+vehicle profile can simulate after this build.
 Rebuild after pulling the new packages, then run
 `./scripts/test_software.sh controller`. The LQR additions have not been built
 or run under ROS on the Windows development machine.

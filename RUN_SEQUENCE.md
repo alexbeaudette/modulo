@@ -9,7 +9,9 @@ Run commands from this workspace. The app starts without a selected vehicle.
 1. Select a saved vehicle profile, or create one through **Vehicle Builder…**.
 2. In the builder, check dimensions, limits, base I/O and sensor connections/mounts.
 3. Save and select the profile while the session is stopped.
-4. Choose Simulation or Robot and an available operation.
+4. Choose Simulation, or choose Robot and an available operation. For an Ackermann
+   trailer session, configure the trailer in Vehicle Builder, save and select the
+   profile, then turn Trailer on.
 5. For autonomy, select an existing reviewed map, Start, place Initial pose,
    wait for the profile's required feedback, Engage and Set goal.
 6. Disengage to stop motion while observing; Stop to close the session.
@@ -37,6 +39,7 @@ Terminal simulation also requires an explicit profile:
 
 ```bash
 ./launch_terminals.sh sim vehicle_profile:="$PWD/config/vehicles/diff_drive_robot.json"
+./launch_terminals.sh sim vehicle_profile:="$PWD/config/vehicles/agilex_hunter_2.json" trailer:=true
 ```
 
 Use the app/session manager for supervised hardware operation. Device paths and

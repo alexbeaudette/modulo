@@ -185,7 +185,7 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
     Software availability is checked by check_launch; live readiness is checked
     by the manager. Neither is confused with profile/schema validity here.
     """
-    from .vehicle_profiles import axle_count, sensor_connection
+    from .vehicle_profiles import axle_count, hitch_geometry, sensor_connection
 
     if profile is None:
         return RuntimePlan(operation, (), (), (), operations=(), problem="Select a saved vehicle profile",
@@ -195,6 +195,9 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
     hardware = profile.get("hardware", {})
     base = adapter_id(hardware)
     operations = (("manual", "autonomy", "mapping") if kind == "differential" and mode == "robot" else ("autonomy",))
+    trailer_problem = ("Configure a trailer in Vehicle Builder → Trailer." if profile.get("trailer") is None else
+                       "Fit a rear hitch in Vehicle Builder → Geometry." if not hitch_geometry(profile)["enabled"] else
+                       "Trailer planning requires a positive rear hitch offset." if hitch_geometry(profile)["offset"] <= 0 else "")
     problem = ""
     if mode == "simulation":
         if kind == "differential":
@@ -212,8 +215,8 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
             problem = f"{kind} simulation is a placeholder; choose Robot / Manual for a supported base."
         elif axle_count(profile) != 2:
             problem = "Multi-axle Ackermann simulation is a placeholder."
-        elif trailer:
-            problem = "Trailer integration requires a profile-based trailer adapter."
+        elif trailer and trailer_problem:
+            problem = trailer_problem
         elif operation != "autonomy":
             problem = "Manual simulation is not supported by this simulator."
         return RuntimePlan(operation, ("tf", "sim", "visualization"),
@@ -225,8 +228,12 @@ def resolve_runtime(profile, *, mode="simulation", trailer=False, operation="aut
         if axle_count(profile) != 2:
             problem = "Hunter CAN requires a two-axle Ackermann vehicle."
         elif trailer:
-            problem = "Trailer integration requires a profile-based trailer adapter."
+            problem = trailer_problem
         sensor_specs, sensor_connections, sensors, sensor_problems = sensor_nodes(profile)
+        if trailer and any(sensor["type"] in ("helios", "airy") and
+                           any(abs(sensor[axis]) > 1e-6 for axis in ("roll", "pitch", "yaw"))
+                           for sensor in profile["sensors"]):
+            sensor_problems.append("Trailer hitch estimation requires a level, forward-facing LiDAR mounting.")
         if not {"lidar", "imu"} <= {node.component for node in sensor_specs}:
             sensor_problems.append("Ackermann localization requires configured LiDAR and IMU adapters.")
         if sensor_problems and not problem:

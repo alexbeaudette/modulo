@@ -2,7 +2,7 @@
 
 ## PS4 gamepad without the robot
 
-This checks the input part of stage 1 of the [bring-up order](../README.md#bring-up-order).
+This checks the input part of the [run sequence](../RUN_SEQUENCE.md).
 Connect the PS4 controller using a USB data cable or pair it over Bluetooth.
 For Bluetooth, disconnect its USB cable, turn the controller off, then hold
 **SHARE + PS** until the light bar flashes. In Ubuntu **Settings → Bluetooth**,

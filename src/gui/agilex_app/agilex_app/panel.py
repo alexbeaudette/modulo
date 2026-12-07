@@ -157,6 +157,8 @@ class Panel(QtWidgets.QScrollArea):
         self._hitch_calibration(layout)
         note = QtWidgets.QLabel("Software stop only: the robot's e-stop stays independent.")
         note.setObjectName("note")
+        self.hardware_note = note
+        note.hide()
         layout.addWidget(note)
         layout.addStretch()
         view.followChanged.connect(self._sync_follow)
@@ -324,7 +326,9 @@ class Panel(QtWidgets.QScrollArea):
         setup.addWidget(modes)
         self.operation_box = QtWidgets.QComboBox()
         self.operation_box.activated.connect(lambda *_: self._send_setup())
-        setup.addWidget(self._row("Operation", self.operation_box))
+        self.operation_row = self._row("Operation", self.operation_box)
+        self.operation_row.hide()
+        setup.addWidget(self.operation_row)
         self.trailer = ToggleSwitch()
         self.trailer.setChecked(True)
         self.trailer_row = self._row("Trailer", self.trailer)
@@ -338,16 +342,6 @@ class Panel(QtWidgets.QScrollArea):
             row = self._row(label, combo)
             self.autonomy_rows.append(row)
             setup.addWidget(row)
-        self.robot_io = QtWidgets.QWidget()
-        io = QtWidgets.QVBoxLayout(self.robot_io)
-        io.setContentsMargins(0, 0, 0, 0)
-        io.setSpacing(6)
-        self.can, self.imu = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
-        for label, edit in (("CAN", self.can), ("IMU port", self.imu)):
-            edit.editingFinished.connect(self._send_setup)
-            io.addWidget(self._row(label, edit))
-        self.robot_io.hide()
-        setup.addWidget(self.robot_io)
         session.addWidget(self.setup)
         self.max_speed = QtWidgets.QDoubleSpinBox()
         self.max_speed.setRange(.05, 3.)
@@ -640,14 +634,14 @@ class Panel(QtWidgets.QScrollArea):
                        "in the next second. Send the goal again to continue.",
                 "lidar": "Stop when the truck or trailer would come within the collision margin of anything the "
                          "LiDAR sees (red points on the map) in the next second. Robot only."}
-        self.collision_rows = []
+        self.collision_sources = {}
         for source, label in (("map", "Map stop"), ("lidar", "LiDAR stop")):
             switch = ToggleSwitch()
             switch.setChecked(self.bridge.collision_stop[source])
             switch.setToolTip(tips[source])
             switch.clicked.connect(lambda on, source=source: self.bridge.set_collision_stop(source, on))
             row = self._row(label, switch)
-            self.collision_rows.append(row)
+            self.collision_sources[source] = row
             vehicle.addWidget(row)
 
     def _goal(self, layout):
@@ -735,6 +729,7 @@ class Panel(QtWidgets.QScrollArea):
         view.addWidget(self._row("Follow vehicle", self.follow))
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(6)
+        self.layer_buttons = {}
         for index, name in enumerate(LAYERS):
             button = QtWidgets.QPushButton(name)
             button.setObjectName("layer")
@@ -742,6 +737,7 @@ class Panel(QtWidgets.QScrollArea):
             button.setChecked(self.view.layers[name])
             button.setCursor(QtCore.Qt.PointingHandCursor)
             button.clicked.connect(lambda on, name=name: self.view.set_layer(name, on))
+            self.layer_buttons[name] = button
             grid.addWidget(button, index // 4, index % 4)
         view.addLayout(grid)
 
@@ -754,10 +750,9 @@ class Panel(QtWidgets.QScrollArea):
 
     def _setup_fields(self):
         return dict(vehicle_profile=self._vehicle_path, mode="robot" if self.robot.isChecked() else "simulation", trailer=self.trailer.isChecked(),
-                    operation=self.operation_box.currentData() or "",
+                    operation=(self.operation_box.currentData() or "") if self.robot.isChecked() else "autonomy",
                     map=self.map_box.currentData() or "", planner=self.planner_box.currentData() or "",
-                    controller=self.controller_box.currentData() or "", can_interface=self.can.text().strip(),
-                    imu_port=self.imu.text().strip(), steer_delay_s=self.sim_delay.value(),
+                    controller=self.controller_box.currentData() or "", steer_delay_s=self.sim_delay.value(),
                     max_speed_mps=self.max_speed.value())
 
     def _send_setup(self):
@@ -812,8 +807,9 @@ class Panel(QtWidgets.QScrollArea):
                                               operation=getattr(status, "operation", "autonomy") if self.connected else
                                               ("manual" if kind == "differential" and self.robot.isChecked() else "autonomy"),
                                               trailer=self.trailer.isChecked())
-                    self.profile_hint.setText(KINEMATICS[kind] + " · " + CONNECTIONS[profile["hardware"]["transport"]] +
-                                              " · " + (runtime.problem or ("Manual / Pure Pursuit autonomy" if kind == "differential" else "Truck-only simulation")))
+                    mode = "Simulation" if self.simulation.isChecked() else CONNECTIONS[profile["hardware"]["transport"]]
+                    detail = runtime.problem or ("Trailer attached" if self.trailer.isChecked() else "")
+                    self.profile_hint.setText(" · ".join(part for part in (KINEMATICS[kind], mode, detail) if part))
                 except (ValueError, OSError) as error:
                     self.profile_hint.setText(str(error))
             else:
@@ -855,8 +851,10 @@ class Panel(QtWidgets.QScrollArea):
         self._fill(self.operation_box, operations, [{"manual": "Manual driving", "autonomy": "Autonomous driving", "mapping": "2D mapping (SLAM)"}[name] for name in operations],
                    getattr(status, "operation", "autonomy"))
         self.operation_box.blockSignals(False)
+        self.operation_row.setVisible(status.mode == "robot")
         manual = getattr(status, "operation", "autonomy") in ("manual", "mapping")
-        self.trailer_row.setVisible(not manual and status.controller != "differential_controller")
+        self.trailer_row.setVisible(not manual and status.controller in
+                                   ("truck_mpc", "truck_lqr", "truck_trailer_mpc", "truck_trailer_lqr"))
         for row in self.autonomy_rows:
             row.setVisible(not manual)
         self._fill(self.map_box, list(status.maps), list(status.maps), status.map)
@@ -864,14 +862,12 @@ class Panel(QtWidgets.QScrollArea):
         self._fill(self.controller_box, list(status.controllers), list(status.controller_labels), status.controller)
         for combo in (self.map_box, self.planner_box, self.controller_box):
             combo.blockSignals(False)
-        if not self.can.hasFocus():
-            self.can.setText(status.can_interface)
-        if not self.imu.hasFocus():
-            self.imu.setText(status.imu_port)
-        self.robot_io.setVisible(False)
 
     def _show_session(self, status):
         connected, state = self.connected, self.state
+        robot = connected and status.mode == "robot"
+        self.hardware_note.setVisible(robot)
+        self.layer_buttons["LiDAR"].setVisible(robot or not connected)
         manual = connected and getattr(status, "operation", "autonomy") in ("manual", "mapping")
         self.fit_button.setText("Fit view" if manual else "Fit map")
         self.goal_card.setVisible(not manual)
@@ -1025,8 +1021,9 @@ class Panel(QtWidgets.QScrollArea):
         self.base_diagnostic_row.setVisible(manual or differential and status.mode == "robot")
         self.planner_row.setVisible(not manual)
         self.controller_row.setVisible(differential and not manual)
-        for row in self.collision_rows:
-            row.setVisible(not manual)
+        collision_planner = self.connected and status.planner == "v5_planner"
+        for source, row in self.collision_sources.items():
+            row.setVisible(not manual and collision_planner and (source == "map" or status.mode == "robot"))
         if bridge.odometry.fresh(0.5):
             speed = bridge.odometry.value[3]
             if self.speed.text() != f"{abs(speed):.2f}":
@@ -1040,7 +1037,7 @@ class Panel(QtWidgets.QScrollArea):
             set_chip(self.direction, "No odometry", "")
         mode = CONTROL_MODES.get(bridge.control_mode.value, ("No command", "")) \
             if bridge.control_mode.fresh(0.5) else None
-        self.mode.setVisible(mode is not None)
+        self.mode.setVisible(mode is not None and (not self.connected or status.mode == "robot"))
         if mode:
             set_chip(self.mode, *mode)
         commanded = bridge.command.fresh(0.5)

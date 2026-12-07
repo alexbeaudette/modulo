@@ -23,7 +23,7 @@ def main():
     components = list(runtime.components)
     if workflow in ("sensors", "mapping"):
         driver_components = {node.component for node in runtime.nodes}
-        components = [name for name in components if name == "tf" or name in driver_components]
+        components = [name for name in components if name in ("tf", "hitch") or name in driver_components]
     elif config.operation == "autonomy":
         components += ["control", "planning"]
     if joy == "true" and "joy" not in components:
