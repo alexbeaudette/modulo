@@ -1,5 +1,6 @@
 """Shared simulation/experiment lifecycle, independent of the display."""
 from dataclasses import dataclass, field, replace
+from copy import deepcopy
 from math import isfinite
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import time
 
 from .vehicle_profiles import load_profile
 from .vehicle_runtime import resolve_runtime
+from .profile_changes import ProfileChanges
 
 MODES = ("simulation", "robot")
 # id: (label, required trailer setting or None for either, simulation only)
@@ -203,7 +205,10 @@ class SessionConfig:
 
     @property
     def profile(self):
-        profile = load_profile(self.vehicle_profile)
+        return self.profile_with_limits(load_profile(self.vehicle_profile))
+
+    def profile_with_limits(self, source):
+        profile = deepcopy(source)
         profile["limits"]["forward_speed"] = self.max_speed_mps
         profile["limits"]["reverse_speed"] = min(profile["limits"]["reverse_speed"], self.max_speed_mps)
         return profile
@@ -276,6 +281,7 @@ class Session:
         self.root = Path(root)
         self.config = None
         self.profile_snapshot = ""
+        self.profile_changes = ProfileChanges()
         self.runtime = None
         self._runtime_key = None
         self.processes = {}
@@ -330,9 +336,9 @@ class Session:
     def start(self, config, components=None, log_dir=None):
         if self.processes:
             raise RuntimeError("Stop the current session before changing configuration")
-        profile = config.profile if config.vehicle_profile else None
-        self.reverse_speed_limit = (load_profile(config.vehicle_profile)["limits"]["reverse_speed"]
-                                    if config.vehicle_profile else None)
+        source = load_profile(config.vehicle_profile) if config.vehicle_profile else None
+        profile = config.profile_with_limits(source) if source is not None else None
+        self.reverse_speed_limit = source["limits"]["reverse_speed"] if source is not None else None
         runtime = config.runtime_for_profile(profile)
         runtime.require_supported()
         components = components or runtime.components
@@ -349,6 +355,7 @@ class Session:
         (self.log_dir / "runtime.json").write_text(json.dumps(asdict(runtime), indent=2))
         if config.vehicle_profile:
             self.profile_snapshot = str(snapshot.resolve())
+            self.profile_changes.start(config.vehicle_profile, source)
         if config.mode == "robot":
             for component, connection in runtime.connections:
                 if component not in components:

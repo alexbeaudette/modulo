@@ -12,7 +12,8 @@ import rclpy
 
 from . import theme
 from .map_view import MapView
-from .panel import RECORDING, Panel
+from .panel import Panel
+from .panel_state import RECORDING
 from .qt import BINDING, QtCore, QtWidgets
 from .ros import RosBridge
 

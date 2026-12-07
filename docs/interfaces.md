@@ -71,7 +71,7 @@ copy of the model under `goal/` that the viz node places at the goal
 | `/robot_description`, `/goal/robot_description` | `std_msgs/String` (latched): model URDF, and its static goal copy | `robot_state_publisher` | RViz |
 | `/viz/truck_reference` | `nav_msgs/Path` (latched) | viz | RViz |
 | `/viz/vehicle` | `visualization_msgs/MarkerArray`: red trailer box while the hitch angle is stale | viz | RViz |
-| `/agilex/session/status` | `agilex_msgs/SessionStatus` (latched) | GUI session manager | AgileX RViz panel |
+| `/agilex/session/status` | `agilex_msgs/SessionStatus` (latched) | GUI session manager | Driving app, AgileX RViz panel |
 | `/joy` | `sensor_msgs/Joy` | `joy_node` (optional) | vehicle node |
 
 Service: `/vehicle/engage` (`std_srvs/Trigger`) asks the chassis for CAN
@@ -122,6 +122,14 @@ Rejected fits remain visible on `/hitch_angle_raw` and calibration status, but
 do not refresh `/vehicle/trailer_state`; calibration status has a null filtered
 angle in this case. Rejected measurements cancel angular-velocity extrapolation.
 Out-of-range estimates are withheld rather than clamped to a plausible angle.
+
+The session status fields `profile_changed` and `profile_change_message` report
+saved edits against the source profile captured at Start. They are advisory:
+the current session uses its frozen snapshot, and readiness/motion permissions
+continue to follow that runtime. Temporary session speed/delay adjustments do
+not mark the saved profile as changed. Rebuild `agilex_msgs` and restart the
+manager and GUI together after this message change (`./scripts/build.sh sim`
+includes the interface and its consumers).
 
 ## Conventions
 

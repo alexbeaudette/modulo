@@ -42,6 +42,14 @@ geometry, motion limits, base connection and sensor placement/connections.
 while stopped. Start freezes its contents under `log/gui_*/vehicle_profile.json`;
 later component launches and recordings use that snapshot until Stop.
 
+Saving an edit during a session shows **Profile updated · Stop and Start to
+apply** below the vehicle selector. The supervisor compares the saved profile
+with the source loaded at Start; temporary session speed and steering-delay
+adjustments do not trigger this notice. Formatting-only saves also leave it
+clear. Missing or invalid saved files show a repair notice while the current
+session continues using its frozen snapshot. Stop hides the notice, and a
+successful new Start captures the saved profile again.
+
 New profiles use editable estimated dimensions and have no connected hardware,
 sensors, hitch or trailer. The app does not substitute a vehicle model or device path
 when a profile is missing.
@@ -167,3 +175,9 @@ do not add manufacturer/name branches to the GUI or supervisor.
 Direct launch requires `vehicle_profile:=/path/to/profile.json`. Connections are
 read from that file; legacy CAN/IMU message fields do not override a profile.
 The terminal launcher derives its panes and device checks from the same runtime.
+
+The GUI panel assembles dedicated profile, session, mapping, vehicle feedback,
+goal, view and calibration widgets. The ROS supervisor owns shared session
+state and delegates command dispatch to `supervisor_commands.py`, readiness and
+watchdogs to `supervisor_feedback.py`, and background work to `supervisor_jobs.py`.
+`profile_changes.py` compares saved edits independently of runtime overrides.

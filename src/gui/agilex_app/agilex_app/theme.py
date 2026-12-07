@@ -54,6 +54,8 @@ QToolTip { background: #1f232b; color: #e6e9ef; border: 1px solid #323844; paddi
 #AgilexPanel QLabel#unit { color: #8b93a3; font-size: 10pt; }
 #AgilexPanel QLabel#message { color: #c9ced8; }
 #AgilexPanel QLabel#message[tone="bad"] { color: #f04f5f; }
+#AgilexPanel QLabel#profileRestartHint { color: #f5a524; background: rgba(245, 165, 36, 0.10);
+  border: 1px solid rgba(245, 165, 36, 0.30); border-radius: 6px; padding: 7px 9px; }
 #AgilexPanel QLabel#note { color: #6f7787; font-size: 7.5pt; }
 #AgilexPanel QFrame#card { background: #1f232b; border: 1px solid #2b303a; border-radius: 10px; }
 

@@ -382,7 +382,7 @@ def test_lidar_timing_records_interruption_and_keeps_watchdog_freshness(manager,
     import json
     from types import SimpleNamespace
     from sensor_msgs.msg import PointCloud2
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_feedback as node_module
 
     node, _ = manager
     published, warnings = [], []
@@ -416,7 +416,7 @@ def test_lidar_timing_records_interruption_and_keeps_watchdog_freshness(manager,
 def test_lidar_timing_detects_source_gap_even_with_regular_delivery(manager, monkeypatch):
     from types import SimpleNamespace
     from sensor_msgs.msg import PointCloud2
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_feedback as node_module
 
     node, _ = manager
     warnings = []
@@ -467,7 +467,7 @@ def test_engage_waits_for_feedback_and_stale_feedback_stops_motion(manager):
 
 
 def test_can_startup_wait_requires_new_feedback_and_holds_stop(manager, monkeypatch):
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_feedback as node_module
 
     node, stops = manager
     node.session.config = SupervisorConfig(mode="robot")
@@ -490,7 +490,7 @@ def test_can_startup_wait_requires_new_feedback_and_holds_stop(manager, monkeypa
 
 
 def test_can_startup_wait_times_out_when_feedback_never_returns(manager, monkeypatch):
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_feedback as node_module
 
     node, stops = manager
     node.session.config = SupervisorConfig(mode="robot")
@@ -517,7 +517,7 @@ def test_a_component_that_exits_stops_the_session(manager):
 
 @pytest.mark.parametrize("sensor", ["LiDAR", "Hitch angle"])
 def test_robot_sensor_gap_pauses_without_restarting_and_recovers(manager, monkeypatch, sensor):
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_feedback as node_module
 
     node, stops = manager
     command(node, "START")
@@ -550,7 +550,7 @@ def test_robot_sensor_gap_pauses_without_restarting_and_recovers(manager, monkey
 
 @pytest.mark.parametrize("sensor", ["LiDAR", "Hitch angle", "Pose", "Steering", "IMU"])
 def test_robot_persistent_gap_disengages_and_other_feedback_stops_immediately(manager, monkeypatch, sensor):
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_feedback as node_module
 
     node, _ = manager
     command(node, "START")
@@ -706,7 +706,7 @@ class BlockingCheck:
 
 
 def test_manager_checks_sensors_only_on_an_idle_robot_and_stop_cancels(manager, monkeypatch):
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_commands as node_module
 
     node, _ = manager
     monkeypatch.setattr(node_module, "RuntimeSensorCheck", BlockingCheck)
@@ -884,7 +884,7 @@ def test_feedback_stop_keeps_goal_and_reengage_replans_once_planner_is_ready(man
 
 
 def test_nodes_just_stopped_get_time_to_leave_the_graph(manager, monkeypatch):
-    import agilex_bringup.session_node as node_module
+    import agilex_bringup.supervisor_jobs as node_module
 
     node, _ = manager
     monkeypatch.setattr(node_module, "GRAPH_SETTLE_S", 1.0)

@@ -30,6 +30,11 @@ frozen profile snapshot, so Stop and Start after editing settings. Switching to
 a different vehicle clears the supervisor's saved goal. Changing between
 profiles preserves the selected simulation/robot mode.
 
+Saving edits during a run displays **Profile updated · Stop and Start to apply**
+under the vehicle selector. The running session keeps its loaded geometry and
+connections. Runtime speed/delay adjustments and formatting-only file saves do
+not produce this notice. Missing or invalid saved profiles show a repair notice.
+
 ## Drive and observe
 
 Choose Simulation, or choose Robot and an available operation. Simulation always
@@ -90,3 +95,15 @@ to a device. Vehicle connections, sensor transforms, geometry and motion limits
 come from the selected saved profile; supported operations come from kinematics
 and registered adapters. See [vehicle profiles](../../../docs/vehicles.md) and
 [interfaces](../../../docs/interfaces.md) for extension contracts.
+
+## Code layout
+
+`panel.py` assembles widgets and distributes the latest session state. Each
+section owns its controls and callbacks: `profile_bar.py`, `session_controls.py`,
+`mapping_controls.py`, `vehicle_status.py`, `goal_controls.py`, `view_controls.py`
+and `hitch_controls.py`. Common card layouts, switches and gauges live in
+`widgets.py`; display constants live in `panel_state.py`.
+
+`ros.py` owns ROS subscriptions and service clients. The GUI reads the
+supervisor's `profile_changed` and `profile_change_message` status fields to
+display pending profile edits.

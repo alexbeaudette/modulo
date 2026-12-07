@@ -106,7 +106,7 @@ def test_clear_map_removes_old_overlays_and_keeps_live_vehicle_and_map(app, monk
     view.show_goal = True
     view.set_tool('goal')
     panel = Panel(bridge, view)
-    panel.clear_map.click()
+    panel.goal.clear_map.click()
     assert bridge.goal is None and not bridge.goal_sent
     assert len(cleared) == 1
     assert not view.show_goal and view.tool == ''
@@ -260,10 +260,10 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     panel = Panel(bridge, view)
     panel.show()
     panel.refresh()
-    assert panel.state_chip.text() == "Offline"
-    assert not panel.setup.isVisible() and not panel.actions.isVisible()
-    assert panel.speed.text() == "0.30" and panel.direction.text() == "Reverse"
-    assert "./launch.sh" in panel.message.text() + panel.message.toolTip()
+    assert panel.session.state_chip.text() == "Offline"
+    assert not panel.session.setup.isVisible() and not panel.session.actions.isVisible()
+    assert panel.vehicle.speed.text() == "0.30" and panel.vehicle.direction.text() == "Reverse"
+    assert "./launch.sh" in panel.session.message.text() + panel.session.message.toolTip()
     panel.bridge.status.set(SimpleNamespace(
         state=0, ready=False, message="Ready to start.", mode="simulation", trailer=False,
         map="lab", planner="truck_hybrid_astar", controller="truck_mpc", can_interface="can0",
@@ -272,9 +272,9 @@ def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
         controller_labels=["Truck MPC"], feedback=["Pose", "Steering"], feedback_fresh=[False, False],
         recording=False, log_dir=""))
     panel.refresh()
-    assert panel.setup.isVisible() and panel.primary.text() == "Start"
-    assert panel.planner_box.currentData() == "truck_hybrid_astar" and not panel.hitch_row.isVisible()
-    panel.primary.click()
+    assert panel.session.setup.isVisible() and panel.session.primary.text() == "Start"
+    assert panel.session.planner_box.currentData() == "truck_hybrid_astar" and not panel.vehicle.hitch_row.isVisible()
+    panel.session.primary.click()
     assert bridge.sent[-1][0] == "START"
 
 
@@ -305,16 +305,16 @@ def test_panel_displays_complete_selectable_launch_error(app, source):
     panel.refresh()
     app.processEvents()
     try:
-        assert panel.message.text() == error
-        assert panel.message.textFormat() == QtCore.Qt.PlainText
-        assert panel.message.textInteractionFlags() & QtCore.Qt.TextSelectableByMouse
+        assert panel.session.message.text() == error
+        assert panel.session.message.textFormat() == QtCore.Qt.PlainText
+        assert panel.session.message.textInteractionFlags() & QtCore.Qt.TextSelectableByMouse
         # The entire wrapped label fits inside the scrollable panel, including
         # long paths and the final recovery instruction, at either panel width.
         for width in (330, 380):
             panel.resize(width, 600)
             app.processEvents()
-            assert panel.message.height() >= panel.message.heightForWidth(panel.message.width())
-            assert panel.message.height() > 2 * panel.message.fontMetrics().lineSpacing()
+            assert panel.session.message.height() >= panel.session.message.heightForWidth(panel.session.message.width())
+            assert panel.session.message.height() > 2 * panel.session.message.fontMetrics().lineSpacing()
             assert panel.widget().width() <= panel.viewport().width()
     finally:
         panel.close()
@@ -341,17 +341,17 @@ def test_differential_planner_failure_survives_controller_updates_and_shows_perm
     panel.show()
     try:
         panel.refresh()
-        assert panel.planner_status.text() == error
-        assert panel.planner_status.wordWrap()
-        assert panel.controller_row.isVisible()
+        assert panel.vehicle.planner_status.text() == error
+        assert panel.vehicle.planner_status.wordWrap()
+        assert panel.vehicle.controller_row.isVisible()
         bridge.controller_status[status.controller] = "Track · segment 1/22"
         panel.refresh()
-        assert panel.planner_status.text() == error
+        assert panel.vehicle.planner_status.text() == error
         if enabled:
-            assert panel.controller_status.text() == "Track · segment 1/22"
+            assert panel.vehicle.controller_status.text() == "Track · segment 1/22"
         else:
-            assert "hold ROS enable" in panel.controller_status.text()
-            assert "Track" not in panel.controller_status.text()
+            assert "hold ROS enable" in panel.vehicle.controller_status.text()
+            assert "Track" not in panel.vehicle.controller_status.text()
     finally:
         panel.close()
         view.close()
@@ -375,7 +375,8 @@ def test_collision_stop_switches_publish_the_setting(app):
 
 
 def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app, monkeypatch):
-    from agilex_app.panel import Panel, IDLE, RECORDING, ENGAGED
+    from agilex_app.panel import Panel
+    from agilex_app.panel_state import IDLE, RECORDING, ENGAGED
     bridge = FakeBridge()
     bridge.hitch_calibration, bridge.hitch_points = Latest(), Latest()
     calls = []
@@ -385,37 +386,37 @@ def test_hitch_card_records_previews_zeros_and_rejects_stale_or_engaged_data(app
     panel.show()
     panel.connected, panel.state = True, IDLE
     status = SimpleNamespace(mode='robot', trailer=True)
-    panel._show_hitch_calibration(status)
-    assert panel.hitch_calibration_card.isVisible()
-    assert not panel.hitch_zero.isEnabled()
+    panel.calibration.refresh(status)
+    assert panel.calibration.isVisible()
+    assert not panel.calibration.hitch_zero.isEnabled()
     monkeypatch.setattr(QtWidgets.QInputDialog, 'getText', lambda *a, **kw: ('hitch_test', True))
-    panel.hitch_start.click()
+    panel.calibration.hitch_start.click()
     assert bridge.sent[-1] == ('RECORD_SENSORS', {'bag': 'hitch_test'})
-    assert panel.hitch_preview.isChecked()
+    assert panel.calibration.hitch_preview.isChecked()
     panel.state = RECORDING
     data = dict(ready=True, stationary=True, points=150, angle_deg=0.2, raw_deg=2., std_deg=0.1,
                 roi_x_min=-1.2, roi_x_max=-0.35, roi_y_half=0.65, roi_z_min=-0.1, roi_z_max=0.7,
                 hitch_angle_sign=-1.)
     bridge.hitch_calibration.set(data)
-    panel._show_hitch_calibration(status)
-    assert view.hitch_calibration and panel.hitch_zero.isEnabled()
-    assert 'ready to zero' in panel.hitch_readout.text()
-    panel.hitch_zero.click()
+    panel.calibration.refresh(status)
+    assert view.hitch_calibration and panel.calibration.hitch_zero.isEnabled()
+    assert 'ready to zero' in panel.calibration.hitch_readout.text()
+    panel.calibration.hitch_zero.click()
     assert calls == [None]
-    panel.hitch_apply.click()
+    panel.calibration.hitch_apply.click()
     assert calls[-1]['hitch_angle_sign'] == -1.
     assert calls[-1]['roi_x_min'] == -1.2
     bridge.hitch_calibration.at = -math.inf
-    panel._show_hitch_calibration(status)
-    assert not panel.hitch_zero.isEnabled()
+    panel.calibration.refresh(status)
+    assert not panel.calibration.hitch_zero.isEnabled()
     bridge.hitch_calibration.set(data)
     panel.state = ENGAGED
-    panel._show_hitch_calibration(status)
-    assert not panel.hitch_zero.isEnabled() and not panel.hitch_apply.isEnabled()
+    panel.calibration.refresh(status)
+    assert not panel.calibration.hitch_zero.isEnabled() and not panel.calibration.hitch_apply.isEnabled()
     assert not view.hitch_calibration
     status.trailer = False
-    panel._show_hitch_calibration(status)
-    assert not panel.hitch_calibration_card.isVisible()
+    panel.calibration.refresh(status)
+    assert not panel.calibration.isVisible()
     panel.close()
 
 
@@ -435,42 +436,42 @@ def test_sensors_card_checks_and_records_the_robot_sensors(app, monkeypatch):
         sensor_states=[2, 3, 0], bags=[])
     bridge.status.set(status)
     panel.refresh()
-    assert panel.sensors_card.isVisible()
-    assert (panel.check_sensors.text(), panel.record_sensors.text()) == ("Check sensors", "●  Record rosbag")
-    assert not panel.make_map.isEnabled() and panel.bag_box.currentText() == "No recordings yet"
-    assert [(chip.text(), chip.property("tone")) for chip in panel.sensor_chips] == \
+    assert panel.mapping.isVisible()
+    assert (panel.mapping.check_sensors.text(), panel.mapping.record_sensors.text()) == ("Check sensors", "●  Record rosbag")
+    assert not panel.mapping.make_map.isEnabled() and panel.mapping.bag_box.currentText() == "No recordings yet"
+    assert [(chip.text(), chip.property("tone")) for chip in panel.mapping.sensor_chips] == \
         [("LiDAR", "good"), ("IMU", "bad"), ("CAN", "")]
-    panel.check_sensors.click()
+    panel.mapping.check_sensors.click()
     assert bridge.sent[-1][0] == "CHECK_SENSORS"
     bridge.status.set(SimpleNamespace(**{**vars(status), "state": 5}))
     panel.refresh()
-    assert panel.state_chip.text() == "Checking…" and panel.check_sensors.text() == "Checking…"
-    assert not panel.check_sensors.isEnabled() and not panel.record_sensors.isEnabled() and panel.stop.isEnabled()
+    assert panel.session.state_chip.text() == "Checking…" and panel.mapping.check_sensors.text() == "Checking…"
+    assert not panel.mapping.check_sensors.isEnabled() and not panel.mapping.record_sensors.isEnabled() and panel.session.stop.isEnabled()
     bridge.status.set(SimpleNamespace(**{**vars(status), "state": 0}))
     panel.refresh()
-    panel.record_sensors.click()
+    panel.mapping.record_sensors.click()
     assert bridge.sent[-1][0] == "RECORD_SENSORS"
     bridge.status.set(SimpleNamespace(**{**vars(status), "state": 6, "recording": True}))
     panel.refresh()
-    assert panel.record_sensors.text().startswith("■  Stop  00:0") and not panel.primary.isEnabled()
-    panel.record_sensors.click()
+    assert panel.mapping.record_sensors.text().startswith("■  Stop  00:0") and not panel.session.primary.isEnabled()
+    panel.mapping.record_sensors.click()
     assert bridge.sent[-1][0] == "STOP"
     bridge.status.set(SimpleNamespace(**{**vars(status), "bags": ["mapping_2", "mapping_1"]}))
     panel.refresh()
-    assert panel.bag_box.currentData() == "mapping_2" and panel.make_map.isEnabled()
+    assert panel.mapping.bag_box.currentData() == "mapping_2" and panel.mapping.make_map.isEnabled()
     bridge.status.set(SimpleNamespace(**{**vars(status), "bags": ["mapping_20261017_184211", "lab_run"]}))
     panel.refresh()
-    assert [panel.bag_box.itemText(i) for i in range(2)] == ["Oct 17  18:42:11", "lab_run"]
+    assert [panel.mapping.bag_box.itemText(i) for i in range(2)] == ["Oct 17  18:42:11", "lab_run"]
     bridge.status.set(SimpleNamespace(**{**vars(status), "bags": ["mapping_2", "mapping_1"]}))
     panel.refresh()
-    panel.make_map.click()
+    panel.mapping.make_map.click()
     assert bridge.sent[-1] == ("MAKE_MAP", {"bag": "mapping_2", "map": ""})
     bridge.status.set(SimpleNamespace(**{**vars(status), "state": 7, "bags": ["mapping_2", "mapping_1"]}))
     panel.refresh()
-    assert panel.make_map.text() == "Making…" and not panel.make_map.isEnabled() and panel.stop.isEnabled()
+    assert panel.mapping.make_map.text() == "Making…" and not panel.mapping.make_map.isEnabled() and panel.session.stop.isEnabled()
     bridge.status.set(SimpleNamespace(**{**vars(status), "mode": "simulation"}))
     panel.refresh()
-    assert not panel.sensors_card.isVisible()
+    assert not panel.mapping.isVisible()
 
 
 def test_recording_and_map_name_dialogs(app, monkeypatch):
@@ -481,25 +482,25 @@ def test_recording_and_map_name_dialogs(app, monkeypatch):
     replies = iter([("  lab_drive_2  ", True), ("parking_north", True),
                     ("tracking_run", True), ("cancelled", False)])
     monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *args, **kwargs: next(replies))
-    panel.record_sensors.setEnabled(True)
-    panel.record_sensors.click()
+    panel.mapping.record_sensors.setEnabled(True)
+    panel.mapping.record_sensors.click()
     assert bridge.sent[-1] == ("RECORD_SENSORS", {"bag": "lab_drive_2"})
-    panel.bag_box.addItem("lab_drive_2", "lab_drive_2")
-    panel.make_map.setEnabled(True)
-    panel.make_map.click()
+    panel.mapping.bag_box.addItem("lab_drive_2", "lab_drive_2")
+    panel.mapping.make_map.setEnabled(True)
+    panel.mapping.make_map.click()
     assert bridge.sent[-1] == ("MAKE_MAP", {"bag": "lab_drive_2", "map": "parking_north"})
-    panel.record.setEnabled(True)
-    panel.record.click()
+    panel.profiles.record.setEnabled(True)
+    panel.profiles.record.click()
     assert bridge.sent[-1] == ("RECORD", {"bag": "tracking_run"})
     count = len(bridge.sent)
-    panel.record.click()
-    assert len(bridge.sent) == count and not panel.record.isChecked()
+    panel.profiles.record.click()
+    assert len(bridge.sent) == count and not panel.profiles.record.isChecked()
     # Stopping an active recording never asks for a name.
     panel.was_recording = True
-    panel.record.click()
+    panel.profiles.record.click()
     assert bridge.sent[-1] == ("STOP_RECORDING", {})
     panel.state = 6
-    panel.record_sensors.click()
+    panel.mapping.record_sensors.click()
     assert bridge.sent[-1] == ("STOP", {})
     panel.close()
 
@@ -523,10 +524,11 @@ def test_recording_shows_the_live_scan_around_the_vehicle(app):
 
 def test_terminals_button_follows_the_session_logs(app, monkeypatch):
     from agilex_app import panel as panel_module
+    from agilex_app import profile_bar as profile_module
 
     bridge = FakeBridge()
     panel = panel_module.Panel(bridge, MapView(bridge))
-    panel.has_terminator = True
+    panel.profiles.has_terminator = True
     panel.show()
     status = SimpleNamespace(
         state=2, ready=False, message="", mode="simulation", trailer=False, map="lab", planner="truck_hybrid_astar",
@@ -538,14 +540,14 @@ def test_terminals_button_follows_the_session_logs(app, monkeypatch):
     bridge.status.set(status)
     panel.refresh()
     started = []
-    monkeypatch.setattr(panel_module.subprocess, "Popen", lambda command, **kwargs: started.append(command))
+    monkeypatch.setattr(profile_module.subprocess, "Popen", lambda command, **kwargs: started.append(command))
     monkeypatch.setenv("AGILEX_STACK_ROOT", "/stack")
-    assert panel.terminals.isEnabled() and panel.state_chip.text() == "Observing"
-    panel.terminals.click()
+    assert panel.profiles.terminals.isEnabled() and panel.session.state_chip.text() == "Observing"
+    panel.profiles.terminals.click()
     assert started == [["/stack/scripts/watch_logs.sh", "/stack/log/gui_1", "planning", "control"]]
     bridge.status.set(SimpleNamespace(**{**vars(status), "log_dir": ""}))
     panel.refresh()
-    assert not panel.terminals.isEnabled()
+    assert not panel.profiles.terminals.isEnabled()
 
 
 @pytest.mark.parametrize("vehicle,planner,controller", [
@@ -569,19 +571,19 @@ def test_app_max_speed_is_editable_before_and_during_both_vehicle_sessions(app, 
             status.state = state
             bridge.status.set(status)
             panel.refresh()
-            assert panel.max_speed_row.isVisible() and panel.max_speed.isEnabled()
-            assert panel.max_speed.value() == .8
-            panel.max_speed.setValue(.35)
-            panel.max_speed.editingFinished.emit()
+            assert panel.session.max_speed_row.isVisible() and panel.session.max_speed.isEnabled()
+            assert panel.session.max_speed.value() == .8
+            panel.session.max_speed.setValue(.35)
+            panel.session.max_speed.editingFinished.emit()
             assert bridge.sent[-1] == ("SET_MAX_SPEED", {"max_speed_mps": .35})
-            assert panel._setup_fields()["max_speed_mps"] == .35
+            assert panel.session._setup_fields()["max_speed_mps"] == .35
         status.state = SessionStatus.STARTING
         bridge.status.set(status)
         panel.refresh()
-        assert not panel.max_speed.isEnabled()
+        assert not panel.session.max_speed.isEnabled()
         status.operation = "manual"
         panel.refresh()
-        assert not panel.max_speed_row.isVisible()
+        assert not panel.session.max_speed_row.isVisible()
     finally:
         panel.close()
         view.close()
@@ -600,23 +602,23 @@ def test_app_sim_steering_delay_is_editable_before_and_during_simulation(app):
         controllers=['truck_trailer_mpc'], controller_labels=['Truck-trailer MPC'], steer_delay_s=0.12)
     bridge.status.set(status)
     panel.refresh()
-    assert panel.sim_delay_row.isVisible() and panel.sim_delay.isEnabled()
-    assert panel.sim_delay.value() == 0.12
-    panel.sim_delay.setValue(0.2)
-    panel.sim_delay.editingFinished.emit()
+    assert panel.session.sim_delay_row.isVisible() and panel.session.sim_delay.isEnabled()
+    assert panel.session.sim_delay.value() == 0.12
+    panel.session.sim_delay.setValue(0.2)
+    panel.session.sim_delay.editingFinished.emit()
     assert bridge.sent[-1] == ('SET_SIM_STEERING_DELAY', {'steer_delay_s': 0.2})
-    assert panel._setup_fields()['steer_delay_s'] == 0.2
+    assert panel.session._setup_fields()['steer_delay_s'] == 0.2
     status.state = SessionStatus.ENGAGED
     status.steer_delay_s = 0.2
     bridge.status.set(status)
     panel.refresh()
-    assert not panel.setup.isEnabled() and panel.sim_delay.isEnabled()
-    panel.sim_delay.setValue(0.3)
-    panel.sim_delay.editingFinished.emit()
+    assert not panel.session.setup.isEnabled() and panel.session.sim_delay.isEnabled()
+    panel.session.sim_delay.setValue(0.3)
+    panel.session.sim_delay.editingFinished.emit()
     assert bridge.sent[-1] == ('SET_SIM_STEERING_DELAY', {'steer_delay_s': 0.3})
     status.mode = 'robot'
     panel.refresh()
-    assert not panel.sim_delay_row.isVisible()
+    assert not panel.session.sim_delay_row.isVisible()
     panel.close()
 
 
@@ -630,10 +632,10 @@ def test_simulation_hides_robot_controls_and_sends_autonomy_after_manual(app):
         vehicle_profile=str(ROOT / "config/vehicles/diff_drive_robot.json"), controller="differential_controller")
     bridge.status.set(status)
     panel.refresh()
-    assert panel.operation_row.isVisible() and panel.hardware_note.isVisible()
-    assert panel.sensors_card.isVisible() and panel.layer_buttons["LiDAR"].isVisible()
+    assert panel.session.operation_row.isVisible() and panel.hardware_note.isVisible()
+    assert panel.mapping.isVisible() and panel.view_controls.layer_buttons["LiDAR"].isVisible()
     # The click still sees the old operation list until the supervisor replies.
-    panel.simulation.click()
+    panel.session.simulation.click()
     assert bridge.sent[-1][1]["mode"] == "simulation"
     assert bridge.sent[-1][1]["operation"] == "autonomy"
     status.mode, status.operation, status.operations = "simulation", "autonomy", ["autonomy"]
@@ -642,24 +644,25 @@ def test_simulation_hides_robot_controls_and_sends_autonomy_after_manual(app):
     bridge.status.set(status)
     bridge.control_mode.set(1)
     panel.refresh()
-    assert not panel.operation_row.isVisible() and not panel.hardware_note.isVisible()
-    assert not panel.sensors_card.isVisible() and not panel.layer_buttons["LiDAR"].isVisible()
-    assert not panel.mode.isVisible() and not panel.collision_sources["lidar"].isVisible()
-    assert panel.collision_sources["map"].isVisible()
-    assert panel.sim_delay_row.isVisible() and panel.goal_card.isVisible()
+    assert not panel.session.operation_row.isVisible() and not panel.hardware_note.isVisible()
+    assert not panel.mapping.isVisible() and not panel.view_controls.layer_buttons["LiDAR"].isVisible()
+    assert not panel.vehicle.mode.isVisible() and not panel.vehicle.collision_sources["lidar"].isVisible()
+    assert panel.vehicle.collision_sources["map"].isVisible()
+    assert panel.session.sim_delay_row.isVisible() and panel.goal.isVisible()
     status.mode = "robot"
     bridge.status.set(status)
     panel.refresh()
-    assert panel.operation_row.isVisible() and panel.collision_sources["lidar"].isVisible()
-    assert not panel.sim_delay_row.isVisible()
+    assert panel.session.operation_row.isVisible() and panel.vehicle.collision_sources["lidar"].isVisible()
+    assert not panel.session.sim_delay_row.isVisible()
     status.planner = "truck_hybrid_astar"
     panel.refresh()
-    assert not any(row.isVisible() for row in panel.collision_sources.values())
+    assert not any(row.isVisible() for row in panel.vehicle.collision_sources.values())
     panel.close()
 
 
 def test_vehicle_selector_sends_profile_and_keeps_active_session_configuration(app, tmp_path, monkeypatch):
-    from agilex_app.panel import Panel, IDLE, ENGAGED
+    from agilex_app.panel import Panel
+    from agilex_app.panel_state import IDLE, ENGAGED
     from agilex_bringup.vehicle_profiles import save_profile, new_profile
     monkeypatch.setenv('AGILEX_STACK_ROOT', str(tmp_path))
     path = save_profile(new_profile())
@@ -667,17 +670,55 @@ def test_vehicle_selector_sends_profile_and_keeps_active_session_configuration(a
     view = MapView(bridge)
     panel = Panel(bridge, view)
     panel.connected, panel.state = True, IDLE
-    panel._select_profile(panel.vehicle_selector.findData(path))
+    panel.profiles._select_profile(panel.profiles.vehicle_selector.findData(path))
     command, fields = bridge.sent[-1]
     assert command == 'CONFIGURE'
     assert fields['vehicle_profile'] == path and not fields['trailer']
     assert fields['planner'] == ''  # supervisor resolves the selected profile's compatible planner
     assert fields['mode'] == 'simulation'  # selecting a profile preserves the user's mode
-    assert panel._vehicle_path == ''  # selection waits for the manager's status
+    assert panel.profiles._vehicle_path == ''  # selection waits for the manager's status
     panel.state = ENGAGED
-    panel._select_profile(panel.vehicle_selector.findData(path))
+    panel.profiles._select_profile(panel.profiles.vehicle_selector.findData(path))
     assert len(bridge.sent) == 1
     assert not bridge.reply[0] and 'Stop' in bridge.reply[1]
+
+
+def test_profile_restart_notice_keeps_active_profile_and_clears_after_restart(app, tmp_path, monkeypatch):
+    from agilex_app.panel import Panel
+    from agilex_bringup.vehicle_profiles import load_profile, new_profile, save_profile
+    from agilex_msgs.msg import SessionStatus
+
+    monkeypatch.setenv("AGILEX_STACK_ROOT", str(tmp_path))
+    path = save_profile(new_profile())
+    log = tmp_path / "active"
+    log.mkdir()
+    snapshot = log / "vehicle_profile.json"
+    snapshot.write_text(Path(path).read_text())
+    status = SessionStatus(state=2, mode="simulation", operation="autonomy", vehicle_profile=path,
+        controller="truck_mpc", planner="truck_hybrid_astar", ready=True, log_dir=str(log))
+    bridge = FakeBridge()
+    bridge.status.set(status)
+    panel = Panel(bridge, MapView(bridge))
+    panel.show()
+    panel.refresh()
+    assert not panel.profiles.restart_hint.isVisible()
+    profile = load_profile(path)
+    profile["kinematics"] = "four_wheel_steering"
+    save_profile(profile, path)
+    status.profile_changed = True
+    status.profile_change_message = "Profile updated · Stop and Start to apply"
+    panel.profiles._profile_refresh_at = 0.
+    panel.refresh()
+    assert panel.profiles.restart_hint.isVisible()
+    assert "Stop and Start" in panel.profiles.restart_hint.text()
+    assert "Ackermann" in panel.profiles.profile_hint.text()
+    assert panel.session.primary.text() == "Engage" and panel.session.primary.isEnabled()
+    assert not bridge.sent
+    status.profile_changed = False
+    status.profile_change_message = ""
+    panel.refresh()
+    assert not panel.profiles.restart_hint.isVisible()
+    panel.close()
 
 
 def test_manual_session_displays_built_vehicle_without_world_pose_or_map(app):
@@ -713,14 +754,14 @@ def test_manual_session_displays_built_vehicle_without_world_pose_or_map(app):
     assert window.view.frame == "base_link"
     assert np.linalg.norm(window.view.center) < 1.
     assert "vehicle" in window.view._models
-    assert not window.panel.goal_card.isVisible()
-    assert not window.panel.steering_row.isVisible()
-    assert window.panel.primary.text() == "Manual ready"
-    assert window.panel.base_diagnostic_row.isVisible()
-    assert window.panel.base_diagnostic.text() == diagnostic
+    assert not window.panel.goal.isVisible()
+    assert not window.panel.vehicle.steering_row.isVisible()
+    assert window.panel.session.primary.text() == "Manual ready"
+    assert window.panel.vehicle.base_diagnostic_row.isVisible()
+    assert window.panel.vehicle.base_diagnostic.text() == diagnostic
     bridge.base_diagnostic.at = 0.
     window._refresh_panel()
-    assert window.panel.base_diagnostic.text() == "—"
+    assert window.panel.vehicle.base_diagnostic.text() == "—"
     requested.clear()
     window.view.grab()
     assert requested and set(requested) == {"base_link"}
@@ -746,11 +787,11 @@ def test_slam_mapping_shows_save_and_disables_goals(app, monkeypatch):
     window._refresh_map()
     app.processEvents()
     assert window.view.frame == 'map'
-    assert not window.panel.goal_card.isVisible()
-    assert not window.panel.goal_tool.isEnabled()
-    assert not window.panel.primary.isEnabled()
-    assert window.panel.save_slam.isVisible() and window.panel.save_slam.isEnabled()
+    assert not window.panel.goal.isVisible()
+    assert not window.panel.goal.goal_tool.isEnabled()
+    assert not window.panel.session.primary.isEnabled()
+    assert window.panel.mapping.save_slam.isVisible() and window.panel.mapping.save_slam.isEnabled()
     monkeypatch.setattr(window.panel, '_new_name', lambda *_: 'new_room')
-    window.panel.save_slam.click()
+    window.panel.mapping.save_slam.click()
     assert bridge.sent[-1] == ('SAVE_SLAM_MAP', {'map': 'new_room'})
     window.close()
