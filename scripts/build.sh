@@ -23,6 +23,21 @@ selection=()
 if [[ $profile != all ]]; then
   selection=(--packages-up-to "${packages[@]}")
 fi
-exec colcon --log-base "log/build_$ROS_DISTRO" build --base-paths src \
-  --build-base "build/$ROS_DISTRO" --install-base "install/$ROS_DISTRO" \
-  --symlink-install "${selection[@]}" "$@"
+build_workspace() {
+  colcon --log-base "log/build_$ROS_DISTRO" build --base-paths src \
+    --build-base "build/$ROS_DISTRO" --install-base "install/$ROS_DISTRO" \
+    --symlink-install "${selection[@]}" "$@"
+}
+for argument in "$@"; do
+  if [[ $argument == --help || $argument == -h ]]; then
+    build_workspace "$@"
+    exit
+  fi
+done
+# Serialize builds before inspecting or clearing the shared generated output.
+mkdir -p "$STACK_ROOT/build"
+exec 9>"$STACK_ROOT/build/.agilex-$ROS_DISTRO.lock"
+flock -n 9 || { echo "Another build is already using ROS $ROS_DISTRO." >&2; exit 1; }
+python3 "$STACK_ROOT/scripts/build_state.py" prepare "$STACK_ROOT" "$ROS_DISTRO"
+build_workspace "$@"
+python3 "$STACK_ROOT/scripts/build_state.py" finish "$STACK_ROOT" "$ROS_DISTRO"
