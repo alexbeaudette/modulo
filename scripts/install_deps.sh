@@ -28,16 +28,18 @@ if [[ $profile == sim || $profile == all ]]; then
   sudo apt-get install -y python3-pyside6.qtwidgets 2>/dev/null || sudo apt-get install -y python3-pyqt5
 fi
 if [[ $profile == sim || $profile == all ]]; then
-  if ! python3 -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then
+  # Colcon's ROS entry points use the system interpreter, even in an active venv.
+  ros_python=/usr/bin/python3
+  if ! "$ros_python" -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then
     sudo apt-get install -y python3-osqp 2>/dev/null || true
-    if ! python3 -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then
-      python3 -m pip install --user --break-system-packages 'osqp>=1,<2'
+    if ! "$ros_python" -c "import osqp; assert int(osqp.__version__.split('.')[0]) == 1" 2>/dev/null; then
+      "$ros_python" -m pip install --user --break-system-packages 'osqp>=1,<2'
     fi
   fi
-  if ! python3 -c "import quadprog; from importlib.metadata import version; assert tuple(map(int, version('quadprog').split('.')[:3])) >= (0, 1, 13)" 2>/dev/null; then
-    python3 -m pip install --user --break-system-packages 'quadprog>=0.1.13,<0.2'
+  if ! "$ros_python" -c "import quadprog; from importlib.metadata import version; assert (0, 1, 13) <= tuple(map(int, version('quadprog').split('.')[:3])) < (0, 2, 0)" 2>/dev/null; then
+    "$ros_python" -m pip install --user --break-system-packages 'quadprog>=0.1.13,<0.2'
   fi
-  python3 -c "import numpy, scipy, osqp, yaml, serial; print('python dependencies OK')"
+  "$ros_python" -c "import numpy, scipy, osqp, quadprog, yaml, serial; print('python dependencies OK')"
 fi
 
 # Serial and CAN access without sudo for the IMU (dialout).
