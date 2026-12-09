@@ -17,6 +17,7 @@ source_ros() {
 
 source_stack() {
   source_ros
+  python3 "$STACK_ROOT/scripts/build_state.py" check "$STACK_ROOT" "$ROS_DISTRO" || return 1
   local setup=$STACK_ROOT/install/$ROS_DISTRO/local_setup.bash
   [[ -f $setup ]] || {
     echo "Build first: $STACK_ROOT/scripts/build.sh sensors (missing $setup)." >&2

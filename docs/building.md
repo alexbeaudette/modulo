@@ -42,6 +42,13 @@ Build artifacts are separated by ROS distribution (`build/$ROS_DISTRO`, `install
 ./scripts/build.sh all --event-handlers console_direct+
 ```
 
+When switching Git branches, run `./scripts/build.sh all` before launching. The build
+script records the branch and automatically clears generated build/install output
+when it changes, including older output without a branch record. It also removes
+broken generated symlinks on incremental builds. Logs, maps, recordings, and other
+ROS distributions are preserved. Launch scripts reject output from another branch
+or an unfinished build with a rebuild command. Stop running sessions before switching.
+
 ## System dependencies and permissions
 
 * `install_deps.sh` uses `apt` (requires `sudo`) and adds your user to the `dialout` group for IMU serial access—log out and back in for group changes to apply.
