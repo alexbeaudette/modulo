@@ -10,3 +10,6 @@ rosbags/
 maps/generated/
 config/hitch_calibration.yaml
 maps/backups
+
+# Local task inputs and scratch files
+/temp/

@@ -112,9 +112,10 @@ display pending profile edits.
 modulo uses a dark theme only. `agilex_app/assets/modulo-tokens.json` is the
 single palette source; `modulo.qss` uses semantic role placeholders resolved by
 `theme.py`. The supplied SVGs, small-size icons, generated PNGs and licensed
-Jost font faces are bundled as package data with their OFL license. The supplied
-font archive contains Jost; the app loads it directly from `assets/fonts/`,
-without requiring a system font installation. Vehicle models and ghost goals
+Jost font faces are bundled as package data with their OFL license. The app loads Jost directly from `assets/fonts/`, without requiring a system
+font installation. Master artwork, app icons and generated icon sizes live in
+`assets/`; the original font archive and temporary task files are not needed
+to build or run the app. Vehicle models and ghost goals
 retain their original URDF material colors, including wheel shading. Planner
 debug series use violet, lavender, beige and stone; collision/fault overlays
 retain red.

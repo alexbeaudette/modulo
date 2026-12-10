@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src/gui/agilex_app/agilex_app/assets/modulo-icon.svg" alt="modulo logo" width="112">
+</p>
+
 # modulo
 
 A visual, profile-driven ROS 2 platform for simulating, driving, and running autonomy on wheeled robots.
