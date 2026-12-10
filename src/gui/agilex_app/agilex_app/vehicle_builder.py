@@ -8,10 +8,11 @@ from agilex_bringup.vehicle_profiles import (
     KINEMATICS, SENSORS, TRAILER_TEMPLATE, available_profiles, load_profile, new_profile,
     runtime_problem, save_profile, validate, sensor_connection,
 )
-from . import theme
+from . import desktop, theme
 from .qt import QtCore, QtWidgets, Signal
 from .vehicle_preview import VehiclePreview
 from .connection_editor import ConnectionEditor
+from .widgets import BrandCard
 from .appearance_editor import AppearanceEditor, AppearancePreview
 
 GEOMETRY = {
@@ -32,7 +33,8 @@ class VehicleBuilder(QtWidgets.QMainWindow):
 
     def __init__(self, path="", parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Vehicle Builder")
+        self.setWindowTitle("modulo · Vehicle Builder")
+        self.setWindowIcon(theme.icon())
         self.resize(1360, 930)
         self.path = str(Path(path).expanduser().resolve()) if path else None
         self.dirty, self.loading = False, True
@@ -95,7 +97,17 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         self.preview_stack.addWidget(self.preview)
         self.trailer_preview = AppearancePreview()
         self.preview_stack.addWidget(self.trailer_preview)
-        splitter.addWidget(self.preview_stack)
+        preview_panel = QtWidgets.QWidget()
+        preview_layout = QtWidgets.QVBoxLayout(preview_panel)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setSpacing(8)
+        preview_layout.addWidget(self.preview_stack, 1)
+        brand_row = QtWidgets.QHBoxLayout()
+        brand_row.addStretch()
+        self.brand_card = BrandCard()
+        brand_row.addWidget(self.brand_card)
+        preview_layout.addLayout(brand_row)
+        splitter.addWidget(preview_panel)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([390, 920])
         self.preview.dimensionChanged.connect(self._edit_dimension)
@@ -453,7 +465,7 @@ class VehicleBuilder(QtWidgets.QMainWindow):
         self.preview.profile = self.profile
         self.preview.selected_sensor = self.sensor_list.currentRow()
         self.preview.update()
-        self.setWindowTitle(f"{self.profile['name'] or 'New vehicle'}{' *' if self.dirty else ''} — Vehicle Builder")
+        self.setWindowTitle(f"modulo · {self.profile['name'] or 'New vehicle'}{' *' if self.dirty else ''} — Vehicle Builder")
 
     def _select_sensor(self, index):
         self.sensor_editor.setEnabled(index >= 0)
@@ -569,7 +581,14 @@ class VehicleBuilder(QtWidgets.QMainWindow):
 
 
 def main():
-    app = QtWidgets.QApplication(sys.argv[:1])
+    try:
+        desktop.install()
+    except OSError as error:
+        print(f"Could not register modulo's desktop launcher: {error}", file=sys.stderr)
+    app = QtWidgets.QApplication([desktop.APP_ID])
+    app.setApplicationName("modulo")
+    app.setApplicationDisplayName("modulo")
+    app.setDesktopFileName(desktop.APP_ID)
     theme.apply(app)
     window = VehicleBuilder(sys.argv[1] if len(sys.argv) > 1 else '')
     window.show()

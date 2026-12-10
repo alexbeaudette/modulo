@@ -21,6 +21,8 @@ class SessionCard(Card):
         setup.setContentsMargins(0, 0, 0, 0)
         setup.setSpacing(6)
         modes, (self.simulation, self.robot) = self._segmented("Simulation", "Robot")
+        self.simulation.setObjectName("simulation")
+        self.robot.setObjectName("real")
         self.simulation.setChecked(True)
         setup.addWidget(modes)
         self.operation_box = QtWidgets.QComboBox()
@@ -81,7 +83,9 @@ class SessionCard(Card):
         self.primary.clicked.connect(self._primary)
         self.stop = QtWidgets.QPushButton("Stop")
         self.stop.setObjectName("danger")
-        self.stop.setMinimumHeight(38)
+        for button in (self.primary, self.stop):
+            button.setProperty("sessionAction", True)
+            button.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Minimum)
         self.stop.setToolTip("Stop every process this session started")
         self.stop.clicked.connect(lambda: self.bridge.send("STOP"))
         actions.addWidget(self.primary, 3)
@@ -177,7 +181,7 @@ class SessionCard(Card):
             set_chip(self.state_chip, STATE_NAMES[index], STATE_TONES[index])
             self._show_setup(status)
         else:
-            set_chip(self.state_chip, "Offline", "")
+            set_chip(self.state_chip, "Offline", "bad")
         self.setup.setVisible(connected)
         self.actions.setVisible(connected)
         self.setup.setEnabled(connected and state == IDLE)

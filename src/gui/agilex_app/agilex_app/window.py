@@ -1,16 +1,10 @@
-"""The AgileX app window: the AgileX panel beside a top-down map, without RViz.
-
-Start it with ./launch.sh, which runs the GUI session manager and this
-window; closing the window stops the session, as closing RViz does for
-./scripts/gui.sh. Run alone (python3 -m agilex_app), it shows the vehicle and
-dashboard of a session started elsewhere.
-"""
+"""modulo window: profile controls beside the live map."""
 import signal
 import sys
 
 import rclpy
 
-from . import theme
+from . import desktop, theme
 from .map_view import MapView
 from .panel import Panel
 from .panel_state import RECORDING
@@ -22,7 +16,8 @@ class Window(QtWidgets.QMainWindow):
     def __init__(self, bridge):
         super().__init__()
         self.bridge = bridge
-        self.setWindowTitle("AgileX")
+        self.setWindowTitle("modulo")
+        self.setWindowIcon(theme.icon())
         self.resize(1500, 960)
         self.view = MapView(bridge)
         self.panel = Panel(bridge, self.view)
@@ -57,7 +52,7 @@ class Window(QtWidgets.QMainWindow):
             self.view._map_image = self.view._map_rect = None
             self.bridge.map_cloud = None
             self.bridge.map_version += 1
-        # Frame the vehicle whenever a session starts, as the RViz panel does.
+        # Frame the vehicle whenever a session starts, using the current session pose.
         if self.panel.connected and self.panel.state == 2 and self._previous_state <= 1:
             self.view.frame_vehicle()
         elif self.panel.connected and self.panel.state == 0 and self._previous_state != 0:
@@ -74,9 +69,16 @@ def main():
     from rclpy.signals import SignalHandlerOptions
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)  # Ctrl+C closes the window instead
-    print(f"AgileX app: {BINDING} {QtCore.qVersion()}", flush=True)
-    app = QtWidgets.QApplication(sys.argv[:1])
-    app.setApplicationName("AgileX")
+    print(f"modulo: {BINDING} {QtCore.qVersion()}", flush=True)
+    try:
+        desktop.install()
+    except OSError as error:
+        print(f"Could not register modulo's desktop launcher: {error}", file=sys.stderr)
+    # Use a stable executable name for X11 WM_CLASS; Wayland uses desktopFileName.
+    app = QtWidgets.QApplication([desktop.APP_ID])
+    app.setApplicationName("modulo")
+    app.setApplicationDisplayName("modulo")
+    app.setDesktopFileName(desktop.APP_ID)
     theme.apply(app)
     bridge = RosBridge()
     bridge.start()

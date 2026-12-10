@@ -3,7 +3,7 @@
 <package format="3">
   <name>agilex_bringup</name>
   <version>0.1.0</version>
-  <description>One launch file for the whole stack (robot or simulator, with or without the trailer), the sensor mounting transforms, the lidar config, the RViz setup and the GUI session manager.</description>
+  <description>One launch file for the whole stack (robot or simulator, with or without the trailer), the sensor mounting transforms, the lidar config, the modulo GUI session manager.</description>
   <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
   <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
@@ -18,7 +18,6 @@
   <exec_depend>lifecycle_msgs</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
-  <exec_depend>rviz2</exec_depend>
   <exec_depend>joy</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>
@@ -27,8 +26,7 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
-  <!-- Optional launch components (including the agilex_description model and the
-       agilex_rviz panel) are selected by scripts/build.sh profiles.
+  <!-- Optional launch components (including the agilex_description model) are selected by scripts/build.sh profiles.
        Keeping them out of this dependency closure permits sensor-only builds.
        scripts/check_launch.py verifies selected runtime packages before launch. -->
 

@@ -10,7 +10,7 @@ def layout(session, names):
     panes = [{"title": name, "command": shlex.join([
         "bash", str(Path(session) / f"{name}.command.sh")])} for name in names]
     rows = [{"children": panes[i:i + columns]} for i in range(0, len(panes), columns)]
-    return {"layout": {"vertical": True, "AgileX": rows}}
+    return {"layout": {"vertical": True, "modulo": rows}}
 
 
 if __name__ == "__main__":

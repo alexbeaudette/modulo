@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The AgileX app: drive the simulator or the robot, check the sensors, record a rosbag and make a map.
-# First time: ./scripts/setup.sh (dependencies and build). The RViz version is ./scripts/gui.sh.
+# modulo: drive the simulator or the robot, check the sensors, record a rosbag and make a map.
+# First time: ./scripts/setup.sh (dependencies and build).
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/scripts/common.sh"
 source_ros
@@ -10,4 +10,4 @@ source_stack
   exit 1
 }
 export AGILEX_STACK_ROOT="$STACK_ROOT"
-exec python3 -m agilex_bringup.session_node --app "$@"
+exec python3 -m agilex_bringup.session_node "$@"

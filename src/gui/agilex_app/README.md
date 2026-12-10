@@ -107,3 +107,31 @@ and `hitch_controls.py`. Common card layouts, switches and gauges live in
 `ros.py` owns ROS subscriptions and service clients. The GUI reads the
 supervisor's `profile_changed` and `profile_change_message` status fields to
 display pending profile edits.
+
+
+modulo uses a dark theme only. `agilex_app/assets/modulo-tokens.json` is the
+single palette source; `modulo.qss` uses semantic role placeholders resolved by
+`theme.py`. The supplied SVGs, small-size icons, generated PNGs and licensed
+Jost font faces are bundled as package data with their OFL license. The supplied
+font archive contains Jost; the app loads it directly from `assets/fonts/`,
+without requiring a system font installation. Vehicle models and ghost goals
+retain their original URDF material colors, including wheel shading. Planner
+debug series use violet, lavender, beige and stone; collision/fault overlays
+retain red.
+Vehicle material colors are an intentional exception to the UI palette. Planner
+marker colors use the app palette.
+
+On startup, modulo registers `modulo.desktop` in the user’s applications folder
+so GNOME can match the running window to the new logo. The launcher opens
+`launch.sh`, preserving session controls. It also works from the applications
+menu and can be pinned to the dock. To register it without starting the app,
+run `python3 scripts/install_desktop.py` from the workspace. Restart an existing
+modulo window after stopping its session to pick up the desktop identity.
+
+
+Cards and outlined controls use 2 px borders. Session action buttons share the
+same height. The map keeps a matching modulo logo card in the bottom-right
+corner, with coordinates above it; map gestures pass through the logo card.
+
+The vehicle builder uses the same theme, bundled Jost fonts, icon and lowercase
+modulo window identity. Saved vehicle materials and custom colors remain unchanged.

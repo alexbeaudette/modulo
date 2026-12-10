@@ -23,4 +23,4 @@ for name in "${names[@]}"; do
     printf 'exec tail -n 200 -F %q\n' "$log"; } > "$panes/$name.command.sh"
 done
 python3 "$(dirname -- "${BASH_SOURCE[0]}")/terminal_layout.py" "$panes" "${names[@]}"
-exec terminator --no-dbus --title="AgileX logs: $(basename -- "$dir")" --config-json "$panes/layout.json"
+exec terminator --no-dbus --title="modulo logs: $(basename -- "$dir")" --config-json "$panes/layout.json"

@@ -49,7 +49,7 @@ class ToggleSwitch(QtWidgets.QAbstractButton):
         knob = track.height() - 6
         x = track.right() - 3 - knob if self.isChecked() else track.left() + 3
         painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor("white") if self.isEnabled() else theme.color(theme.MUTED))
+        painter.setBrush(theme.color(theme.ON_ACCENT) if self.isEnabled() else theme.color(theme.MUTED))
         painter.drawEllipse(QtCore.QRectF(x, track.top() + 3, knob, knob))
         painter.end()
 
@@ -96,7 +96,7 @@ class Gauge(QtWidgets.QWidget):
         painter.setBrush(theme.color(theme.MUTED))
         painter.drawRect(QtCore.QRectF(centre - 0.5, bar.top() - 3, 1, bar.height() + 6))
         if self.target is not None:
-            painter.setBrush(QtGui.QColor("white"))
+            painter.setBrush(theme.color(theme.ON_ACCENT))
             painter.drawRoundedRect(QtCore.QRectF(x_of(self.target) - 1.5, bar.top() - 4, 3, bar.height() + 8), 1.5, 1.5)
         painter.setPen(theme.color(theme.TEXT if self.value is not None else theme.MUTED))
         font = painter.font()
@@ -177,3 +177,22 @@ class Card(PanelWidget):
             row.addStretch()
             row.addWidget(extra)
             body.addLayout(row)
+
+
+class BrandCard(QtWidgets.QFrame):
+    """The shared, noninteractive logo card for preview panes."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("brandCard")
+        self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(12, 9, 12, 10)
+        layout.setSpacing(8)
+        logo = QtWidgets.QLabel()
+        logo.setPixmap(QtGui.QPixmap(str(theme.ASSETS / "modulo-icon-128.png")).scaled(
+            44, 44, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
+        logo.setAccessibleName("modulo logo")
+        name = QtWidgets.QLabel("modulo")
+        name.setObjectName("brandWordmark")
+        layout.addWidget(logo)
+        layout.addWidget(name)

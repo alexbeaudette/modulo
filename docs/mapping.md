@@ -73,7 +73,7 @@ To map or preview an existing bag:
 ```bash
 ./scripts/map.sh create /path/to/rosbag lab_test
 ./scripts/map.sh preview generated/lab_test         # 2D image preview
-./scripts/map.sh preview generated/lab_test --rviz  # 3D localization cloud in RViz
+./launch.sh  # select the vehicle profile and generated/lab_test map
 ./scripts/map.sh inspect <bag>
 ```
 

@@ -1,0 +1,35 @@
+#VehicleBuilder { background: @color-bg@; }
+#VehicleBuilder QLabel#builderTitle { font-size: 17pt; font-weight: 700; }
+#VehicleBuilder QPushButton#builderSave { background: @color-accent@; color: @color-on-accent@;
+  border-color: @color-accent@; font-weight: 700; padding: 8px 22px; }
+#VehicleBuilder QPushButton#builderSave:hover { background: @color-accent-hover@; }
+#VehicleBuilder QTabWidget::pane { border: none; background: @color-bg@; }
+#VehicleBuilder QTabBar::tab { background: @color-surface-raised@; color: @color-text-muted@; border: none;
+  padding: 10px 10px; margin-right: 3px; border-radius: 7px; font-size: 8.5pt; }
+#VehicleBuilder QTabBar::tab:selected { background: @color-selection@; color: @color-text@; }
+#VehicleBuilder QTabBar::tab:hover { color: @color-text@; background: @color-surface-raised@; }
+#VehicleBuilder QTabBar::scroller { width: 64px; }
+#VehicleBuilder QTabBar QToolButton { padding: 0; border-radius: 5px; }
+#VehicleBuilder QTabBar QToolButton:disabled { color: @color-text-disabled@; background: @color-surface@; }
+#VehicleBuilder QScrollArea, #VehicleBuilder QScrollArea > QWidget > QWidget { background: @color-bg@; }
+#VehicleBuilder QScrollBar:vertical { background: @color-bg@; width: 6px; margin: 0; }
+#VehicleBuilder QScrollBar::handle:vertical { background: @color-border@; border-radius: 3px; min-height: 28px; }
+#VehicleBuilder QScrollBar::add-line:vertical, #VehicleBuilder QScrollBar::sub-line:vertical { height: 0; }
+#VehicleBuilder QScrollBar::add-page:vertical, #VehicleBuilder QScrollBar::sub-page:vertical { background: none; }
+#VehicleBuilder QListWidget { background: @color-surface-raised@; border: 2px solid @color-border@; border-radius: 7px; padding: 4px; }
+#VehicleBuilder QListWidget::item { padding: 7px; border-radius: 4px; }
+#VehicleBuilder QListWidget::item:selected { background: @color-selection@; color: @color-text@; }
+#VehicleBuilder QDoubleSpinBox::up-button, #VehicleBuilder QDoubleSpinBox::down-button {
+  width: 16px; border: none; background: transparent; }
+#VehicleBuilder QCheckBox { spacing: 9px; color: @color-text@; }
+#VehicleBuilder QCheckBox::indicator { width: 16px; height: 16px; border-radius: 5px;
+  border: 2px solid @color-border@; background: @color-surface-raised@; }
+#VehicleBuilder QCheckBox::indicator:checked { background: @color-accent@; border-color: @color-focus-ring@; }
+#VehicleBuilder QDoubleSpinBox#dimensionEditor { background: @color-surface-raised@; color: @color-text@;
+  border: 2px solid @color-accent@; border-radius: 7px; padding: 0 4px; min-height: 0; }
+
+#VehicleBuilder QSpinBox { background: @color-surface-raised@; color: @color-text@; border: 2px solid @color-border@;
+  border-radius: 6px; padding: 3px 8px; min-height: 20px; }
+#VehicleBuilder QSpinBox:disabled { color: @color-text-disabled@; background: @color-surface@; }
+#VehicleBuilder QSpinBox::up-button, #VehicleBuilder QSpinBox::down-button {
+  width: 16px; border: none; background: transparent; }

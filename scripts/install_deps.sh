@@ -11,7 +11,7 @@ DISTRO="${ROS_DISTRO:?source /opt/ros/<distro>/setup.bash first}"
 profile=${1:-all}
 packages=(git build-essential cmake python3-dev python3-colcon-common-extensions python3-numpy python3-yaml python3-serial
           libpcap-dev libyaml-cpp-dev can-utils terminator python3-venv python3-pip python3-pil
-          "ros-${DISTRO}-sensor-msgs-py" "ros-${DISTRO}-tf2-ros" "ros-${DISTRO}-rviz2"
+          "ros-${DISTRO}-sensor-msgs-py" "ros-${DISTRO}-tf2-ros"
           "ros-${DISTRO}-std-srvs" "ros-${DISTRO}-rosbag2-storage-mcap"
           "ros-${DISTRO}-robot-state-publisher" "ros-${DISTRO}-xacro")
 case "$profile" in

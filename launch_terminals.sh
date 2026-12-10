@@ -85,7 +85,7 @@ done
 if [[ $profile == mapping ]]; then open_terminal record "$STACK_ROOT/scripts/record_bag.sh"; fi
 if ! $dry_run; then
   python3 "$STACK_ROOT/scripts/terminal_layout.py" "$session" "${panes[@]}"
-  terminator --no-dbus --maximise --title="AgileX: $profile" --working-directory="$STACK_ROOT" \
+  terminator --no-dbus --maximise --title="modulo: $profile" --working-directory="$STACK_ROOT" \
     --config-json "$session/layout.json" &
   windows+=("$!")
   echo "ROS_DOMAIN_ID=$ROS_DOMAIN_ID. Logs: $ROS_LOG_DIR"

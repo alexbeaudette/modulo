@@ -218,13 +218,13 @@ class SessionConfig:
         return (self.vehicle_profile, self.mode, self.trailer, self.operation, self.max_speed_mps)
 
     def arguments(self, component, active_can=False):
-        # The GUI's own RViz window stays open across sessions.
+        # The modulo window stays open across sessions.
         return [f"vehicle_profile:={self.vehicle_profile}", f"component:={component}",
                 f"operation:={self.operation}",
                 f"sim:={str(self.mode == 'simulation').lower()}",
                 f"trailer:={str(self.trailer).lower()}", f"planner:={self.planner}",
                 f"controller:={self.controller}", f"map:={self.map_name}",
-                "rviz:=false", f"receive_only:={str(not active_can).lower()}",
+                f"receive_only:={str(not active_can).lower()}",
                 *([f"steer_delay_s:={self.steer_delay_s}"] if self.mode == "simulation" else [])]
 
 

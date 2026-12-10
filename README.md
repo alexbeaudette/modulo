@@ -1,4 +1,4 @@
-# agilex_stack
+# modulo
 
 A visual, profile-driven ROS 2 platform for simulating, driving, and running autonomy on wheeled robots.
 
@@ -6,9 +6,11 @@ I built this hoping to make getting into robotics and ROS 2 a lot less painful. 
 
 I’ve tailored this around what feels cleanest and easiest for me, and I’m open-sourcing it so anyone can play with it, adapt it to their own robots, and hopefully help it grow.
 
-![The AgileX GUI: V5 parks the trailer in simulation](docs/gui.png)
+![modulo driving app: trailer parking in simulation](docs/gui.png)
 
-*Trailer parking in simulation, shown through the RViz interface.*
+*Trailer parking in simulation in the standalone modulo app.*
+
+The Hunter-specific thesis version is on [modulo-agileX](https://github.com/alexbeaudette/agileX/tree/modulo-agileX).
 
 ---
 
@@ -145,7 +147,7 @@ ros2 launch agilex_bringup agilex.launch.py sim:=true \
 ```
 
 * Start a single resolved component with `component:=tf|sim|planning|control|visualization|...` (still requires a profile).
-* `component:=rviz` opens only the viewer and can run before selecting a profile.
+* Run `python3 -m agilex_app` in a sourced terminal to view a session started elsewhere.
 * For real hardware, use the GUI app/session manager for supervised operation and permission heartbeats.
 
 **More docs:** [Vehicles](docs/vehicles.md) · [Interfaces](docs/interfaces.md) · [Differential planning & control](docs/differential.md) · [Building](docs/building.md) · [Run sequence](RUN_SEQUENCE.md) · plus individual package READMEs.

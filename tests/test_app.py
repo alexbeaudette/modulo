@@ -166,7 +166,8 @@ def test_lanelet_ways_and_map_raster(tmp_path):
     assert x < 0.0 < 2.0 < x + w and y < 0.0 < 1.0 < y + h
     lit = image[image[..., 3] > 0]
     assert len(lit) == 2  # two occupied cells; the higher point of a cell sets its brightness
-    assert sorted(lit[:, 0]) == [84, 200]
+    from agilex_app import theme
+    assert sorted(lit[:, 0]) == [theme.rgb(theme.BORDER)[0], theme.rgb(theme.REAL)[0]]
 
 
 def test_recording_start_uses_saved_pose_and_clears_when_switching_maps(tmp_path, app):
@@ -795,3 +796,63 @@ def test_slam_mapping_shows_save_and_disables_goals(app, monkeypatch):
     window.panel.mapping.save_slam.click()
     assert bridge.sent[-1] == ('SAVE_SLAM_MAP', {'map': 'new_room'})
     window.close()
+
+
+def test_modulo_text_and_status_colors_meet_contrast_requirements(app):
+    from agilex_app import theme
+
+    def luminance(name):
+        channels = [value / 255 for value in theme.rgb(name)]
+        linear = [value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4
+                  for value in channels]
+        return sum(weight * value for weight, value in zip((.2126, .7152, .0722), linear))
+
+    def contrast(foreground, background):
+        low, high = sorted((luminance(foreground), luminance(background)))
+        return (high + .05) / (low + .05)
+
+    for background in (theme.WINDOW, theme.SURFACE, theme.INPUT):
+        for foreground in (theme.TEXT, theme.MUTED, theme.LINK, theme.SIM, theme.GOOD, theme.WARN, theme.BAD):
+            assert contrast(foreground, background) >= 4.5
+    assert contrast(theme.ON_ACCENT, theme.ACCENT) >= 4.5
+    assert contrast(theme.ON_ACCENT, theme.TOKENS["color-accent-hover"]) >= 4.5
+    assert contrast(theme.TOKENS["color-on-brand-panel"], theme.TOKENS["color-brand-panel"]) >= 4.5
+    # Check the text over the composited chip backgrounds as well as plain surfaces.
+    for foreground, tint, opacity in ((theme.TEXT, theme.ACCENT, 71 / 255),
+                                      (theme.SIM, theme.ACCENT, 71 / 255),
+                                      *((role, role, 28 / 255) for role in (theme.GOOD, theme.WARN, theme.BAD))):
+        for background in (theme.WINDOW, theme.SURFACE, theme.INPUT):
+            composite = [round(a * opacity + b * (1 - opacity))
+                         for a, b in zip(theme.rgb(tint), theme.rgb(background))]
+            color = qt.QtGui.QColor(*composite).name()
+            assert contrast(foreground, color) >= 4.5
+    for size in (16, 32, 48, 256, 512):
+        assert not theme.icon().pixmap(size, size).isNull()
+
+
+@pytest.mark.parametrize("mode", ["simulation", "robot"])
+@pytest.mark.parametrize("role,alpha", [("vehicle", 1.0), ("goal", .35)])
+def test_vehicle_and_goal_keep_original_model_material_colors(app, mode, role, alpha):
+    bridge = FakeBridge()
+    bridge.status.set(SimpleNamespace(mode=mode))
+    bridge.transform = lambda *args: np.eye(4)
+    view = MapView(bridge)
+    # A material unlike the brand palette makes accidental recoloring observable.
+    source = (.15, .65, .25, .8)
+    urdf = '<robot name="test"><link name="body"><visual><geometry><box size="2 2 1"/>' \
+           '</geometry><material><color rgba="' + ' '.join(map(str, source)) + '"/>' \
+           '</material></visual></link></robot>'
+    view._models[role] = (urdf, VehicleModel(urdf))
+    image = qt.QtGui.QImage(120, 120, qt.QtGui.QImage.Format_ARGB32)
+    image.fill(QtCore.Qt.transparent)
+    painter = qt.QtGui.QPainter(image)
+    painter.translate(60, 60)
+    painter.scale(40, 40)
+    try:
+        assert view._model(painter, role, "goal/" if role == "goal" else "", alpha)
+    finally:
+        painter.end()
+    actual = image.pixelColor(60, 60).getRgbF()
+    assert actual[:3] == pytest.approx(source[:3], abs=.01)
+    assert actual[3] == pytest.approx(source[3] * alpha, abs=.01)
+    view.close()

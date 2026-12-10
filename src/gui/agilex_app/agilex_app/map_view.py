@@ -2,7 +2,7 @@
 LiDAR, the vehicle model and its goal preview.
 
 The mouse wheel zooms, dragging pans, and the pose and goal tools work like
-RViz's: press at the position, drag towards the heading, release to send.
+this: press at the position, drag towards the heading, release to send.
 """
 import csv
 import math
@@ -81,7 +81,7 @@ def raster(points, resolution=RASTER):
     span = max(float(np.ptp(z)), 1e-3)
     level = np.where(seen, np.clip((top - z.min()) / span, 0.0, 1.0), 0.0)
     image = np.zeros((size[1], size[0], 4), dtype=np.uint8)
-    for channel, (dim, bright) in enumerate(((84, 200), (96, 208), (122, 222))):
+    for channel, (dim, bright) in enumerate(zip(theme.rgb(theme.BORDER), theme.rgb(theme.REAL))):
         image[..., channel] = (dim + (bright - dim) * level).astype(np.uint8)
     image[..., 3] = np.where(seen, 150 + 105 * level, 0).astype(np.uint8)
     return image, (float(low[0]), float(low[1]), size[0] * resolution, size[1] * resolution)
@@ -181,6 +181,26 @@ class MapView(QtWidgets.QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.setMinimumSize(400, 300)
+        self.brand_card = QtWidgets.QFrame(self)
+        self.brand_card.setObjectName("brandCard")
+        self.brand_card.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        brand = QtWidgets.QHBoxLayout(self.brand_card)
+        brand.setContentsMargins(12, 9, 12, 10)
+        brand.setSpacing(8)
+        logo = QtWidgets.QLabel()
+        logo.setPixmap(QtGui.QPixmap(str(theme.ASSETS / "modulo-icon-128.png")).scaled(
+            44, 44, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation))
+        logo.setAccessibleName("modulo logo")
+        wordmark = QtWidgets.QLabel("modulo")
+        wordmark.setObjectName("brandWordmark")
+        brand.addWidget(logo)
+        brand.addWidget(wordmark)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.brand_card.adjustSize()
+        self.brand_card.move(self.width() - self.brand_card.width() - 16,
+                             self.height() - self.brand_card.height() - 16)
 
     # ------------------------------------------------------------ public
 
@@ -305,7 +325,7 @@ class MapView(QtWidgets.QWidget):
     def paintEvent(self, _event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.fillRect(self.rect(), theme.color(theme.WINDOW))
+        painter.fillRect(self.rect(), theme.color(theme.SURFACE))
         painter.setTransform(self.world_transform())
         low, high = self.visible_rect()
         self._grid(painter, low, high)
@@ -362,7 +382,7 @@ class MapView(QtWidgets.QWidget):
         painter.resetTransform()  # Keep the marker and label readable at any zoom.
         painter.translate(point)
         painter.rotate(-math.degrees(yaw))
-        painter.setPen(pen("#53e0df", 2.5))
+        painter.setPen(pen(theme.LINK, 2.5))
         painter.drawLine(QtCore.QPointF(0, 0), QtCore.QPointF(30, 0))
         painter.drawPolyline(polygon([[23, -5], [30, 0], [23, 5]]))
         painter.setBrush(theme.color(theme.WINDOW))
@@ -370,7 +390,7 @@ class MapView(QtWidgets.QWidget):
         painter.resetTransform()
         label = QtCore.QRectF(point.x() + 12, point.y() + 12, 138, 26)
         painter.fillRect(label, theme.color(theme.WINDOW, 235))
-        painter.setPen(theme.color("#53e0df"))
+        painter.setPen(theme.color(theme.LINK))
         painter.drawText(label, QtCore.Qt.AlignCenter, "Recording start")
         painter.restore()
 
@@ -402,7 +422,7 @@ class MapView(QtWidgets.QWidget):
         step = 1.0 if self.scale >= 18 else 5.0
         for major in (False, True):
             spacing = 5.0 * step if major else step
-            painter.setPen(pen("#2c313b" if major else "#22262e", 1.0))
+            painter.setPen(pen(theme.BORDER, 1.0, 150 if major else 65))
             for x in np.arange(math.floor(low[0] / spacing) * spacing, high[0] + spacing, spacing):
                 painter.drawLine(QtCore.QPointF(x, low[1]), QtCore.QPointF(x, high[1]))
             for y in np.arange(math.floor(low[1] / spacing) * spacing, high[1] + spacing, spacing):
@@ -411,15 +431,15 @@ class MapView(QtWidgets.QWidget):
     def _lanelets(self, painter, areas):
         for points, kind in self._ways:
             if areas and kind == "area":
-                painter.setPen(pen("#3a4150", 1.5))
-                painter.setBrush(theme.color("#1d222b"))
+                painter.setPen(pen(theme.BORDER, 1.5))
+                painter.setBrush(theme.color(theme.SURFACE))
                 painter.drawPolygon(polygon(points))
             elif areas and kind == "obstacle":
-                painter.setPen(pen("#6a2a33", 1.5))
-                painter.setBrush(theme.color(theme.BAD, 28))
+                painter.setPen(pen(theme.MUTED, 1.5))
+                painter.setBrush(theme.color(theme.BORDER, 80))
                 painter.drawPolygon(polygon(points))
             elif not areas and kind == "line":
-                painter.setPen(pen("#5d6678", 1.5))
+                painter.setPen(pen(theme.MUTED, 1.5))
                 painter.drawPolyline(polygon(points))
         painter.setBrush(QtCore.Qt.NoBrush)
 
@@ -438,7 +458,7 @@ class MapView(QtWidgets.QWidget):
         if transform is None or not len(points):
             return
         xy = points @ transform[:2, :3].T + transform[:2, 3]
-        painter.setPen(pen("#ffffff", 2.0, 140))
+        painter.setPen(pen(theme.REAL, 2.0, 140))
         painter.drawPoints(polygon(xy))
 
     def _obstacles(self, painter):
@@ -456,8 +476,8 @@ class MapView(QtWidgets.QWidget):
 
     def _vehicle_marker(self, painter):
         """The truck's rear axle (base_link) and heading, where the live scan is centred."""
-        painter.setPen(pen(theme.ACCENT, 2.0))
-        painter.setBrush(theme.color(theme.ACCENT, 70))
+        painter.setPen(pen(theme.VEHICLE_FALLBACK, 2.0))
+        painter.setBrush(theme.color(theme.VEHICLE_FALLBACK, 70))
         painter.drawPolygon(polygon([(1.0, 0.0), (-0.15, 0.37), (0.1, 0.0), (-0.15, -0.37)]))
         painter.setBrush(QtCore.Qt.NoBrush)
 
@@ -470,7 +490,7 @@ class MapView(QtWidgets.QWidget):
         if transform is None:
             return
         xy = points @ transform[:2, :3].T + transform[:2, 3]
-        painter.setPen(pen(theme.GOOD, 4.0))
+        painter.setPen(pen(theme.REAL, 4.0))
         painter.drawPoints(polygon(xy))
         status = getattr(self.bridge, 'hitch_calibration', None)
         if status is not None and status.fresh(0.5) and status.value.get('roi_bounds'):
@@ -478,7 +498,7 @@ class MapView(QtWidgets.QWidget):
             corners = np.array([[x0, y0, (z0 + z1) / 2], [x1, y0, (z0 + z1) / 2],
                                 [x1, y1, (z0 + z1) / 2], [x0, y1, (z0 + z1) / 2]])
             outline = corners @ transform[:2, :3].T + transform[:2, 3]
-            painter.setPen(pen(theme.GOOD, 1.5, style=QtCore.Qt.DashLine))
+            painter.setPen(pen(theme.LINK, 1.5, style=QtCore.Qt.DashLine))
             painter.setBrush(QtCore.Qt.NoBrush)
             painter.drawPolygon(polygon(outline))
 
@@ -512,7 +532,10 @@ class MapView(QtWidgets.QWidget):
             if transform is None:
                 continue
             transform = transform @ pose_matrix(marker.pose)
-            color = QtGui.QColor.fromRgbF(marker.color.r, marker.color.g, marker.color.b, marker.color.a or 1.0)
+            # Vehicle-state markers flag stale hitch feedback. Planner overlays are categorical.
+            series = (theme.LINK, theme.SIM, theme.REAL, theme.MUTED)
+            name = theme.BAD if topic == "/viz/vehicle" else series[marker.id % len(series)]
+            color = theme.color(name, round(255 * (marker.color.a or 1.0)))
             points = np.array([(p.x, p.y, p.z, 1.0) for p in marker.points]).reshape(-1, 4)
             xy = (points @ transform.T)[:, :2] if len(points) else points[:, :2]
             width = max(marker.scale.x * self.scale, 1.5)
@@ -547,7 +570,7 @@ class MapView(QtWidgets.QWidget):
         length = max(np.hypot(*(self._cursor - self._anchor)), 1.0)
         tip = self._anchor + direction * length
         normal = np.array([-direction[1], direction[0]])
-        color = theme.GOOD if self.tool == "pose" else theme.ACCENT
+        color = theme.SIM if self.tool == "pose" else theme.LINK
         painter.setPen(pen(color, 3.0))
         painter.drawLine(QtCore.QPointF(*self._anchor), QtCore.QPointF(*tip))
         head = 0.25 * min(length, 2.0)
@@ -570,7 +593,7 @@ class MapView(QtWidgets.QWidget):
         painter.drawText(QtCore.QPointF(x + bar + 8, y + 4), f"{metres:g} m")
         if self._mouse_position is not None:
             mx, my = self.to_world(self._mouse_position)
-            painter.drawText(QtCore.QRectF(0, self.height() - 38, self.width() - 16, 24),
+            painter.drawText(QtCore.QRectF(0, self.brand_card.y() - 30, self.width() - 16, 24),
                              QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
                              f"{self.frame}  x {mx:.2f} m   y {my:.2f} m")
         if self.tool:

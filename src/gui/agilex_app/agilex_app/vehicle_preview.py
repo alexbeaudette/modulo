@@ -146,22 +146,22 @@ class VehiclePreview(QtWidgets.QWidget):
             pen(color)
             p.drawText(QtCore.QPointF(x, y), value)
 
-        def rounded(rect, fill, stroke=theme.BORDER, radius=6):
-            pen(stroke)
+        def rounded(rect, fill, stroke=theme.BORDER, radius=6, stroke_width=1):
+            pen(stroke, stroke_width)
             p.setBrush(QtGui.QColor(fill))
             p.drawRoundedRect(rect, radius, radius)
 
         def card(rect, title, subtitle, number):
-            rounded(rect.adjusted(.5, .5, -.5, -.5), theme.SURFACE, '#303846', 12)
+            rounded(rect.adjusted(.5, .5, -.5, -.5), theme.SURFACE, theme.BORDER, 12, 2)
             text(rect.left() + 20, rect.top() + 27, title, theme.TEXT)
             text(rect.left() + 20, rect.top() + 46, subtitle)
-            text(rect.right() - 55, rect.top() + 29, number, '#5a6474')
+            text(rect.right() - 55, rect.top() + 29, number, theme.MUTED)
             # Fine drafting grid, kept inside the viewing area.
             p.save()
             p.setClipRect(rect.adjusted(12, 58, -12, -12))
             for x in range(24, w, 24):
                 for y in range(int(rect.top() + 70), int(rect.bottom()), 24):
-                    pen('#2b323e')
+                    pen(theme.BORDER)
                     p.drawPoint(QtCore.QPointF(x, y))
             p.restore()
 
@@ -170,7 +170,7 @@ class VehiclePreview(QtWidgets.QWidget):
             caption = f'{label}  {value:.3f} m'
             width = p.fontMetrics().horizontalAdvance(caption) + 24
             rect = QtCore.QRectF(max(8, min(x - width / 2, w - width - 8)), y - 14, width, 28)
-            color = theme.ACCENT if self.hovered == key or self.editing == key else '#64758e'
+            color = theme.ACCENT if self.hovered == key or self.editing == key else theme.MUTED
             if x1 is not None:
                 line(x1, y, x2, y, color)
                 for end in (x1, x2):
@@ -180,8 +180,8 @@ class VehiclePreview(QtWidgets.QWidget):
                 line(vx, y1, vx, y2, color)
                 for end in (y1, y2):
                     line(vx - 5, end, vx + 5, end, color)
-            rounded(rect, '#243247' if self.hovered == key else '#252c37', color, 7)
-            pen(theme.ACCENT if self.hovered == key else '#c8d6e8')
+            rounded(rect, theme.INPUT, color, 7, 2)
+            pen(theme.TEXT)
             p.drawText(rect, QtCore.Qt.AlignCenter, caption)
             self.dimension_regions[key] = rect
 
@@ -259,11 +259,11 @@ class VehiclePreview(QtWidgets.QWidget):
             p.drawEllipse(QtCore.QPointF(hx, center), max(5, .035 * scale), max(5, .035 * scale))
             p.setBrush(QtGui.QColor('#1a2330'))
             p.drawEllipse(QtCore.QPointF(hx, center), max(2, .015 * scale), max(2, .015 * scale))
-            line(hx, center - 9, hx, top_card.bottom() - 27, '#52627a', True)
+            line(hx, center - 9, hx, top_card.bottom() - 27, theme.BORDER, True)
             dimension('hitch_offset', 'Hitch offset', 108, top_card.bottom() - 27)
         # Tires with tread lines and side rails; faint axle datums.
         for x in positions:
-            line(sx(x), body_top - 12, sx(x), body_bottom + 12, '#52627a', True)
+            line(sx(x), body_top - 12, sx(x), body_bottom + 12, theme.BORDER, True)
             for sign in (-1, 1):
                 tire = QtCore.QRectF(sx(x - g['wheel_radius']), ty(sign * g['track_width'] / 2 + g['wheel_width'] / 2),
                                     2 * g['wheel_radius'] * scale, g['wheel_width'] * scale)
@@ -276,13 +276,13 @@ class VehiclePreview(QtWidgets.QWidget):
                 steered = not differential and (x == positions[-1] or self.profile['kinematics'] == 'four_wheel_steering' and x == positions[0])
                 if steered:
                     line(tire.left() + 5, tire.center().y(), tire.right() - 5, tire.center().y(), theme.ACCENT)
-        line(sx(xmin) - 12, center, sx(xmax) + 12, center, '#506079', True)
+        line(sx(xmin) - 12, center, sx(xmax) + 12, center, theme.BORDER, True)
         dimension('length', 'Length', w / 2, 76, rear, front)
         dimension('width', 'Width', w - 88, center, vertical=(front + 24, body_top, body_bottom))
         dimension('track_width', 'Track', 83, center, vertical=(rear - 24, ty(g['track_width'] / 2), ty(-g['track_width'] / 2)))
         tire_y = ty(-g['track_width'] / 2)
         line(sx(positions[-1]), tire_y + g['wheel_width'] * scale / 2,
-             w / 2, top_card.bottom() - 27, '#52627a')
+             w / 2, top_card.bottom() - 27, theme.BORDER)
         dimension('wheel_width', 'Tire width', w / 2, top_card.bottom() - 27)
 
         # Side chassis: raised deck, sloping nose and rounded wheel cutouts.
@@ -329,11 +329,11 @@ class VehiclePreview(QtWidgets.QWidget):
             pen('#c2d2e4', 1.2)
             p.setBrush(QtGui.QColor('#7b91ac'))
             p.drawEllipse(QtCore.QPointF(hx, hy - 3), max(4, .025 * scale), max(4, .025 * scale))
-            line(hx, hy, hx - 18, hy, '#52627a')
-            text(hx - 48, hy - 13, 'HITCH', '#a9bbd3')
+            line(hx, hy, hx - 18, hy, theme.BORDER)
+            text(hx - 48, hy - 13, 'HITCH', theme.MUTED)
             dimension('hitch_height', 'Hitch height', w - 100, side_card.top() + 76)
         # Ground line, wheels, alloy hubs and bolts.
-        line(rear - 30, sz(0) + 2, front + 30, sz(0) + 2, '#3a4658')
+        line(rear - 30, sz(0) + 2, front + 30, sz(0) + 2, theme.BORDER)
         for x in positions:
             point = QtCore.QPointF(sx(x), sz(g['wheel_radius']))
             pen('#11161e', 3)
@@ -356,16 +356,16 @@ class VehiclePreview(QtWidgets.QWidget):
             dimension('wheelbase', 'Axle span' if len(positions) > 2 else 'Wheelbase',
                       (sx(0) + sx(positions[-1])) / 2, side_card.bottom() - 29, sx(0), sx(positions[-1]))
         else:
-            text(w / 2 - 73, side_card.bottom() - 23, 'Single drive axle · 2 wheels', '#859bb5')
+            text(w / 2 - 73, side_card.bottom() - 23, 'Single drive axle · 2 wheels', theme.MUTED)
         dimension('height', 'Body height', w - 88, chassis_top + body_height / 2,
                   vertical=(front + 24, chassis_top, sz(g['wheel_radius'])))
         radius_y = sz(g['wheel_radius'])
-        line(135, radius_y, sx(0), radius_y, '#52627a')
-        line(sx(0), radius_y, sx(0) - r * .7, radius_y - r * .7, '#8595ab')
+        line(135, radius_y, sx(0), radius_y, theme.BORDER)
+        line(sx(0), radius_y, sx(0) - r * .7, radius_y - r * .7, theme.MUTED)
         dimension('wheel_radius', 'Radius', 82, radius_y)
         overhang_y = side_card.top() + 76
-        line(rear, chassis_top, rear, overhang_y, '#52627a', True)
-        line(sx(0), chassis_top, sx(0), overhang_y, '#52627a', True)
+        line(rear, chassis_top, rear, overhang_y, theme.BORDER, True)
+        line(sx(0), chassis_top, sx(0), overhang_y, theme.BORDER, True)
         dimension('rear_overhang', 'Rear extent' if len(positions) == 1 else 'Rear overhang', (rear + sx(0)) / 2, overhang_y, rear, sx(0))
         # Sensor glyphs and interactive targets in both views.
         for index, sensor in enumerate(sensors):
@@ -382,7 +382,7 @@ class VehiclePreview(QtWidgets.QWidget):
                 else:
                     p.setBrush(QtGui.QColor(color))
                     p.drawEllipse(point, 3, 3)
-                text(point.x() + 14, y - 10, sensor['name'], color)
+                text(point.x() + 14, y - 10, sensor['name'], theme.LINK if selected else color)
             yaw = math.radians(sensor['yaw'])
             line(sx(sensor['x']), ty(sensor['y']), sx(sensor['x']) + 22 * math.cos(yaw), ty(sensor['y']) - 22 * math.sin(yaw), color)
         # Small local axes at the origin rather than a large cross over the body.
@@ -393,6 +393,6 @@ class VehiclePreview(QtWidgets.QWidget):
             pen(theme.GOOD)
             p.setBrush(QtGui.QColor(theme.SURFACE))
             p.drawEllipse(QtCore.QPointF(x, y), 3, 3)
-        text(10, h - 10, '↗  Click any dimension to edit', theme.ACCENT)
+        text(10, h - 10, '↗  Click any dimension to edit', theme.LINK)
         text(w - 256, h - 10, 'base_link  ·  x forward / y left / z up')
         p.end()

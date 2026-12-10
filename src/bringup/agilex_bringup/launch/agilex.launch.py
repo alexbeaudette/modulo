@@ -2,8 +2,8 @@
 
 Every vehicle/sensor/motion launch requires vehicle_profile:=/path/to/vehicle.json.
 Geometry, mounting transforms, limits and device connections come from that saved
-profile. An empty profile never selects hardware or a vehicle model. The rviz
-component opens only a viewer and can run before a profile has been selected.
+profile. An empty profile never selects hardware or a vehicle model. The standalone
+app can open before a profile has been selected.
 
 sim:=true replaces hardware with the compatible kinematic simulator. operation
 is auto, manual or autonomy; available operations depend on registered adapters.
@@ -108,34 +108,7 @@ LOCALIZATION_PROFILES = {
 
 
 COMPONENTS = ("all", "tf", "can", "base", "imu", "lidar", "localization", "planning",
-              "control", "hitch", "visualization", "sim", "joy", "rviz", "slam")
-
-
-def _rviz_environment(rendering="auto"):
-    # Use XWayland when available; preserve an explicitly chosen Qt backend.
-    wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")
-    if rendering not in ("auto", "hardware", "software"):
-        raise RuntimeError("rviz_rendering must be auto, hardware or software")
-    # RViz's pose/goal tools assume one screen pixel per Qt pixel. With Qt's
-    # high-DPI scaling (fractional or font scaling) the arrows land away from the
-    # cursor and the view looks zoomed out, so render 1:1; text sized in points
-    # still follows the desktop's font DPI.
-    environment = {"QT_ENABLE_HIGHDPI_SCALING": "0", "QT_AUTO_SCREEN_SCALE_FACTOR": "0", "QT_SCALE_FACTOR": "1"}
-    if wayland and os.environ.get("DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
-        environment["QT_QPA_PLATFORM"] = "xcb"
-    # auto keeps the computer's own OpenGL driver, which presents frames in sync
-    # under XWayland. Mesa's software renderer flickered there constantly (lab
-    # T14s, Wayland); keep it only as an explicit fallback for a misbehaving GPU.
-    if rendering != "auto":
-        software = rendering == "software"
-        environment["LIBGL_ALWAYS_SOFTWARE"] = "1" if software else "0"
-    else:
-        software = os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1"
-    # GLVND hands GLX to the GPU vendor's library, and NVIDIA's ignores
-    # LIBGL_ALWAYS_SOFTWARE: select Mesa too, or "software" still renders on the GPU.
-    if software and "__GLX_VENDOR_LIBRARY_NAME" not in os.environ:
-        environment["__GLX_VENDOR_LIBRARY_NAME"] = "mesa"
-    return environment
+              "control", "hitch", "visualization", "sim", "joy", "slam")
 
 
 def _supervise(actions):
@@ -152,10 +125,6 @@ def _setup(context) -> list:
     component = arg("component")
     if component not in COMPONENTS:
         raise RuntimeError(f"unknown component {component}; choose {', '.join(COMPONENTS)}")
-    if component == "rviz":
-        return _supervise([Node(package="rviz2", executable="rviz2", name="rviz2",
-            additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto")),
-            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")])])
     sim, trailer = flag("sim"), flag("trailer")
     profile_path = context.launch_configurations.get("vehicle_profile", "")
     if not profile_path:
@@ -234,10 +203,6 @@ def _setup(context) -> list:
                             name="goal_state_publisher", namespace="goal",
                             parameters=[{"robot_description": goal_description,
                                          "frame_prefix": "goal/"}]))
-    if component == "rviz" or (selected("visualization") and flag("rviz")):
-        actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
-                            additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto")),
-                            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
             sim_overrides = {"trailer_enabled": trailer, **overrides.get("sim", {})}
@@ -297,7 +262,7 @@ def _differential_actions(context, profile, runtime, component, simulation):
 
     selected = lambda name: component in ("all", name)
     arg = lambda name: context.launch_configurations.get(name, "")
-    if component not in ("all", "planning", "control", "rviz", *runtime.components):
+    if component not in ("all", "planning", "control", *runtime.components):
         raise RuntimeError(f"{component} is not part of this differential session")
     if arg("planner") not in ("", "auto", "differential_planner"):
         raise RuntimeError("Differential autonomy requires differential_planner")
@@ -370,10 +335,6 @@ def _differential_actions(context, profile, runtime, component, simulation):
             Node(package="agilex_bringup", executable="viz", name="agilex_viz",
                  parameters=[{"trailer": False, **overrides["viz"]}]),
         ])
-    if component == "rviz" or (selected("visualization") and arg("rviz").lower() in ("true", "1", "yes")):
-        actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
-                            additional_env=_rviz_environment(arg("rviz_rendering") or "auto"),
-                            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     return _supervise(actions)
 
 
@@ -441,8 +402,6 @@ def generate_launch_description() -> LaunchDescription:
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr | differential_controller"),
         "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
-        "rviz": ("true", "start RViz"),
-        "rviz_rendering": ("auto", "auto | hardware | software; auto keeps the computer's own OpenGL driver"),
         "joy": ("false", "start joy_node for the joystick deadman"),
         "planner_param_file": ("", "override the planner parameter file"),
         "use_sim_time": ("false", "true when replaying a bag with --clock"),

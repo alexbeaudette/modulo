@@ -21,8 +21,8 @@ All custom command, trajectory, and vehicle-state messages live in `src/msgs/agi
 ### Planning, control & session
 | Topic | Type | Publisher | Main subscribers |
 |---|---|---|---|
-| `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | App/RViz goal tool; session manager replay on Engage | Planner, session manager, viz |
-| `/initialpose` | `geometry_msgs/PoseWithCovarianceStamped` | App / RViz "2D Pose Estimate" | Localization, sim |
+| `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | modulo goal tool; session manager replay on Engage | Planner, session manager, viz |
+| `/initialpose` | `geometry_msgs/PoseWithCovarianceStamped` | App / modulo initial-pose tool | Localization, sim |
 | `/planning/hybrid_astar/trajectory` | `truck_hybrid_astar/Trajectory` (latched) | Truck Hybrid A* | `truck_mpc`, `truck_lqr` |
 | `/planning/hybrid_astar/path`, `/planning/hybrid_astar/status` | `nav_msgs/Path`, `std_msgs/String` (latched) | Truck Hybrid A* | Viz, monitoring |
 | `/planning/planner/trajectory` | `agilex_msgs/Trajectory` (latched) | Planner | Ackermann controllers, viz |
@@ -30,8 +30,8 @@ All custom command, trajectory, and vehicle-state messages live in `src/msgs/agi
 | `/planning/differential/path`, `/costmap`, `/status` | `nav_msgs/Path`, `OccupancyGrid`, `String` (latched) | Differential planner | Differential controller, app, viz |
 | `/control/command/control_cmd` | `agilex_msgs/Control` | Active Ackermann controller | Vehicle node, sim |
 | `/control/differential/cmd_vel`, `/status` | `TwistStamped`, `String` (latched) | Differential controller | Differential sim, app |
-| `/control/predicted_path` | `nav_msgs/Path` (`map`) | Active controller | App, RViz |
-| `/agilex/session/status` | `agilex_msgs/SessionStatus` (latched) | GUI session manager | Driving app, RViz panel |
+| `/control/predicted_path` | `nav_msgs/Path` (`map`) | Active controller | App, modulo |
+| `/agilex/session/status` | `agilex_msgs/SessionStatus` (latched) | GUI session manager | Driving app, modulo panel |
 
 ### Vehicle, ESP32 & safety
 | Topic | Type | Publisher | Main subscribers |
@@ -54,10 +54,10 @@ All custom command, trajectory, and vehicle-state messages live in `src/msgs/agi
 | `/sensing/imu/imu_data` | `sensor_msgs/Imu` (`imu_link`) | WT905 IMU node | Localization |
 | `/sensing/lidar/timing` | `std_msgs/String` (JSON) | GUI session manager | Experiment recorder |
 | `/localization/kinematic_state` | `nav_msgs/Odometry` (`map` → `base_link`) | Localization, sim | Planner, controllers, viz |
-| `/localization/scan_matching/aligned_cloud`, `/score` | `PointCloud2`, `Float32MultiArray` | Localization | RViz, monitoring |
-| `/map/pointcloud` | `sensor_msgs/PointCloud2` (`map`, latched) | Map cloud publisher | RViz |
-| `/joint_states`, `/robot_description`, `/goal/robot_description` | `JointState`, `String` (latched) | Viz / `robot_state_publisher` | RViz |
-| `/viz/truck_reference`, `/viz/vehicle` | `Path` (latched), `MarkerArray` | Viz | RViz |
+| `/localization/scan_matching/aligned_cloud`, `/score` | `PointCloud2`, `Float32MultiArray` | Localization | modulo, monitoring |
+| `/map/pointcloud` | `sensor_msgs/PointCloud2` (`map`, latched) | Map cloud publisher | modulo |
+| `/joint_states`, `/robot_description`, `/goal/robot_description` | `JointState`, `String` (latched) | Viz / `robot_state_publisher` | modulo |
+| `/viz/truck_reference`, `/viz/vehicle` | `Path` (latched), `MarkerArray` | Viz | modulo |
 
 ## Services and session behaviour
 

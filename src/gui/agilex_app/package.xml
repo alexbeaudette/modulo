@@ -3,7 +3,7 @@
 <package format="3">
   <name>agilex_app</name>
   <version>0.1.0</version>
-  <description>The AgileX app: the AgileX panel beside a top-down map of the vehicle, without RViz.</description>
+  <description>modulo: robotics session controls and a top-down map of the vehicle.</description>
   <maintainer email="a2beaude@uwaterloo.ca">Alexandre Beaudette</maintainer>
   <author email="a2beaude@uwaterloo.ca">Alexandre Beaudette</author>
   <license>Apache-2.0</license>
