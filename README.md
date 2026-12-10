@@ -1,4 +1,4 @@
-# agilex_stack (Hunter 2.0 Thesis Branch)
+# modulo (Hunter 2.0 Thesis Branch)
 
 An independent ROS 2 autonomous-driving stack for the **AgileX Hunter 2.0** truck (with or without its trailer), covering simulation, mapping, localization, sensor node integration, planning, and control in one self-contained workspace.
 
@@ -6,7 +6,7 @@ I built this branch specifically for my Master's thesis experiments on the Hunte
 
 I've tailored everything around what feels cleanest and easiest for my own research workflow, and I'm open-sourcing it so anyone working with a Hunter, truck-trailer autonomy, or ROS 2 can play with it, adapt it, and hopefully help it grow.
 
-*(Looking for the general, multi-robot version? Check out the profile-driven branch of this repository.)*
+*(Looking for the general platform and vehicle builder? Use the [modulo branch](https://github.com/alexbeaudette/agileX/tree/modulo). This Hunter-specific version lives on [modulo-agileX](https://github.com/alexbeaudette/agileX/tree/modulo-agileX).)*
 
 ---
 
@@ -14,12 +14,11 @@ I've tailored everything around what feels cleanest and easiest for my own resea
 
 ```bash
 ./scripts/setup.sh      # first time only: dependencies, build, and offline mapper
-./launch.sh             # open the AgileX app (recommended)
+./launch.sh             # open modulo (recommended)
 ./launch_terminals.sh   # or run the stack in Terminator panes without the app
 ```
 
-* **The AgileX app (`./launch.sh`):** One window to run the simulator or robot, check sensors, record rosbags, and build maps. Click **Terminals** anytime to inspect live node output in Terminator panes.
-* **RViz GUI (`./scripts/gui.sh`):** Same session controls embedded inside RViz.
+* **modulo (`./launch.sh`):** One window to run the simulator or robot, check sensors, record rosbags, and build maps. Click **Terminals** anytime to inspect live node output in Terminator panes.
 * **Terminator launcher (`./launch_terminals.sh`):** Headless/pane-based launch without the app.
 * **Gamepad:** `./scripts/gamepad.sh check` and `./scripts/gamepad.sh drive` for PS4/Xbox manual control.
 
@@ -69,8 +68,7 @@ sim:=false  hunter_can ── SocketCAN ──► Hunter chassis        sim:=tru
 | `src/drivers/rslidar_sdk`, `rslidar_msg` | — | RoboSense driver (v1.5.16), configured for the Helios. |
 | `src/msgs/agilex_msgs` | `agilex_msgs` | Local command, trajectory, and vehicle-state messages (standard ROS deps only). |
 | `src/bringup/agilex_bringup` | `agilex_bringup` | `agilex.launch.py`, sensor transforms, configs, session manager, and safety/pedestrian modules. |
-| `src/gui/agilex_app` | `agilex_app` | Standalone Python driving app with fast top-down map viewer (no RViz required). |
-| `src/gui/agilex_rviz` | `agilex_rviz` | RViz panel with session controls, dashboard, goal tools, and layers. |
+| `src/gui/agilex_app` | `agilex_app` | Standalone Python driving app with fast top-down map viewer. |
 | `src/vehicle/agilex_description` | `agilex_description` | Hunter 2.0 and trailer URDF and meshes. |
 | `maps/` | — | Default `lab_T_map_oct_21` map; generated maps go to `maps/generated/`. |
 | `docs/interfaces.md` | — | Complete topic, frame, and convention contract. |
@@ -90,14 +88,14 @@ Validate each stage before relying on it in the next:
 
 ---
 
-## The AgileX App & GUI
+## The modulo app
 
 ```bash
 ./launch.sh         # fast top-down Python app
-./scripts/gui.sh    # same controls inside RViz
+./scripts/gui.sh    # compatibility shortcut to ./launch.sh
 ```
 
-![The AgileX GUI: V5 parks the trailer in simulation](docs/gui.png)
+![modulo driving app: trailer parking in simulation](docs/gui.png)
 
 ### Typical workflow
 1. **Session:** Choose **Simulation** or **Robot**, toggle **Trailer**, and select a map, planner, and controller.

@@ -59,7 +59,7 @@ class Panel(SessionControls, MappingControls, HitchControls, GoalControls, ViewC
     def _header(self, layout):
         header = QtWidgets.QHBoxLayout()
         header.setSpacing(6)
-        title = QtWidgets.QLabel("AgileX")
+        title = QtWidgets.QLabel("modulo")
         title.setObjectName("title")
         self.record = QtWidgets.QPushButton("●  Rec")
         self.record.setObjectName("record")

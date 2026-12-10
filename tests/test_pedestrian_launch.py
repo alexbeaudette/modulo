@@ -53,7 +53,7 @@ def launch_module(monkeypatch, tmp_path):
 def context(**changes):
     return NS(launch_configurations=dict(component='control', sim='true', trailer='false', planner='truck_hybrid_astar',
         controller='auto', map='current', pedestrian_config='/experiment.json', planner_param_file='',
-        rviz='false', **changes))
+        **changes))
 
 
 def configured_context(**changes):

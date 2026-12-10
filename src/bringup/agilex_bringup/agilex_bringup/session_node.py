@@ -1,9 +1,8 @@
 """GUI session manager: owns one simulation or robot session and its window.
 
-    ./scripts/gui.sh [--headless] [rviz_rendering:=auto|hardware|software]   RViz with the AgileX panel
-    ./launch.sh                                                          the AgileX app (no RViz)
+    ./launch.sh [--headless]    modulo (or just its session manager)
 
-The AgileX panel (in RViz or in the app) is the client:
+The modulo app is the client:
     /agilex/session/command  agilex_msgs/srv/SessionCommand
     /agilex/session/status   agilex_msgs/msg/SessionStatus (latched; 4 Hz and on change)
 
@@ -12,12 +11,12 @@ and steering feedback, plus the hitch angle with a trailer and LiDAR/IMU on the
 robot; when any goes stale, or a session process exits, it commands zero speed
 and stops the planner and controller. Brief robot LiDAR/hitch interruptions
 hold autonomous commands at zero for up to a second before tearing down motion.
-Closing RViz or Ctrl+C stops the session.
+Closing modulo or Ctrl+C stops the session.
 
 With no session running it also checks the robot's sensors (scripts/test_hardware.sh),
 records them (as ./launch_terminals.sh mapping, with scripts/record_bag.sh) and makes a map from
 a recording (scripts/map.sh create). While engaged it reports each goal and the planner's
-status in its message, so either panel shows that planning has started.
+status in its message, so the app shows that planning has started.
 """
 from copy import deepcopy
 import json
@@ -701,9 +700,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     root = os.environ.get("AGILEX_STACK_ROOT")
     if not root:
-        raise SystemExit("Start with ./scripts/gui.sh from the workspace")
-    headless, app = "--headless" in argv, "--app" in argv
-    rviz_arguments = [argument for argument in argv if ":=" in argument]
+        raise SystemExit("Start with ./launch.sh from the workspace")
+    headless = "--headless" in argv
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.signals import SignalHandlerOptions
 
@@ -719,11 +717,10 @@ def main(argv=None):
     if not headless:
         log = (Path(root) / "log").resolve()
         log.mkdir(exist_ok=True)
-        command = [sys.executable, "-m", "agilex_app"] if app else \
-            ["ros2", "launch", "agilex_bringup", "agilex.launch.py", "component:=rviz", *rviz_arguments]
-        with (log / ("gui_app.log" if app else "gui_rviz.log")).open("w") as output:
+        command = [sys.executable, "-m", "agilex_app"]
+        with (log / "gui_app.log").open("w") as output:
             window = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-    print(f"AgileX {'app' if app else 'GUI'} running. Close its window or press Ctrl+C here to stop the session.",
+    print("modulo running. Close its window or press Ctrl+C here to stop the session.",
           flush=True)
     try:
         while not done.is_set() and (window is None or window.poll() is None):

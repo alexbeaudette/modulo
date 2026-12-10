@@ -8,7 +8,7 @@ usage() {
 Usage: ./scripts/align_pedestrians.sh --map MAP_NAME [--output DIRECTORY]
                                     [--cloud NPZ --metadata JSON]
 
-MAP_NAME must be the exact Map selection in the AgileX app, for example
+MAP_NAME must be the exact Map selection in modulo, for example
 generated/my_current_map. Relative names are resolved under AGILEX_MAPS
 (the checkout's maps/ directory by default). An absolute map directory is
 also accepted when that is the app's map name.

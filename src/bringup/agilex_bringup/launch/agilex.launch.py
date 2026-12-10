@@ -14,8 +14,6 @@ Arguments (all optional):
                   auto: C++ V5 with trailer, Hybrid A* without trailer
     map           map folder name under maps/, or an absolute path
     localization  scan_matching | dead_reckoning     (real robot only)
-    rviz_rendering auto | hardware | software   auto: the computer's own OpenGL driver
-    rviz          true | false
     joy           false | true      start joy_node for the vehicle node's joystick deadman
     can_interface can1              (real robot only)
     imu_port      /dev/ttyUSB_IMU      (real robot only)
@@ -24,7 +22,6 @@ Arguments (all optional):
     use_sim_time  false | true      replaying a bag with `ros2 bag play --clock`
     component     all | tf | can | imu | lidar | localization | planning | control |
                   hitch | visualization | sim | joy    one subsystem at a time
-                  rviz: only the RViz window (the GUI keeps it open across sessions)
     receive_only  false | true      true: CAN telemetry only, including shutdown
 
 Every node gets single-threaded BLAS: multithreaded OpenBLAS made the MPC's
@@ -106,7 +103,7 @@ LOCALIZATION_PROFILES = {
 
 
 COMPONENTS = ("all", "tf", "can", "imu", "lidar", "localization", "planning",
-              "control", "hitch", "visualization", "sim", "joy", "rviz")
+              "control", "hitch", "visualization", "sim", "joy")
 
 
 def _robot_description(trailer: bool, static: bool = False) -> str:
@@ -116,33 +113,6 @@ def _robot_description(trailer: bool, static: bool = False) -> str:
     path = _share("agilex_description", "urdf", "agilex.urdf.xacro")
     mappings = {"trailer": str(trailer).lower(), "static": str(static).lower()}
     return xacro.process_file(path, mappings=mappings).toxml()
-
-
-def _rviz_environment(rendering="auto"):
-    # Use XWayland when available; preserve an explicitly chosen Qt backend.
-    wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")
-    if rendering not in ("auto", "hardware", "software"):
-        raise RuntimeError("rviz_rendering must be auto, hardware or software")
-    # RViz's pose/goal tools assume one screen pixel per Qt pixel. With Qt's
-    # high-DPI scaling (fractional or font scaling) the arrows land away from the
-    # cursor and the view looks zoomed out, so render 1:1; text sized in points
-    # still follows the desktop's font DPI.
-    environment = {"QT_ENABLE_HIGHDPI_SCALING": "0", "QT_AUTO_SCREEN_SCALE_FACTOR": "0", "QT_SCALE_FACTOR": "1"}
-    if wayland and os.environ.get("DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
-        environment["QT_QPA_PLATFORM"] = "xcb"
-    # auto keeps the computer's own OpenGL driver, which presents frames in sync
-    # under XWayland. Mesa's software renderer flickered there constantly (lab
-    # T14s, Wayland); keep it only as an explicit fallback for a misbehaving GPU.
-    if rendering != "auto":
-        software = rendering == "software"
-        environment["LIBGL_ALWAYS_SOFTWARE"] = "1" if software else "0"
-    else:
-        software = os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1"
-    # GLVND hands GLX to the GPU vendor's library, and NVIDIA's ignores
-    # LIBGL_ALWAYS_SOFTWARE: select Mesa too, or "software" still renders on the GPU.
-    if software and "__GLX_VENDOR_LIBRARY_NAME" not in os.environ:
-        environment["__GLX_VENDOR_LIBRARY_NAME"] = "mesa"
-    return environment
 
 
 def _supervise(actions):
@@ -321,10 +291,6 @@ def _setup(context) -> list:
                             name="goal_state_publisher", namespace="goal",
                             parameters=[{"robot_description": _robot_description(trailer, static=True),
                                          "frame_prefix": "goal/"}]))
-    if component == "rviz" or (selected("visualization") and flag("rviz")):
-        actions.append(Node(package="rviz2", executable="rviz2", name="rviz2",
-                            additional_env=_rviz_environment(context.launch_configurations.get("rviz_rendering", "auto")),
-                            arguments=["-d", _share("agilex_bringup", "rviz", "agilex.rviz")]))
     if sim:
         if selected("sim"):
             sim_overrides = {"trailer_enabled": trailer}
@@ -384,8 +350,6 @@ def generate_launch_description() -> LaunchDescription:
         "controller": ("auto", "auto | truck_mpc | truck_trailer_mpc | truck_lqr | truck_trailer_lqr | thesis_lqr | thesis_baseline_mpc | thesis_new_mpc (must match trailer setting)"),
         "map": ("lab_T_map_oct_21", "map folder under maps/, or an absolute path"),
         "localization": ("scan_matching", "scan_matching | dead_reckoning (real robot only)"),
-        "rviz": ("true", "start RViz"),
-        "rviz_rendering": ("auto", "auto | hardware | software; auto keeps the computer's own OpenGL driver"),
         "joy": ("false", "start joy_node for the joystick deadman"),
         "can_interface": ("can1", "SocketCAN interface of the PCAN-USB adapter"),
         "imu_port": ("/dev/ttyUSB_IMU", "WT905 serial port"),

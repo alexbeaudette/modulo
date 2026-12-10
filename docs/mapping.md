@@ -33,7 +33,7 @@ In the GUI app, recording with **Trailer** enabled also runs the filtered hitch 
 ```bash
 ./scripts/map.sh create /path/to/rosbag lab_test
 ./scripts/map.sh preview generated/lab_test         # 2D image preview
-./scripts/map.sh preview generated/lab_test --rviz  # 3D localization cloud in RViz
+./launch.sh  # select generated/lab_test to inspect its map in modulo
 ```
 
 `create` runs registration, sensor fusion, point-cloud rebuilding, free-floor extraction, and V5 map export in one step. It accepts a ROS 2 bag directory or individual `.mcap` / `.db3` files.
@@ -87,12 +87,15 @@ Generated maps are saved under `maps/generated/<name>/` (ignored by Git):
 
 ## Testing a map in localization or sim
 
-```bash
-# Localization only (seed pose with RViz 2D Pose Estimate)
-./launch_terminals.sh sensors
-./scripts/run_component.sh localization map:=generated/lab_test
-./scripts/map.sh preview generated/lab_test --rviz
+Open modulo with `./launch.sh`, select the map (for example
+`generated/lab_test`), then select **Robot** or **Simulation** and press
+**Start**. In Robot mode, use **Set pose** to seed localization on the map.
 
-# Simulation
+For a terminal-managed simulation:
+
+```bash
 ./launch_terminals.sh sim map:=generated/lab_test
 ```
+
+In a separate terminal with the ROS and stack environments sourced, run
+`python3 -m agilex_app` to view that session.

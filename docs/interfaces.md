@@ -23,8 +23,8 @@ For visualization, `robot_state_publisher` publishes the vehicle links under `ba
 
 | Topic | Type | Publisher | Main subscribers |
 |---|---|---|---|
-| `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | App/RViz goal tool; session manager replay on Engage | Planner, session manager, viz |
-| `/initialpose` | `geometry_msgs/PoseWithCovarianceStamped` | RViz "2D Pose Estimate" | Localization, sim |
+| `/planning/mission_planning/goal` | `geometry_msgs/PoseStamped` | modulo goal tool; session manager replay on Engage | Planner, session manager, viz |
+| `/initialpose` | `geometry_msgs/PoseWithCovarianceStamped` | modulo initial-pose tool | Localization, sim |
 | `/planning/hybrid_astar/trajectory` | `truck_hybrid_astar/Trajectory` (latched) | Truck Hybrid A* | `truck_mpc`, `truck_lqr` |
 | `/planning/hybrid_astar/path` | `nav_msgs/Path` (latched) | Truck Hybrid A* | Viz (relays to `/viz/truck_reference`) |
 | `/planning/hybrid_astar/status` | `std_msgs/String` (latched) | Truck Hybrid A* | Monitoring (including reduced-margin fallback) |
@@ -44,15 +44,15 @@ For visualization, `robot_state_publisher` publishes the vehicle links under `ba
 | `/sensing/lidar/timing` | `std_msgs/String` (JSON) | GUI session manager | Experiment recorder (`stamp_ns`, `arrival_gap_s`, `stamp_gap_s`, `age_s`, `points`) |
 | `/sensing/imu/imu_data` | `sensor_msgs/Imu` (`imu_link`) | WT905 IMU node | Localization |
 | `/localization/kinematic_state` | `nav_msgs/Odometry` (`map` → `base_link`, twist in `base_link`) | Localization, sim | Planner, controllers, viz |
-| `/localization/scan_matching/aligned_cloud` | `sensor_msgs/PointCloud2` (`map`) | Localization | RViz |
+| `/localization/scan_matching/aligned_cloud` | `sensor_msgs/PointCloud2` (`map`) | Localization | Optional external diagnostics |
 | `/localization/scan_matching/score` | `std_msgs/Float32MultiArray` | Localization | Monitoring (`[inlier_ratio, rmse_m, iterations, time_ms, accepted]`) |
-| `/map/pointcloud` | `sensor_msgs/PointCloud2` (`map`, latched) | Map cloud publisher | RViz |
-| `/control/predicted_path` | `nav_msgs/Path` (`map`) | Active controller | RViz (MPC horizon, empty while stopped; LQR publishes empty path) |
+| `/map/pointcloud` | `sensor_msgs/PointCloud2` (`map`, latched) | Map cloud publisher | modulo |
+| `/control/predicted_path` | `nav_msgs/Path` (`map`) | Active controller | modulo (MPC horizon, empty while stopped; LQR publishes empty path) |
 | `/joint_states` | `sensor_msgs/JointState` | Viz | `robot_state_publisher` |
-| `/robot_description`, `/goal/robot_description` | `std_msgs/String` (latched) | `robot_state_publisher` | RViz |
-| `/viz/truck_reference` | `nav_msgs/Path` (latched) | Viz | RViz |
-| `/viz/vehicle` | `visualization_msgs/MarkerArray` | Viz | RViz (draws red trailer box when hitch angle is stale) |
-| `/agilex/session/status` | `agilex_msgs/SessionStatus` (latched) | GUI session manager | AgileX RViz panel |
+| `/robot_description`, `/goal/robot_description` | `std_msgs/String` (latched) | `robot_state_publisher` | modulo |
+| `/viz/truck_reference` | `nav_msgs/Path` (latched) | Viz | modulo |
+| `/viz/vehicle` | `visualization_msgs/MarkerArray` | Viz | modulo (draws red trailer box when hitch angle is stale) |
+| `/agilex/session/status` | `agilex_msgs/SessionStatus` (latched) | GUI session manager | modulo |
 | `/joy` | `sensor_msgs/Joy` | `joy_node` (optional) | Vehicle node |
 
 ## Services and session behaviour

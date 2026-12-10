@@ -1,0 +1,25 @@
+{
+  "dark": {
+    "color-bg": "#111014",
+    "color-surface": "#1C1B21",
+    "color-surface-raised": "#26242C",
+    "color-border": "#4A4852",
+    "color-text": "#F3EEE6",
+    "color-text-muted": "#A9A7B0",
+    "color-text-disabled": "#8F8D97",
+    "color-accent": "#7C4DFF",
+    "color-accent-hover": "#6A3DF0",
+    "color-on-accent": "#FFFFFF",
+    "color-link": "#9F7BFF",
+    "color-focus-ring": "#C9B8FF",
+    "color-selection": "#477C4DFF",
+    "color-brand-panel": "#4B2A9E",
+    "color-on-brand-panel": "#F3EEE6",
+    "color-sim": "#C9B8FF",
+    "color-real": "#F3EEE6",
+    "color-success": "#4ADE95",
+    "color-warning": "#F5B544",
+    "color-danger": "#FF6B6B",
+    "color-vehicle-fallback": "#4C9AFF"
+  }
+}

@@ -13,7 +13,6 @@ setup(
         (f"share/{package_name}", ["package.xml"]),
         (f"share/{package_name}/launch", glob("launch/*.py")),
         (f"share/{package_name}/config", glob("config/*.yaml") + glob("config/*.json")),
-        (f"share/{package_name}/rviz", glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -21,7 +20,7 @@ setup(
     author_email='a2beaude@uwaterloo.ca',
     maintainer='Alexandre Beaudette',
     maintainer_email='a2beaude@uwaterloo.ca',
-    description="Launch, transforms, RViz setup and the GUI session manager for the AgileX stack.",
+    description="Launch, transforms and the GUI session manager for modulo.",
     license='Apache-2.0',
     entry_points={
         "console_scripts": [

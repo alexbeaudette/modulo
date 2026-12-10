@@ -3,7 +3,7 @@
 Every visual becomes a convex outline in its link frame: boxes and cylinders
 from their dimensions, meshes from the convex hull of their vertices (so the
 Hunter keeps its real shape). Placed with each link's TF, the outlines follow
-the same steering, wheel and hitch joints as the model in RViz.
+the stack’s steering, wheel and hitch joints.
 """
 from functools import lru_cache
 import math

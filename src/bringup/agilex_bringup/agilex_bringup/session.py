@@ -151,14 +151,14 @@ class SessionConfig:
                 *(("hitch",) if self.trailer else ()), "visualization")
 
     def arguments(self, component, active_can=False):
-        # The GUI's own RViz window stays open across sessions.
+        # The modulo window stays open across sessions.
         return [f"component:={component}", f"sim:={str(self.mode == 'simulation').lower()}",
                 f"trailer:={str(self.trailer).lower()}", f"planner:={self.planner}",
                 f"controller:={self.controller}", f"map:={self.map_name}",
                 f"max_speed_mps:={self.max_speed_mps}",
                 f"can_interface:={self.can_interface}", f"imu_port:={self.imu_port}",
                 f"pedestrian_config:={self.pedestrian_config or 'disabled'}",
-                "rviz:=false", f"receive_only:={str(not active_can).lower()}",
+                f"receive_only:={str(not active_can).lower()}",
                 *([f"steer_delay_s:={self.steer_delay_s}"] if self.mode == "simulation" else [])]
 
 

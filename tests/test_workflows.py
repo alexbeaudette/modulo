@@ -112,7 +112,7 @@ def test_independent_components_do_not_need_a_map(component, monkeypatch, tmp_pa
     monkeypatch.setattr(launch, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
     context = LaunchContext()
     context.launch_configurations.update(dict(component=component, sim="true" if component in ("sim", "control") else "false",
-                                              trailer="true", controller="auto", rviz="false", joy="true", receive_only="true",
+                                              trailer="true", controller="auto", joy="true", receive_only="true",
                                               can_interface="can0", imu_port="/dev/null"))
     assert launch._setup(context)
 
@@ -127,7 +127,7 @@ def test_sim_steering_delay_launch_override(delay, monkeypatch, tmp_path):
     monkeypatch.setattr(launch, "Node", lambda **kwargs: kwargs)
     context = LaunchContext()
     context.launch_configurations.update(dict(component="sim", sim="true", trailer="true",
-                                             rviz="false", steer_delay_s=delay))
+                                             steer_delay_s=delay))
     actions = launch._setup(context)
     assert len(actions) == 1
     overrides = actions[0]["parameters"][-1]
@@ -290,7 +290,7 @@ def test_terminal_grid_keeps_all_components_in_one_window(tmp_path, count, colum
     session = tmp_path / "session with spaces"
     config = module.layout(session, names)
     assert config["layout"]["vertical"] is True
-    rows = config["layout"]["AgileX"]
+    rows = config["layout"]["modulo"]
     assert len(rows) == (count + columns - 1) // columns
     panes = [pane for row in rows for pane in row["children"]]
     assert [pane["title"] for pane in panes] == names
@@ -299,18 +299,6 @@ def test_terminal_grid_keeps_all_components_in_one_window(tmp_path, count, colum
     assert json.loads(json.dumps(config)) == config
 
 
-def test_rviz_backend_preserves_overrides_and_handles_wayland(monkeypatch):
-    launch = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "rviz_launch")
-    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
-    one_to_one = {"QT_ENABLE_HIGHDPI_SCALING": "0", "QT_AUTO_SCREEN_SCALE_FACTOR": "0", "QT_SCALE_FACTOR": "1"}
-    assert launch._rviz_environment() == {**one_to_one, "QT_QPA_PLATFORM": "xcb"}
-    monkeypatch.setenv("QT_QPA_PLATFORM", "wayland")
-    assert launch._rviz_environment() == one_to_one
-    monkeypatch.delenv("QT_QPA_PLATFORM")
-    monkeypatch.delenv("DISPLAY")
-    assert launch._rviz_environment() == one_to_one
 
 
 def test_one_command_record_waits_for_flush_then_creates_map(tmp_path):
@@ -436,34 +424,6 @@ def test_default_planner_matches_vehicle_and_native_controller_format(trailer, p
         assert any(p.get('reference_format') == 'hybrid_astar' for p in nodes[0].raw_parameters if isinstance(p, dict))
 
 
-def test_rviz_keeps_the_gpu_driver_unless_software_is_chosen(monkeypatch):
-    module = load(ROOT / 'src/bringup/agilex_bringup/launch/agilex.launch.py', 'render_launch')
-    monkeypatch.setenv('XDG_SESSION_TYPE', 'wayland')
-    monkeypatch.setenv('DISPLAY', ':0')
-    monkeypatch.delenv('QT_QPA_PLATFORM', raising=False)
-    monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE', raising=False)
-    monkeypatch.delenv('__GLX_VENDOR_LIBRARY_NAME', raising=False)
-    keys = ('QT_QPA_PLATFORM', 'LIBGL_ALWAYS_SOFTWARE', '__GLX_VENDOR_LIBRARY_NAME')
-    renderer = lambda *args: {k: v for k, v in module._rviz_environment(*args).items() if k in keys}  # noqa: E731
-    # Software rendering flickers under XWayland: auto leaves the computer's driver alone.
-    assert renderer() == {'QT_QPA_PLATFORM': 'xcb'}
-    assert renderer('hardware') == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '0'}
-    # Software also selects Mesa's GLX: NVIDIA's ignores LIBGL_ALWAYS_SOFTWARE.
-    assert renderer('software') == {'QT_QPA_PLATFORM': 'xcb', 'LIBGL_ALWAYS_SOFTWARE': '1',
-                                    '__GLX_VENDOR_LIBRARY_NAME': 'mesa'}
-    # Always 1:1 pixels: RViz's tools misplace the arrows under Qt high-DPI scaling.
-    assert module._rviz_environment()['QT_SCALE_FACTOR'] == '1'
-
-    monkeypatch.setenv('LIBGL_ALWAYS_SOFTWARE', '1')
-    assert module._rviz_environment()['__GLX_VENDOR_LIBRARY_NAME'] == 'mesa'
-    monkeypatch.setenv('__GLX_VENDOR_LIBRARY_NAME', 'nvidia')
-    assert '__GLX_VENDOR_LIBRARY_NAME' not in module._rviz_environment('software')
-    monkeypatch.setenv('XDG_SESSION_TYPE', 'x11')
-    monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
-    monkeypatch.delenv('LIBGL_ALWAYS_SOFTWARE')
-    assert renderer() == {}
-    with pytest.raises(RuntimeError, match='rviz_rendering'):
-        module._rviz_environment('unknown')
 
 
 def test_terminals_follow_each_log_and_wait_for_later_ones(tmp_path):
@@ -479,9 +439,9 @@ def test_terminals_follow_each_log_and_wait_for_later_ones(tmp_path):
     env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}")
     subprocess.run([str(ROOT / "scripts/watch_logs.sh"), str(logs), "planning", "control", "sim"], env=env, check=True)
     args = (fake.parent / "args").read_text().splitlines()
-    assert "--title=AgileX logs: gui_1" in args
+    assert "--title=modulo logs: gui_1" in args
     layout = json.loads(Path(args[args.index("--config-json") + 1]).read_text())
-    assert [pane["title"] for row in layout["layout"]["AgileX"] for pane in row["children"]] == \
+    assert [pane["title"] for row in layout["layout"]["modulo"] for pane in row["children"]] == \
         ["sim", "tf", "planning", "control"]
     shown = subprocess.run(["timeout", "1", "bash", str(logs / ".terminals/sim.command.sh")],
                            capture_output=True, text=True).stdout
@@ -489,3 +449,25 @@ def test_terminals_follow_each_log_and_wait_for_later_ones(tmp_path):
     waiting = subprocess.run(["timeout", "1", "bash", str(logs / ".terminals/planning.command.sh")],
                              capture_output=True, text=True).stdout
     assert waiting == "planning has not started yet.\n"
+
+
+@pytest.mark.parametrize("component", ["all", "visualization"])
+def test_visualization_keeps_app_data_without_starting_an_rviz_process(component, monkeypatch, tmp_path):
+    from launch import LaunchContext
+    from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
+    from launch_ros.actions import Node
+
+    module = load(ROOT / "src/bringup/agilex_bringup/launch/agilex.launch.py", "standalone_launch")
+    monkeypatch.setattr(module, "_resolve_map", lambda _: tmp_path)
+    monkeypatch.setattr(module, "_share", lambda package, *parts: str(tmp_path / package / Path(*parts)))
+    monkeypatch.setattr(module, "_robot_description", lambda *args, **kwargs: "<robot name='test'/>")
+    context = LaunchContext()
+    context.launch_configurations.update(component=component, sim="true", trailer="false", controller="auto",
+                                         map=str(tmp_path), planner="straight_line_planner", planner_param_file="", joy="false")
+    nodes = [action for action in module._setup(context) if isinstance(action, Node)]
+    packages = [perform_substitutions(context, normalize_to_list_of_substitutions(node.node_package))
+                for node in nodes]
+    assert "rviz2" not in packages
+    assert "agilex_localization" in packages  # map cloud
+    assert packages.count("robot_state_publisher") == 2  # vehicle and goal models
+    assert "agilex_bringup" in packages  # joints, reference path, stale-hitch markers

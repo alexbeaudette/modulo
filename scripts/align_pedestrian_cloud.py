@@ -72,7 +72,7 @@ def plot_overlay(source, target, pose, output):
     axes[1].set_xlim(pose[0, 3]-7, pose[0, 3]+7)
     axes[1].set_ylim(pose[1, 3]-7, pose[1, 3]+7)
     axes[1].set_title("Sensor neighbourhood (14 m across)")
-    fig.suptitle("Node 3 → AgileX map: candidate alignment\n"
+    fig.suptitle("Node 3 → modulo map: candidate alignment\n"
                  f"x={pose[0, 3]:.3f} m, y={pose[1, 3]:.3f} m, "
                  f"yaw={math.degrees(math.atan2(pose[1, 0], pose[0, 0])):.3f}°\n"
                  "Physical validation pending; matching-point residuals are not total accuracy", fontsize=12)

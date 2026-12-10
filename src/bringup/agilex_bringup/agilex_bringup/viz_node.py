@@ -1,4 +1,4 @@
-"""RViz helpers: drives the vehicle model, the goal preview and the reference path.
+"""Visualization data for modulo: drives the vehicle model, the goal preview and the reference path.
 
   /localization/kinematic_state, steering, trailer state -> /joint_states
   /planning/mission_planning/goal                       -> TF map -> goal/base_link

@@ -1,16 +1,16 @@
-# agilex_app
+# modulo (`agilex_app`)
 
-The AgileX app: the AgileX panel beside a top-down map, in Python without RViz.
+modulo: session controls beside a top-down map, built with Python and Qt.
 
 ```bash
 ./launch.sh
 ```
 
-`launch.sh` runs the GUI session manager (`agilex_bringup/session_node.py --app`)
-and this window, so the session behaves exactly as in `./scripts/gui.sh`: the
-same commands, feedback watchdog, recording and logs, and closing the window
-stops the session. Run alone (`python3 -m agilex_app`), the window shows the
-vehicle and dashboard of a session started elsewhere.
+`launch.sh` runs the GUI session manager (`agilex_bringup/session_node.py`)
+and this window. It manages commands, the feedback watchdog, recording and
+logs; closing the window stops the session. `scripts/gui.sh` is a compatibility
+shortcut to the same app. Run alone (`python3 -m agilex_app`), the window shows
+the vehicle and dashboard of a session started elsewhere.
 
 **Max speed** in **Session** accepts 0.05–0.50 m/s (default 0.30 m/s) before
 Start and while observing or engaged. Press Enter or leave the field to apply.
@@ -22,7 +22,7 @@ in force. Failed updates leave motion stopped and show an error. The selection
 is reused for subsequent runs until this session manager exits. Rebuild with
 `./scripts/build.sh sim` and restart the app after pulling these changes.
 
-Reference paths are green; the **Prediction** layer shows any controller's
+Reference paths are violet, trailer paths lavender and predictions beige; the **Prediction** layer shows any controller's
 predicted path. Maps with `recording_start` metadata or a `trajectory.csv`
 show the recorded base pose as **Recording start**. Simulation hides hardware
 LiDAR controls, the chassis-mode badge and the hardware stop note. Session
@@ -112,8 +112,8 @@ With **Robot** and **Trailer** selected, **Hitch calibration** adds:
 
 - **Start calibration recording**: starts the sensors and filtered hitch estimator,
   records a bag, and opens a close top-down view of the detection region.
-- **Show trailer detection points**: green points are the actual LiDAR points
-  selected by the estimator; the dashed green box shows its current region,
+- **Show trailer detection points**: beige points are the actual LiDAR points
+  selected by the estimator; the dashed violet box shows its current region,
   including when too few points are found.
 - Live raw/calibrated angles, selected point count and stationary variation.
 - **Set straight / zero**: after physically aligning the truck and trailer,
@@ -175,6 +175,31 @@ cloud. Older maps keep their original display until regenerated under a new name
 | `human_presence.py` | Read-only node 3 HTTP status client; bounded requests in a background thread |
 | `theme.py`, `qt.py` | The shared dark theme; PySide6 or PyQt5 |
 
-The vehicle is drawn from the same `/robot_description` and TF as RViz, so its
-geometry, steering and hitch always match the model there. Wheels are drawn
+The vehicle is drawn from `/robot_description` and TF, so its geometry,
+steering and hitch match the stack model. Wheels are drawn
 through the body so the steering stays visible from above.
+
+
+modulo uses a dark theme only. `agilex_app/assets/modulo-tokens.json` is the
+single palette source; `modulo.qss` uses semantic role placeholders resolved by
+`theme.py`. The supplied SVGs, small-size icons, generated PNGs and licensed
+Jost font faces are bundled as package data with their OFL license. The supplied
+font archive contains Jost; the app loads it directly from `assets/fonts/`,
+without requiring a system font installation. Vehicle models and ghost goals
+retain their original URDF material colors, including wheel shading. Planner
+debug series use violet, lavender, beige and stone; collision/fault overlays
+retain red.
+Vehicle material colors are an intentional exception to the UI palette. Planner
+marker colors use the app palette.
+
+On startup, modulo registers `modulo.desktop` in the user’s applications folder
+so GNOME can match the running window to the new logo. The launcher opens
+`launch.sh`, preserving session controls. It also works from the applications
+menu and can be pinned to the dock. To register it without starting the app,
+run `python3 scripts/install_desktop.py` from the workspace. Restart an existing
+modulo window after stopping its session to pick up the desktop identity.
+
+
+Cards and outlined controls use 2 px borders. Session action buttons share the
+same height. The map keeps a matching modulo logo card in the bottom-right
+corner, with coordinates above it; map gestures pass through the logo card.

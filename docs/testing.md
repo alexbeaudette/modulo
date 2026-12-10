@@ -118,14 +118,8 @@ colcon --log-base log/test_$ROS_DISTRO test --build-base build/$ROS_DISTRO --ins
 colcon test-result --test-result-base build/$ROS_DISTRO --verbose
 ```
 
-## Terminator, RViz, and display notes
+## Terminator and display notes
 
 * **Terminator layout:** `launch_terminals.sh` opens a maximized window with labeled panes using a private layout (your personal Terminator config is untouched). `Ctrl+C` in the calling terminal flushes the recorder before stopping publishers.
-* **RViz rendering:** Defaults to `rviz_rendering:=auto` (uses hardware OpenGL; on Wayland with XWayland available, defaults to Qt `xcb`). Force a backend with:
-  ```bash
-  ./launch_terminals.sh sim trailer:=false rviz_rendering:=software
-  ./launch_terminals.sh sim trailer:=false rviz_rendering:=hardware
-  ```
-  Software rendering sets `__GLX_VENDOR_LIBRARY_NAME=mesa` alongside `LIBGL_ALWAYS_SOFTWARE` so NVIDIA GLVND drivers don't ignore the fallback.
-* **High-DPI scaling:** RViz runs at `QT_ENABLE_HIGHDPI_SCALING=0` / `QT_SCALE_FACTOR=1` so the 2D pose and goal tools align accurately with the cursor; panel text still scales with desktop font settings.
+* **Standalone display:** Open modulo with `./launch.sh`. To view a session started from terminals, source the stack and run `python3 -m agilex_app`. The standalone Qt viewer uses the desktop's normal scaling.
 * **GUI tests:** `tests/test_gui_session.py` tests session rules and watchdogs without ROS hardware, and `tests/test_app.py` runs headless (`QT_QPA_PLATFORM=offscreen`) to verify map layers, vehicle outlines, and UI states.

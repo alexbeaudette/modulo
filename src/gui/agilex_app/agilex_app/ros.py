@@ -2,7 +2,7 @@
 
 Callbacks only store the latest messages (attribute assignment is atomic in
 Python); the Qt thread reads them on its timers. Session commands go to the GUI
-session manager (agilex_bringup/session_node.py), exactly as the RViz panel does.
+session manager (agilex_bringup/session_node.py).
 """
 import math
 import json

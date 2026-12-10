@@ -27,21 +27,21 @@ case "${1:-}" in
     export MPLCONFIGDIR=${MPLCONFIGDIR:-$STACK_ROOT/log/matplotlib}
     exec "$python" "$STACK_ROOT/scripts/offline_map.py" "$@" ;;
   preview)
-    [[ $# -eq 2 || ( $# -eq 3 && $3 == --rviz ) ]] || {
-      echo "Usage: $0 preview <map-folder> [--rviz]" >&2; exit 2;
+    [[ $# -eq 2 ]] || {
+      echo "Usage: $0 preview <map-folder>" >&2; exit 2;
     }
     map=$2
     [[ $map == /* ]] || map=$STACK_ROOT/maps/$map
-    if [[ $# -eq 2 && -f $map/preview.png ]]; then
+    if [[ -f $map/preview.png ]]; then
       command -v xdg-open >/dev/null || { echo "Open $map/preview.png in your image viewer."; exit 0; }
       exec xdg-open "$map/preview.png"
     fi
-    source_stack
-    exec ros2 launch agilex_bringup agilex.launch.py component:=visualization "map:=$map" ;;
+    echo "No preview at $map/preview.png. Open modulo with ./launch.sh and select this map." >&2
+    exit 1 ;;
   *)
     echo "Usage: $0 record <new-map-name> [--trailer] [--config path]"
     echo "Usage: $0 inspect <bag>"
     echo "       $0 create <bag> <new-map-name> [--topic /points] [--trailer] [--max-scans N] [--config path]"
-    echo "       $0 preview <map-folder> [--rviz]"
+    echo "       $0 preview <map-folder>"
     [[ ${1:-} == --help ]] || exit 2 ;;
 esac

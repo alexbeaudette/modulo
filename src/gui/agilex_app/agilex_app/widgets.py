@@ -82,7 +82,7 @@ class ToggleSwitch(QtWidgets.QAbstractButton):
         knob = track.height() - 6
         x = track.right() - 3 - knob if self.isChecked() else track.left() + 3
         painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor("white") if self.isEnabled() else theme.color(theme.MUTED))
+        painter.setBrush(theme.color(theme.ON_ACCENT) if self.isEnabled() else theme.color(theme.MUTED))
         painter.drawEllipse(QtCore.QRectF(x, track.top() + 3, knob, knob))
         painter.end()
 
@@ -130,7 +130,7 @@ class Gauge(QtWidgets.QWidget):
         painter.setBrush(theme.color(theme.MUTED))
         painter.drawRect(QtCore.QRectF(centre - 0.5, bar.top() - 3, 1, bar.height() + 6))
         if self.target is not None:
-            painter.setBrush(QtGui.QColor("white"))
+            painter.setBrush(theme.color(theme.ON_ACCENT))
             painter.drawRoundedRect(QtCore.QRectF(x_of(self.target) - 1.5, bar.top() - 4, 3, bar.height() + 8), 1.5, 1.5)
         painter.setPen(theme.color(theme.TEXT if self.value is not None else theme.MUTED))
         font = painter.font()
