@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src/gui/agilex_app/agilex_app/assets/modulo-icon.svg" alt="modulo logo" width="112">
+</p>
+
 # modulo (Hunter 2.0 Thesis Branch)
 
 An independent ROS 2 autonomous-driving stack for the **AgileX Hunter 2.0** truck (with or without its trailer), covering simulation, mapping, localization, sensor node integration, planning, and control in one self-contained workspace.
