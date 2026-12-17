@@ -173,6 +173,56 @@ def test_lanelet_ways_and_map_raster(tmp_path):
     assert sorted(lit[:, 0]) == [theme.rgb(theme.BORDER)[0], theme.rgb(theme.REAL)[0]]
 
 
+def test_named_obstacles_follow_selected_map_and_map_layer(tmp_path, app, monkeypatch):
+    (tmp_path / "lanelet2_map.osm").write_text("""
+        <osm>
+          <node id="1"><tag k="local_x" v="0"/><tag k="local_y" v="0"/></node>
+          <node id="2"><tag k="local_x" v="1"/><tag k="local_y" v="0"/></node>
+          <node id="3"><tag k="local_x" v="0"/><tag k="local_y" v="1"/></node>
+          <way id="4"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/>
+            <tag k="type" v="obstacle"/><tag k="name" v="Left bin"/></way>
+          <way id="5"><nd ref="2"/><nd ref="3"/><tag k="name" v="Line"/></way>
+        </osm>""")
+    view = MapView(FakeBridge())
+    view.refresh(str(tmp_path))
+    drawn = []
+    monkeypatch.setattr(view, "_obstacle_label",
+                        lambda painter, outline, name, bottom, diameter: drawn.append((name, diameter)))
+    view.grab()
+    assert drawn == [("Left bin", None)]
+    drawn.clear()
+    view.layers["Map"] = False
+    view.grab()
+    assert not drawn
+    view.layers["Map"] = True
+    view.refresh(str(tmp_path / "other"))
+    view.grab()
+    assert not drawn
+    view.close()
+
+
+@pytest.mark.parametrize("diameter, expected", [("0.66", .66), ("bad", None), ("1.50", None)])
+def test_round_obstacle_display_keeps_planner_polygon(tmp_path, app, diameter, expected):
+    (tmp_path / "lanelet2_map.osm").write_text(f"""
+        <osm>
+          <node id="1"><tag k="local_x" v="-0.57"/><tag k="local_y" v="0"/></node>
+          <node id="2"><tag k="local_x" v="0"/><tag k="local_y" v="0.57"/></node>
+          <node id="3"><tag k="local_x" v="0.57"/><tag k="local_y" v="0"/></node>
+          <node id="4"><tag k="local_x" v="0"/><tag k="local_y" v="-0.57"/></node>
+          <way id="5"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+            <tag k="type" v="obstacle"/><tag k="name" v="Bin"/>
+            <tag k="physical_diameter_m" v="{diameter}"/></way>
+        </osm>""")
+    view = MapView(FakeBridge())
+    view.refresh(str(tmp_path))
+    (outline, name, size), = view._obstacle_labels
+    assert name == "Bin" and size == expected
+    assert view._ways[0][0] is outline
+    assert np.ptp(outline, axis=0) == pytest.approx([1.14, 1.14])
+    assert not view.grab().isNull()
+    view.close()
+
+
 def test_display_mask_crops_cloud_without_mutating_localization_data(tmp_path, app, monkeypatch):
     points = np.array([[-0.1, 0, 1], [0.1, 0.1, 1], [1.1, 1.1, 1], [9, 9, 1]])
     original = points.copy()
@@ -1508,7 +1558,7 @@ def test_marked_trailer_goal_roundtrip(app, monkeypatch, tmp_path):
     folder = tmp_path / "test_lab"
     folder.mkdir()
     path = folder / "parking_spots.json"
-    path.write_text('{"map":"test_lab","frame":"map","spots":{"Left":null}}')
+    path.write_text('{"map":"test_lab","label":"Measured","frame":"map","spots":{"Left":null}}')
     bridge = FakeBridge()
     view = MapView(bridge)
     panel = Panel(bridge, view)
@@ -1517,6 +1567,8 @@ def test_marked_trailer_goal_roundtrip(app, monkeypatch, tmp_path):
     bridge.status.set(status)
     view.refresh(status.map)
     panel.refresh()
+    assert panel.map_box.currentText() == "Measured · test_lab"
+    assert panel._setup_fields()["map"] == "test_lab"
     panel.spot_box.setCurrentIndex(1)
     panel.refresh()
     assert panel.mark_spot.isEnabled() and not panel.send_spot.isEnabled()
@@ -1580,6 +1632,96 @@ def test_marking_rejects_drift_wrong_session_and_motion():
     assert abs(mean_pose(np.zeros(2), np.zeros(2), np.radians([179.9, -179.9]))[2]) == pytest.approx(math.pi)
 
 
+def test_open_map_picks_up_bays_after_spot_capture(app, monkeypatch, tmp_path):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    monkeypatch.setenv("AGILEX_MAPS", str(tmp_path))
+    name = "lab_T_map_dec_15_tests"
+    source = ROOT / "maps" / name
+    folder = tmp_path / name
+    folder.mkdir()
+    osm = folder / "lanelet2_map.osm"
+    # Existing map outlines, before the bays have entry headings.
+    osm.write_text((source / osm.name).read_text().replace("entry_yaw_rad", "unused"))
+    (folder / "parking_spots.json").write_bytes((source / "parking_spots.json").read_bytes())
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    bridge.status.set(SessionStatus(map=name, maps=[name], mode="robot", trailer=True,
+                                    planner="cpp_v5_planner", ready=True, state=SessionStatus.ENGAGED))
+    view.refresh(name)
+    panel.refresh()
+    panel.spot_box.setCurrentIndex(panel.spot_box.findData("Left"))
+    panel.refresh()
+    assert panel.entry_row.isHidden() and not view.bays
+    assert not view.grab().isNull()
+
+    # Only the lanelet file changes. Keep the current spot and camera.
+    view.set_follow(False)
+    view.scale = 56.
+    osm.write_bytes((source / osm.name).read_bytes())
+    view._spots_check = 0
+    view.refresh(name)
+    panel.refresh()
+    assert view.scale == 56. and panel.spot_box.currentData() == "Left"
+    assert not panel.entry_row.isHidden() and panel.entry_row.isEnabled()
+    assert view.spot_preview == ("Left", view.spots["Left"]["yaw"])
+    panel.forward_in.click()
+    assert math.cos(view.spot_preview[1] - view.spots["Left"]["yaw"]) == pytest.approx(-1)
+    assert not view.grab().isNull() and not bridge.poses
+
+    # Never send a stale preview during a rewrite or after the bay changes.
+    osm.write_text("<osm>")
+    panel.send_spot.click()
+    assert "Left" in view.bays and not bridge.poses
+    osm.write_text("<osm/>")
+    panel.send_spot.click()
+    assert not view.bays and not bridge.poses
+    panel.refresh()
+    assert panel.entry_row.isHidden() and view.spot_preview is None
+    panel.close()
+    view.close()
+
+
+def test_bay_facing_choices_keep_center_without_entry_gear(app, monkeypatch, tmp_path):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    monkeypatch.setenv("AGILEX_MAPS", str(tmp_path))
+    folder = tmp_path / "aisle"
+    folder.mkdir()
+    corners = [(0, -.47), (4.71, -.47), (4.71, .47), (0, .47)]
+    nodes = "".join(f'<node id="{i}"><tag k="local_x" v="{x}"/><tag k="local_y" v="{y}"/></node>'
+                    for i, (x, y) in enumerate(corners))
+    refs = "".join(f'<nd ref="{i}"/>' for i in (0, 1, 2, 3, 0))
+    (folder / "lanelet2_map.osm").write_text(
+        f'<osm>{nodes}<way id="102">{refs}<tag k="type" v="parking_space"/>'
+        f'<tag k="name" v="Parked"/><tag k="facing_yaw_rad" v="{math.pi}"/></way></osm>')
+    (folder / "parking_spots.json").write_text(
+        '{"map":"aisle","frame":"map","spots":{"Parked":{"x":4.15,"y":0,"yaw":3.141592653589793,'
+        '"front":3.215,"rear":0.46,"width":0.62}}}')
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    bridge.status.set(SessionStatus(map="aisle", maps=["aisle"], mode="robot", trailer=True,
+                                    planner="cpp_v5_planner", ready=True, state=SessionStatus.ENGAGED))
+    view.refresh("aisle")
+    panel.refresh()
+    panel.spot_box.setCurrentIndex(panel.spot_box.findData("Parked"))
+    panel.refresh()
+    assert not panel.entry_row.isHidden() and panel.entry_row.isEnabled()
+    assert (panel.forward_in.text(), panel.reverse_in.text()) == ("Face left", "Face right")
+    for button, x, yaw in [(panel.forward_in, 4.15, math.pi), (panel.reverse_in, .56, 0.)]:
+        button.click()
+        assert view.spot_preview == ("Parked", yaw)
+        panel.send_spot.click()
+        assert bridge.poses[-1] == pytest.approx((True, x, 0., yaw))
+    assert len(bridge.poses) == 2
+    panel.close()
+    view.close()
+
+
 @pytest.mark.parametrize("name", ["Left", "Right", "Bottom"])
 def test_parking_box_selects_one_of_two_opposite_axle_goals(app, monkeypatch, name):
     from agilex_app.panel import Panel
@@ -1598,6 +1740,7 @@ def test_parking_box_selects_one_of_two_opposite_axle_goals(app, monkeypatch, na
     panel.spot_box.setCurrentIndex(panel.spot_box.findData(name))
     panel.refresh()
     assert not panel.entry_row.isHidden() and not panel.send_spot.isEnabled()
+    assert (panel.forward_in.text(), panel.reverse_in.text()) == ("Forward in", "Reverse in")
     assert panel.reverse_in.isChecked()
     bay, spot = view.bays[name], view.spots[name]
     corners = np.array(bay.corners)

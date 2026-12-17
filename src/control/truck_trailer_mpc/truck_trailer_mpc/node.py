@@ -7,7 +7,7 @@ from math import copysign
 from typing import Any
 
 import numpy as np
-from agilex_safety.speed_profile import approach_speed
+from agilex_safety.speed_profile import OverspeedGuard, approach_speed
 
 if not hasattr(np, "float"):
     np.float = float
@@ -187,6 +187,7 @@ class TruckTrailerMpcNode:
         defaults = {
             "controller_config_path": "",
             "max_speed_mps": 0.5,
+            "stopped_speed_mps": 0.03,
             "control_period_s": 0.05,
             "input_timeout_s": 0.5,
             "reference_trajectory_topic": "/planning/planner/trajectory",
@@ -240,6 +241,9 @@ class TruckTrailerMpcNode:
             raise ValueError("max_speed_mps must be finite and positive")
         config = replace(config, V1_min_mps=max(config.V1_min_mps, -speed),
                          V1_max_mps=min(config.V1_max_mps, speed))
+        self.overspeed = OverspeedGuard(
+            speed, float(self._node.get_parameter("stopped_speed_mps").value), config.Ts
+        )
         self._controller = TruckTrailerMpcController(config)
 
     def _create_ros_interfaces(self) -> None:
@@ -408,6 +412,14 @@ class TruckTrailerMpcNode:
                 raise ValueError(
                     "Truck-trailer MPC requires trajectory_tracking_point=trailer_rear_axle."
                 )
+            current_steering = float(self._latest_steering.message.steering_tire_angle)
+            measured_v1 = float(self._latest_odometry.message.twist.twist.linear.x)
+            ceiling = self.overspeed.ceiling(measured_v1, self._previous_v1_command, now_s)
+            if self.overspeed.holding:
+                self._log_safe_command(self.overspeed.stop_reason)
+                self._publish_control(current_steering if np.isfinite(current_steering) else 0.0, 0.0)
+                self._publish_prediction(None)
+                return
             truck_trajectory_points = self._trajectory_points_from_msg(self._latest_trajectory.message)
             trailer_trajectory_points = self._trailer_trajectory_points_from_messages(
                 self._latest_trajectory.message,
@@ -422,20 +434,23 @@ class TruckTrailerMpcNode:
             plant_state = self._explicit_state_from_messages().as_array()
             self._track_reference_identity(path_reference)
             active_idx = self._nearest_reference_index(plant_state, path_reference)
-            current_steering = float(self._latest_steering.message.steering_tire_angle)
             if self._at_path_end(path_reference, plant_state, active_idx):
                 self._previous_v1_command = 0.0
                 self._publish_control(current_steering, 0.0)
                 self._publish_prediction(None)
                 return
             V1_reference = nearest_velocity_reference(truck_trajectory_points, active_idx)
-            measured_v1 = float(self._latest_odometry.message.twist.twist.linear.x)
-            previous_v1 = measured_v1 if decision is not None or self._previous_v1_command is None else self._previous_v1_command
+            previous_v1 = measured_v1 if self._previous_v1_command is None else self._previous_v1_command
             previous_delta = (current_steering if decision is not None or self._previous_steering_command is None
                               else self._previous_steering_command)
-            limit = self._approach_limit(path_reference, plant_state, active_idx, previous_v1)
+            # Keep the first input reachable from the last command. A stricter
+            # pedestrian limit takes effect immediately, even during braking.
+            reachable = abs(previous_v1) - self._controller.config.V1_rate_max
+            limit = min(self._approach_limit(path_reference, plant_state, active_idx, previous_v1),
+                        max(ceiling, reachable))
             if decision is not None:
                 limit = min(limit, decision.speed_limit_mps)
+                previous_v1 = float(np.clip(previous_v1, -decision.speed_limit_mps, decision.speed_limit_mps))
             output = self._controller.step(
                 plant_state,
                 np.array([previous_delta, previous_v1], dtype=float),

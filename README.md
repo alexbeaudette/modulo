@@ -117,6 +117,21 @@ Validate each stage before relying on it in the next:
 * **Ignore current obstacle (C++ V5):** After a local map or LiDAR collision stop, inspect the area and click to temporarily ignore the captured local patch (expires after `30 s`, `1 m` of travel, stale feedback, or clicking **Restore checks**). Never bypasses active pedestrian holds.
 * **Rec & Logs:** **Rec** saves an MCAP rosbag (without raw LiDAR) under `rosbags/`; **Logs** opens `log/gui_<id>/`.
 
+### How controllers handle overspeed
+
+All seven controllers cap forward and reverse commands at **Max speed**.
+While tracking, they lower the target by the measured excess and keep steering
+through small speed fluctuations. With the default **0.30 m/s** setting,
+feedback at **0.31 m/s** sets a target of at most **0.29 m/s**.
+
+* An excess above 0.02 m/s for 0.20 seconds triggers a stop. Returning within
+  0.02 m/s resets the timer.
+* An excess above 0.04 m/s or 15% of the selected limit, whichever is smaller,
+  triggers an immediate stop. So does exceeding the 0.50 m/s vehicle limit
+  or overspeed with a zero or missing previous command.
+* After an overspeed stop, controllers hold zero until measured speed falls to
+  0.03 m/s or less by default. Pedestrian and endpoint stops still apply.
+
 ---
 
 ## Fused offline mapping

@@ -7,7 +7,7 @@ builds explicit time previews without mixing gears.
 """
 
 import numpy as np
-from agilex_safety.speed_profile import approach_speed
+from agilex_safety.speed_profile import OverspeedGuard, approach_speed
 from truck_lqr.core import wrap
 from truck_lqr.reference import split_path
 
@@ -78,12 +78,6 @@ def stage_reference(segment, station, backend, previous, speed_limit_mps=None, s
 class ThesisFollower:
     """Common robot supervisor around three unchanged shared formulations."""
 
-    # The tolerance delays the sustained overspeed timer only. Corrective
-    # braking starts at the selected limit in either gear.
-    robot_speed_limit_mps = 0.50
-    overspeed_tolerance_mps = 0.02
-    overspeed_timeout_s = 0.20
-
     def __init__(
         self,
         backend,
@@ -103,13 +97,7 @@ class ThesisFollower:
         # An unreachable actuator target must not be retried by every planner
         # replan (or cleared by a feedback/solver reset). Restart to clear it.
         self._presteer_fault = None
-        self.overspeed_stop_mps = min(
-            self.robot_speed_limit_mps,
-            self.config.max_speed + min(0.04, 0.15 * self.config.max_speed),
-        )
-        # A new reference or a transport reset cannot release a moving vehicle.
-        self._overspeed_hold = False
-        self._overspeed_since = None
+        self.overspeed = OverspeedGuard(self.config.max_speed, stopped_speed, self.config.dt)
         self.path, self.segments, self.index, self.finished = None, [], 0, False
         self.prediction = None
         self.reset()
@@ -142,42 +130,20 @@ class ThesisFollower:
 
     def _speed_ceiling(self, measured):
         """Return a command magnitude, with zero requesting a measured stop."""
-        speed = abs(measured)
-        cap = self.config.max_speed
-        if self._overspeed_hold and speed <= self.stopped_speed:
-            self._overspeed_hold = False
-            self._overspeed_since = None
+        was_holding = self.overspeed.holding
+        previous = None if self.previous is None else self.previous[1]
+        ceiling = self.overspeed.ceiling(measured, previous, self._time)
+        if was_holding and not self.overspeed.holding:
             # Reacquire progress after coasting, retaining the local projection
             # window and active gear. Start from the published zero command.
             self.reference_station = None
             self._presteer = True
             self._presteer_started_s = None
-        if not self._overspeed_hold and speed <= min(cap, self.robot_speed_limit_mps) + 1e-6:
-            self._overspeed_since = None
-            return cap
-
-        if not self._overspeed_hold and speed <= cap + self.overspeed_tolerance_mps + 1e-6:
-            self._overspeed_since = None
-        elif self._overspeed_since is None:
-            self._overspeed_since = self._time
-        elapsed = 0.0 if self._overspeed_since is None else self._time - self._overspeed_since
-        if (
-            speed > self.overspeed_stop_mps + 1e-6
-            or elapsed < 0
-            or elapsed >= self.overspeed_timeout_s - 1e-6
-            or self.previous is None
-            or self.previous[1] == 0
-        ):
-            self._overspeed_hold = True
-        # Back off by the measured excess. Never increase the command while
-        # above the limit, and never substitute clipped feedback for odometry.
-        ceiling = 0.0 if self._overspeed_hold else min(
-            abs(self.previous[1]), cap - (speed - cap)
-        )
-        self.last_debug.update(
-            overspeed_elapsed_s=elapsed, overspeed_ceiling_mps=ceiling,
-            overspeed_stop_mps=self.overspeed_stop_mps,
-        )
+        if ceiling < self.config.max_speed:
+            self.last_debug.update(
+                overspeed_elapsed_s=self.overspeed.elapsed_s, overspeed_ceiling_mps=ceiling,
+                overspeed_stop_mps=self.overspeed.stop_mps,
+            )
         return ceiling
 
     def step(self, state, measured_steering, *, now_s=None, speed_limit_mps=None, stop_requested=False):

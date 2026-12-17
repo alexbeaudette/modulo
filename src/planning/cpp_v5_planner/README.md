@@ -31,9 +31,10 @@ see `docs/building.md`. Rebuild the simulator too if it is not installed.
 
 ## Preserved AgileX contract
 
-Defaults are copied from `planner/config/v5_planner.param.yaml`:
+Shared defaults follow `planner/config/v5_planner.param.yaml`. The C++ reverse
+entry experiment is off by default.
 
-- Rear hitch at -0.28 m in signed planner coordinates, L1=0.65 m, L2=2.75 m,
+- Rear hitch at -0.28 m in signed planner coordinates, L1=0.65 m, L2=2.82 m,
   body geometry and 0.10 m collision padding. Scaling remains L2/8.
 - Lane driving and its start recovery are bypassed by default. Direct search
   starts at the measured truck pose, trailer articulation, steering and gear.
@@ -50,9 +51,13 @@ Defaults are copied from `planner/config/v5_planner.param.yaml`:
   seed residual, without a reverse-arrival preference; explicit requested or
   bay-tagged arrival restrictions still apply. Only an unsuccessful primary tier
   permits RFR/FRF, with the last 60 seconds of the 80-second direct allowance
-  reserved for it. The complete mission allowance is 90 seconds. Each tier
-  has the existing 20,000 evaluation allowance.
-- Seeds include 25- and 15-degree turns. The coarse objective uses 12 clearance
+  reserved for it. Each tier allows 20,000 evaluations.
+- If direct search fails, Hybrid A* can expand up to 500,000 states
+  (`fallback_expansions`) in up to 150 seconds (`fallback_time_budget_s`).
+  The 180-second deadline (`total_seconds`) includes the earlier stages.
+  The fallback returns as soon as it finds a solution. The offline equivalents
+  are `--fallback-expansions`, `--fallback-seconds`, and `--seconds`.
+- Seeds include 21- and 15-degree turns. The coarse objective uses 12 clearance
   samples per section and 0.35 m real-unit rollout. Accepted controls always
   use fine reconstruction and complete replay, followed by real-unit replay.
 - Matched truck `agilex_msgs/Trajectory` and trailer `nav_msgs/Path` messages
@@ -67,6 +72,30 @@ Defaults are copied from `planner/config/v5_planner.param.yaml`:
 Algorithm/geometry/topic parameter changes require restarting the node. The
 existing execution and collision-stop controls can be changed while it runs.
 Runtime stop supervision is independent of the planner's physical validation.
+
+## Experimental reverse entry for parallel parking
+
+`arrival_direction: reverse` constrains the final gear. Even a short reverse
+correction after driving into the bay satisfies that constraint.
+
+To try backing into the bay, add `--prefer-reverse-entry` to the offline
+command below, or set `prefer_reverse_entry: true` in the C++ planner
+parameters and restart the node. Leave `arrival_direction: any` to allow
+the ordinary search to choose either gear if the experiment fails.
+
+The planner tries a forward pass, a long reverse into the bay, a forward
+straightening move and a final reverse. It uses ramped steering for these
+candidates. The target must be ahead and offset sideways, with trailer
+headings within 20 degrees. This works with saved test spots and placed
+goals. A forward-only arrival skips the attempt.
+
+The first gear change must put the trailer axle at least half a trailer
+wheelbase past the goal and at least one trailer width off the goal line.
+The reverse leg must bring it back to or beyond the goal station and within
+half a trailer width of that line. The usual collision, articulation, timing
+and final pose checks still apply. This attempt uses up to a quarter of the
+primary search budget. If it fails, normal planning continues. A successful
+attempt appears as `direct_FRFR` and can travel considerably farther.
 
 ## Tests and offline use
 

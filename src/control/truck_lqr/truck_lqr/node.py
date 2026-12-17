@@ -118,7 +118,7 @@ class BaseLqrNode(Node):
             max_steering=self.max_steer_rad,
             max_steering_rate=float(self.p("max_steer_rate_rad_s")),
             max_acceleration=float(self.p("max_acceleration_mps2")),
-            gain_floor=float(self.p("gain_floor_mps")),
+            gain_floor=min(float(self.p("gain_floor_mps")), self.max_speed_mps),
         )
 
     def create_extra_interfaces(self):
@@ -223,7 +223,7 @@ class BaseLqrNode(Node):
             self._localization_jumped = False
             return None
         return self.follower.step(
-            self.current_state(), float(self.steering.steering_tire_angle),
+            self.current_state(), float(self.steering.steering_tire_angle), now_s=self._now_s(),
             **self.pedestrian_limits()
         )
 
@@ -242,6 +242,8 @@ class BaseLqrNode(Node):
                     command, reason = None, "invalid controller command"
                 elif self.follower.status == "endpoint_deviation":
                     reason = "stopped at endpoint outside position tolerance; new reference/replan required"
+                elif self.follower.status == "overspeed_stop":
+                    reason = self.follower.overspeed.stop_reason
             except Exception as error:  # noqa: BLE001 -- stop on any controller failure
                 reason = f"{type(error).__name__}: {error}"
         if command is None:

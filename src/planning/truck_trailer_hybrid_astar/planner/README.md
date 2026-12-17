@@ -210,9 +210,11 @@ pose. V5 reaches it in whichever final gear works best
 `send_pose.sh` goals are truck poses for the old RL stack; don't reuse them
 as-is.
 
-The node plans once per goal, when the vehicle is stopped, from the measured
-truck pose + hitch angle + steering (default budget 90 s, typically 5–15 s on
-the Jetson). It publishes the plan **one gear segment at a time** and publishes
+When the vehicle is stopped, the node plans from the measured truck pose,
+hitch angle and steering. Each planning attempt has a 180 s deadline
+(`total_seconds`). If direct search fails, Hybrid A* can use up to 150 s
+(`fallback_time_budget_s`) and 500,000 expansions (`fallback_expansions`)
+within that deadline. It publishes the plan **one gear segment at a time** and publishes
 the next segment when the vehicle has stopped within
 `segment_arrival_tolerance_m` (0.3 m) of the current segment end, like
 AgileX's freespace planner. A new goal while driving takes effect at the next

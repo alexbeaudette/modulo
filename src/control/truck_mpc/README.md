@@ -81,8 +81,13 @@ Weights retain the supplied core defaults. The 40-step horizon preserves
 the core's original two seconds at the stack's 20 Hz rate. Actuator assumptions
 still need qualification on the robot.
 
+The [shared overspeed guard](../../../README.md#how-controllers-handle-overspeed)
+reduces the speed target during a small overshoot. The MPC keeps the measured
+initial speed in its prediction and ramps the reference down. The outgoing
+velocity remains capped after actuator compensation.
+
 Missing/stale inputs (0.5 s), invalid paths, frame mismatch, non-finite
-feedback, out-of-limit measurements and unsuccessful solves produce zero
+feedback, excessive steering and unsuccessful solves produce zero
 velocity with bounded steering. Localization jumps clear the optimizer and
 projection and cause a stop for that control cycle. No collision checking or
 trailer state is provided by this controller.

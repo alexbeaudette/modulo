@@ -16,23 +16,47 @@ import yaml
 from .ros import yaw_of
 
 
+def spots_path(map_name):
+    maps = Path(os.environ.get("AGILEX_MAPS") or Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")
+    return maps / map_name / "parking_spots.json"
+
+
+def map_label(map_name):
+    """Keep the map ID visible alongside any description of its parking layout."""
+    try:
+        label = load_spots(spots_path(map_name), map_name).get("label")
+    except (OSError, ValueError):
+        return map_name
+    return f"{label} · {map_name}" if isinstance(label, str) and label.strip() else map_name
+
+
 @dataclass(frozen=True)
 class ParkingBay:
     corners: tuple
-    entry_yaw: float
+    reference_yaw: float
+    heading_only: bool = False
 
     def __post_init__(self):
-        if len(self.corners) != 4 or not np.isfinite(self.corners).all() or not math.isfinite(self.entry_yaw):
-            raise ValueError("Expected four finite bay corners and an entry heading")
+        if len(self.corners) != 4 or not np.isfinite(self.corners).all() or not math.isfinite(self.reference_yaw):
+            raise ValueError("Expected four finite bay corners and a reference heading")
 
     @property
     def center(self):
         return np.mean(self.corners, axis=0)
 
+    @property
+    def finish_labels(self):
+        if not self.heading_only:
+            return "Forward in", "Reverse in"
+        dx, dy = math.cos(self.reference_yaw), math.sin(self.reference_yaw)
+        if abs(dx) >= abs(dy):
+            return ("Face left", "Face right") if dx < 0 else ("Face right", "Face left")
+        return ("Face down", "Face up") if dy < 0 else ("Face up", "Face down")
+
     def goal(self, spot, forward):
         """Rotate the whole aligned rig around the bay center, including its axle offset."""
         x, y, yaw = spot["x"], spot["y"], spot["yaw"]
-        recorded_forward = math.cos(yaw - self.entry_yaw) > 0
+        recorded_forward = math.cos(yaw - self.reference_yaw) > 0
         if forward != recorded_forward:
             x, y = 2 * self.center - (x, y)
             yaw = math.remainder(yaw + math.pi, math.tau)
@@ -177,7 +201,7 @@ def main():
     import rclpy
     from ament_index_python.packages import get_package_share_directory
 
-    path = Path(os.environ.get("AGILEX_MAPS", "maps")) / args.map / "parking_spots.json"
+    path = spots_path(args.map)
     try:
         if load_spots(path, args.map)["spots"][args.name] is not None:
             raise ValueError(f"{args.name} is already marked")

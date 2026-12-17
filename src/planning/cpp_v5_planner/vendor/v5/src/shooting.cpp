@@ -244,6 +244,10 @@ struct Problem {
   int incoming{},arrival{};
   bool prefix{};
   bool parallel_mode{};
+  bool reverse_entry{};
+  bool ramped() const {
+    return parallel_mode || reverse_entry || request.config.direct_section_steering=="ramp";
+  }
   std::vector<int> variant_gears,variant_sections;
   std::vector<TemporalAnchor> anchors;
   int sections() const {return variant_sections.empty()?(prefix?6:3):
@@ -312,10 +316,10 @@ Rollout rollout(const Problem& p,const std::vector<double>& x,int samples_per_se
       for(std::size_t anchor=0;anchor<p.anchors.size();++anchor)
         if(p.anchors[anchor].section==i&&std::ceil(p.anchors[anchor].fraction*steps-1e-9)==0)
           out.observations[anchor]=state;
-      if(!p.parallel_mode&&p.request.config.direct_section_steering=="stop")current=x[n+i];
+      if(!p.ramped())current=x[n+i];
       int sample=0;
       for (int k=0;k<steps;++k) {
-        if(p.parallel_mode||p.request.config.direct_section_steering=="ramp") {
+        if(p.ramped()) {
           const double bound=reversible&&previous_step>0?std::min(step,previous_step):step;
           const double change=p.request.limits.steering_per_metre*bound;
           current+=clamp(x[n+i]-current,-change,change);
@@ -373,6 +377,22 @@ Evaluated evaluate(const Problem& p,const std::vector<double>& x,const Clearance
   out.residual={10*dx,10*dy,100*p1,100*p2};
   out.residual.push_back(p.parallel_mode?100*(r.prefix_steering-r.out_steering):
       polish?0:0.1*std::sqrt(std::accumulate(x.begin(),x.begin()+p.sections(),0.0)));
+  if(p.reverse_entry) {
+    // Guide the optimizer at the two cusps as well as the final pose.
+    // Without this, short paths can collapse the entry into a small shunt.
+    const auto& g=p.request.geometry;
+    const auto goal=trailer_axle(p.goal,g);
+    const double c=std::cos(p.goal.psi2),s=std::sin(p.goal.psi2);
+    int sections=0;
+    for(int leg:{0,1}) {
+      sections+=p.variant_sections[leg];
+      const auto axle=trailer_axle(r.samples[sections*samples-1],g);
+      const double dx=axle.first-goal.first,dy=axle.second-goal.second;
+      const double along=c*dx+s*dy,across=std::abs(c*dy-s*dx);
+      out.residual.push_back(5*std::max(0.,leg==0?.75*g.trailer_wheelbase-along:along+.1*g.trailer_wheelbase));
+      out.residual.push_back(5*std::max(0.,leg==0?1.5*g.trailer_width-across:across-.35*g.trailer_width));
+    }
+  }
   for (const State& state:r.samples) {
     clearance.residual(state,p.request.geometry,out.residual);
     out.residual.push_back(50*std::max(0.0,std::abs(gamma(state))-(p.request.limits.articulation-radians(2))));
@@ -536,7 +556,7 @@ Trajectory reconstruct(const Problem& p,const std::vector<double>& x,Deadline de
   double current=p.initial_steering;
   auto append=[&](Control c,SectionProgress section) {
     if (!p.parallel_mode&&std::abs(c.steering-current)>1e-12&&
-        (p.request.config.direct_section_steering=="stop" || c.signed_distance==0 ||
+         (!p.ramped() || c.signed_distance==0 ||
          std::abs(c.steering-current)>p.request.limits.steering_per_metre*std::abs(c.signed_distance)+1e-12)) {
       t.controls.push_back({0,c.steering,std::abs(c.steering-current)/p.request.limits.stationary_steering_rate,c.direction,c.stage});
       if(progress)progress->push_back({});
@@ -588,6 +608,54 @@ bool add_temporal_collision_anchor(Problem& p,const std::vector<double>& paramet
   return false;
 }
 using Vector=std::vector<double>;
+// Seed a parallel offset in the parked trailer's frame. The truck drives
+// past, swings out while backing, then straightens with a short F/R shunt.
+// All distances and steering targets remain variables in the optimizer.
+std::vector<Vector> reverse_entry_seeds(Problem& p) {
+  const auto& g=p.request.geometry;
+  const double L=g.trailer_wheelbase;
+  const double dx=p.goal.x1-p.start.x1,dy=p.goal.y1-p.start.y1;
+  const double c=std::cos(p.goal.psi2),s=std::sin(p.goal.psi2);
+  const double lateral=c*dy-s*dx;
+  if(p.arrival!=-1 || c*dx+s*dy<L || std::abs(lateral)<g.trailer_width ||
+     std::abs(lateral)>L || std::abs(wrap_to_pi(p.start.psi2-p.goal.psi2))>radians(20))return {};
+  p.reverse_entry=true;
+  p.variant_gears={1,-1,1,-1};
+  p.variant_sections={3,4,1,1};
+  const double turn=std::copysign(p.request.limits.steering,lateral);
+  std::vector<Vector> seeds;
+  for(double extra:{.5,.65,.4}) {
+    Vector x{std::hypot(dx,dy)+extra*L,.64*L,.28*L,
+             .28*L,.35*L,1.24*L,.50*L,.53*L,.20*L,
+             0,-.05*turn,.48*turn,-.71*turn,.19*turn,.95*turn,-.95*turn,turn,-.57*turn};
+    p.bound(x);
+    seeds.push_back(std::move(x));
+  }
+  return seeds;
+}
+
+// A reverse finish alone can be a tiny correction to a forward entry.
+// Check the actual trailer axle at the first two gear changes after replay.
+bool backed_into_bay(const Problem& p,const Trajectory& t) {
+  const auto& g=p.request.geometry;
+  const auto goal=trailer_axle(p.goal,g);
+  const double c=std::cos(p.goal.psi2),s=std::sin(p.goal.psi2);
+  bool passed=false;
+  for(std::size_t i=1;i<t.controls.size();++i) {
+    if(t.controls[i].direction==t.controls[i-1].direction)continue;
+    const auto axle=trailer_axle(t.states[i],g);
+    const double dx=axle.first-goal.first,dy=axle.second-goal.second;
+    const double along=c*dx+s*dy,across=std::abs(c*dy-s*dx);
+    if(!passed) {
+      if(along<.5*g.trailer_wheelbase || across<g.trailer_width)return false;
+      passed=true;
+    } else {
+      return along<=0 && across<.5*g.trailer_width;
+    }
+  }
+  return false;
+}
+
 std::vector<Vector> deterministic_seeds(const Problem& p,const std::vector<Approach>& approaches) {
   std::vector<Vector> out;
   const double L=p.request.geometry.trailer_wheelbase,maximum=p.request.limits.steering;
@@ -1075,6 +1143,9 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
     if(!audit.valid) {
       ++result.metrics.rejected;++result.metrics.counters["hard_reject_"+audit.reason];return false;
     }
+    if(problem.reverse_entry && !backed_into_bay(problem,trajectory)) {
+      ++result.metrics.rejected;++result.metrics.counters["missed_reverse_entry"];return false;
+    }
     double effort=0;int switches=0,previous=direction;
     for(const auto& control:trajectory.controls) {
       effort+=std::abs(control.steering)*std::abs(control.signed_distance);
@@ -1096,9 +1167,10 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
       ClearanceField field(parking_grid(request),request.limits.obstacle_threshold,stop);
       std::mt19937 generator(request.config.seed+(longer?1:0));
       struct Queue {Problem problem;std::vector<Vector> seeds,initial,bases;double seed_cost;};
-      auto search_group=[&](bool prefix,Deadline group_stop,std::size_t group_limit) {
+      auto search_group=[&](bool prefix,Deadline group_stop,std::size_t group_limit,bool reverse_entry=false) {
         if(!alive(group_stop)||budget.used>=group_limit)return;
-        ++result.metrics.counters[longer?"three_gear_started":prefix?"two_gear_started":"single_gear_started"];
+        const std::string group=reverse_entry?"reverse_entry":longer?"three_gear":prefix?"two_gear":"single_gear";
+        ++result.metrics.counters[group+"_started"];
         budget.deadline=group_stop;budget.maximum=group_limit;
         try {
           std::vector<Queue> queues;
@@ -1108,7 +1180,8 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
               problem.prefix=true;problem.variant_gears={target.arrival,-target.arrival,target.arrival};
               problem.variant_sections={3,3,3};
             }
-            auto seeds=deterministic_seeds(problem,approaches);
+            auto seeds=reverse_entry?reverse_entry_seeds(problem):deterministic_seeds(problem,approaches);
+            if(seeds.empty())continue;
             std::vector<std::pair<double,std::size_t>> costs;
             for(std::size_t i=0;i<seeds.size();++i)costs.emplace_back(evaluate(problem,seeds[i],field,budget).cost,i);
             std::stable_sort(costs.begin(),costs.end());
@@ -1122,7 +1195,7 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
           // all eligible arrivals before applying the first-valid cutoff.
           std::vector<std::size_t> order(queues.size());std::iota(order.begin(),order.end(),0);
           std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return queues[a].seed_cost<queues[b].seed_cost;});
-          for(int phase=0;phase<3&&!enough();++phase) {
+          for(int phase=0;phase<(reverse_entry?1:3)&&!enough();++phase) {
             if(phase)for(auto& queue:queues) {
               auto bases=queue.bases;
               if(bases.empty())for(std::size_t i=0;i<std::min<std::size_t>(3,queue.initial.size());++i)bases.push_back(queue.initial[i]);
@@ -1157,7 +1230,7 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
                 // Coarse optimizer integration is advisory. All acceptance uses the
                 // fine reconstruction and original physical goal; then fine polish.
                 if(accept(problem,parameters,group_stop))continue;
-                solve(true,12);
+                solve(true,reverse_entry?60:12);
                 if(accept(problem,parameters,group_stop))continue;
                 if(queue.bases.size()<3)queue.bases.push_back(parameters);
               }
@@ -1166,7 +1239,7 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
           }
         } catch(const std::runtime_error& error) {
           result.reason=error.what();
-          ++result.metrics.counters[longer?"three_gear_interrupted":prefix?"two_gear_interrupted":"single_gear_interrupted"];
+          ++result.metrics.counters[group+"_interrupted"];
         }
       };
       if(longer)search_group(false,stop,request.config.direct_max_evaluations);
@@ -1178,7 +1251,12 @@ SearchResult agilex_direct_connect(const Request& request,const State& start,dou
         const auto single_started=Clock::now();
         const auto single_stop=single_started+(stop-single_started)/2;
         const auto single_limit=std::max<std::size_t>(1,request.config.direct_max_evaluations/2);
-        search_group(false,single_stop,single_limit);
+        // Spend at most a quarter of the primary tier on the preference.
+        // Keep the ordinary shunt, longer-family and fallback budgets intact.
+        if(request.config.prefer_reverse_entry && request.goal.arrival_direction!=1)
+          search_group(true,single_started+(stop-single_started)/4,request.config.direct_max_evaluations/4,true);
+        if(candidates.empty()&&!cancellation_requested())
+          search_group(false,single_stop,single_limit);
         if(candidates.empty()&&!cancellation_requested())
           search_group(true,stop,request.config.direct_max_evaluations);
       }

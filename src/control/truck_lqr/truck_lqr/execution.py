@@ -1,7 +1,7 @@
 """ROS-free bounded reference execution shared by the two LQR packages."""
 
 import numpy as np
-from agilex_safety.speed_profile import approach_speed
+from agilex_safety.speed_profile import OverspeedGuard, approach_speed
 
 from .reference import split_path
 
@@ -19,6 +19,7 @@ class PathFollower:
         ):
             raise ValueError("execution tolerances must be finite and positive")
         self.path, self.segments, self.index, self.finished = None, [], 0, False
+        self.overspeed = OverspeedGuard(self.config.max_speed, stopped_speed, self.config.dt)
         self.prediction = None  # no optimizer rollout is represented as a prediction
         self.reset()
 
@@ -51,7 +52,7 @@ class PathFollower:
             )
         )
 
-    def step(self, state, measured_steering, *, speed_limit_mps=None, stop_requested=False):
+    def step(self, state, measured_steering, *, now_s=None, speed_limit_mps=None, stop_requested=False):
         state = np.asarray(state, dtype=float)
         c = self.config
         if (
@@ -60,15 +61,17 @@ class PathFollower:
             or not np.isfinite(measured_steering)
         ):
             raise ValueError("invalid measured state or steering")
-        if (
-            abs(state[4]) > c.max_speed + 1e-6
-            or abs(measured_steering) > c.max_steering + 1e-6
-        ):
-            raise ValueError("measured speed or steering exceeds limits")
+        if abs(measured_steering) > c.max_steering + 1e-6:
+            raise ValueError("measured steering exceeds limits")
         if speed_limit_mps is not None and (not np.isfinite(speed_limit_mps) or speed_limit_mps < 0):
             raise ValueError('invalid pedestrian speed limit')
-        if stop_requested or speed_limit_mps == 0:
-            self.status = 'pedestrian_hold'
+        previous_speed = self.previous[1] if self.previous is not None else 0.0
+        speed_target = self.overspeed.ceiling(state[4], previous_speed, now_s)
+        if self.overspeed.holding or stop_requested or speed_limit_mps == 0:
+            if self.overspeed.holding:
+                self.reference_station = None
+                self._presteer = True
+            self.status = 'overspeed_stop' if self.overspeed.holding else 'pedestrian_hold'
             self.previous = np.array([measured_steering, 0.0])
             return 0.0, float(measured_steering)
         if self.finished or not self.segments:
@@ -125,8 +128,9 @@ class PathFollower:
         station_speed = getattr(self.backend, "station_speed", lambda row, v: abs(v))
         distance_factor = max(float(station_speed(row, segment.direction)), 1e-6)
         speed_cap = min(
-            speed_cap, approach_speed(remaining / distance_factor, self.stop_distance / distance_factor,
-                                      c.max_acceleration, c.dt)
+            speed_cap, speed_target,
+            approach_speed(remaining / distance_factor, self.stop_distance / distance_factor,
+                           c.max_acceleration, c.dt)
         )
         if speed_limit_mps is not None:
             speed_cap = min(speed_cap, speed_limit_mps)
@@ -137,7 +141,6 @@ class PathFollower:
         speed = segment.direction * np.clip(raw_speed * segment.direction, 0.0, ceiling)
         # Ramp the published setpoint. Using lagging feedback as the origin
         # every cycle makes the ramp depend on the actuator response time.
-        previous_speed = self.previous[1] if self.previous is not None else 0.0
         speed = float(
             np.clip(
                 speed,

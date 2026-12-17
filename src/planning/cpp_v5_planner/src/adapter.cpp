@@ -98,7 +98,10 @@ v5::ParkingGoal make_goal(const GoalPose& goal,const v5::Geometry& g,const Setti
   p.min_lateral=-half-settings.goal_right_margin_m;p.max_lateral=half+settings.goal_left_margin_m;
   p.max_articulation=settings.goal_maximum_articulation_rad;p.max_steering=settings.maximum_steering_rad;
   p.yaw_tolerance=settings.goal_maximum_trailer_yaw_error_rad;p.require_yaw=true;
-  p.nominal_orientation=!parallel;p.either_yaw=parallel;p.arrival_direction=parallel?0:arrival;
+  p.nominal_orientation=!parallel;p.either_yaw=parallel;
+  // Keep legacy either-gear parallel goals unless testing the entry preference.
+  // The experiment must respect a forward-only request or bay.
+  p.arrival_direction=(parallel&&!settings.prefer_reverse_entry)?0:arrival;
   return p;
 }
 v5::ParkingGoal scale_goal(v5::ParkingGoal goal,double factor) {
@@ -124,6 +127,8 @@ void Settings::validate() const {
       grid_resolution_m,body_sample_resolution_m,goal_front_margin_m,goal_rear_margin_m,
       goal_left_margin_m,goal_right_margin_m,goal_maximum_trailer_yaw_error_rad,
       goal_maximum_articulation_rad,total_seconds,reference_trailer_wheelbase_m,direct_time_budget_s,direct_rollout_step_m})positive(value,"planner setting");
+  positive(fallback_time_budget_s,"fallback_time_budget_s");
+  if(fallback_expansions<1)throw std::invalid_argument("fallback_expansions must be positive");
   if(maximum_steering_rad>=v5::pi/2||maximum_articulation_rad>=v5::pi||goal_maximum_articulation_rad>maximum_articulation_rad)
     throw std::invalid_argument("inconsistent angular limits");
   if(!std::isfinite(minimum_reference_speed_mps)||minimum_reference_speed_mps<0||
@@ -208,11 +213,13 @@ v5::Request RobotPlanner::request(const StartState& start,const GoalPose& goal,s
   r.timing.deceleration=settings_.maximum_deceleration_mps2/scale_;
   r.timing.lateral_acceleration=std::max(0.,settings_.maximum_lateral_acceleration_mps2)/scale_;
   auto& c=r.config;c.total_seconds=settings_.total_seconds;c.direct_seconds=settings_.direct_time_budget_s;
-  c.fallback_seconds=40.;c.fallback_expansions=30000;
+  c.fallback_seconds=settings_.fallback_time_budget_s;
+  c.fallback_expansions=settings_.fallback_expansions;
   c.seed=static_cast<std::uint32_t>(settings_.random_seed);c.enable_lane=settings_.lane_stage;
   c.start_recovery=settings_.lane_stage?"aisles_then_empty_spaces":"off";
   c.lane_failure_policy="plan_from_start";c.bay_kind="directed";c.circulation_strategy="global";
   c.direct_max_evaluations=static_cast<std::size_t>(settings_.direct_evaluations);
+  c.prefer_reverse_entry=settings_.prefer_reverse_entry;
   c.agilex_direct_policy=true;c.direct_longer_seconds=settings_.direct_three_gear_s;
   c.direct_residual_step=settings_.direct_rollout_step_m/scale_;c.direct_clearance_samples=settings_.direct_clearance_samples;
   c.direct_seed_steering_deg=settings_.direct_seed_steering_deg;c.direct_section_steering=settings_.direct_section_steering;

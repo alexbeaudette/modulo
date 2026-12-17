@@ -4,6 +4,7 @@ import time
 from .panel_state import (
     IDLE, STARTING, OBSERVING, ENGAGED, STOPPING, CHECKING, RECORDING, MAPPING, STATE_NAMES, STATE_TONES,
 )
+from .parking_spots import map_label
 from .qt import QtCore, QtWidgets
 from .widgets import ToggleSwitch, set_chip, set_tone
 
@@ -148,7 +149,8 @@ class SessionControls:
         self.simulation.setChecked(status.mode != "robot")
         self.robot.setChecked(status.mode == "robot")
         self.trailer.setChecked(status.trailer)
-        self._fill(self.map_box, list(status.maps), list(status.maps), status.map)
+        self._fill(self.map_box, list(status.maps), [map_label(name) for name in status.maps], status.map)
+        self.map_box.setToolTip(self.map_box.currentText())
         self._fill(self.planner_box, list(status.planners), list(status.planner_labels), status.planner)
         self._fill(self.controller_box, list(status.controllers), list(status.controller_labels), status.controller)
         for combo in (self.map_box, self.planner_box, self.controller_box):

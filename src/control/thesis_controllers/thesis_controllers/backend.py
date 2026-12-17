@@ -61,6 +61,7 @@ def mpc_profile(name, limits, geometry, directory=None):
             limits.max_steering_rate, data["max_steer_rate_radps"]
         ),
         V1_max_abs_mps=limits.max_speed,
+        V1_min_abs_mps=min(data["V1_min_abs_mps"], limits.max_speed),
         V1_rate_max_mps2=limits.max_acceleration,
     )
     for key, value in data.items():
@@ -162,7 +163,9 @@ class ThesisBackend:
                 sample_time=c.dt,
                 steering_limit=c.max_steering,
                 steering_rate_limit=min(c.max_steering_rate, float(np.deg2rad(20))),
-                speed_min=c.gain_floor,
+                # Keep the gain grid intact below its first sample. The
+                # reference and command may still be slower than that sample.
+                speed_min=max(LQRConfig.speed_min, c.gain_floor),
                 speed_max=max(2.0, c.max_speed),
             )
             self.controller = ArticulatedLQRController(

@@ -53,7 +53,9 @@ def test_cpp_parameter_defaults_preserve_python_tuning():
     import yaml
     source = ROOT / 'src/planning/truck_trailer_hybrid_astar/planner/config/v5_planner.param.yaml'
     native = ROOT / 'src/planning/cpp_v5_planner/config/cpp_v5_planner.param.yaml'
-    assert yaml.safe_load(source.read_text()) == yaml.safe_load(native.read_text())
+    defaults = yaml.safe_load(native.read_text())
+    assert defaults['/**']['ros__parameters'].pop('prefer_reverse_entry') is False
+    assert yaml.safe_load(source.read_text()) == defaults
 
 
 def test_native_lab_map_matches_python_raster_cell_for_cell(binary, tmp_path):

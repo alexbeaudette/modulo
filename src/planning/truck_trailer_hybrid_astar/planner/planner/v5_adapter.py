@@ -131,7 +131,7 @@ class V5RobotSettings:
     goal_right_margin_m: float = 0.10
     goal_maximum_trailer_yaw_error_rad: float = math.radians(3.0)
     goal_maximum_articulation_rad: float = math.radians(8.0)
-    total_seconds: float = 90.0
+    total_seconds: float = 180.0
     random_seed: int = 0
     # V5 direct-connector section steering: "stop" (V5 default: steer in place
     # between sections) or "ramp" (rate-limited steering while moving).
@@ -146,8 +146,14 @@ class V5RobotSettings:
     direct_seed_steering_deg: tuple[float, ...] = (21.0, 15.0)
     direct_three_gear_s: float = 60.0
     direct_evaluations: int = 20000
+    fallback_time_budget_s: float = 150.0
+    fallback_expansions: int = 500000
 
     def __post_init__(self) -> None:
+        if not math.isfinite(self.fallback_time_budget_s) or self.fallback_time_budget_s <= 0:
+            raise ValueError("fallback_time_budget_s must be finite and positive")
+        if type(self.fallback_expansions) is not int or self.fallback_expansions < 1:
+            raise ValueError("fallback_expansions must be a positive integer")
         if self.arrival_direction not in (-1, 0, 1):
             raise ValueError("arrival_direction must be 0 (any), +1 (forward) or -1 (reverse)")
         if not 0.0 < self.maximum_steering_rad < math.pi / 2:
@@ -244,12 +250,13 @@ PARAMETER_DEFAULTS = {
     "goal_front_margin_m": 0.15, "goal_rear_margin_m": 0.15,
     "goal_left_margin_m": 0.10, "goal_right_margin_m": 0.10,
     "goal_maximum_trailer_yaw_error_deg": 3.0, "goal_maximum_articulation_deg": 8.0,
-    "total_seconds": 90.0, "random_seed": 0, "direct_section_steering": "stop",
+    "total_seconds": 180.0, "random_seed": 0, "direct_section_steering": "stop",
     "reference_trailer_wheelbase_m": V5_REFERENCE_TRAILER_WHEELBASE_M,
     "occupied_parking_spaces": [""],
     "lane_stage": False, "direct_time_budget_s": 80.0, "direct_clearance_samples": 12,
     "direct_rollout_step_m": 0.35, "direct_seed_steering_deg": [21.0, 15.0],
     "direct_three_gear_s": 60.0, "direct_evaluations": 20000,
+    "fallback_time_budget_s": 150.0, "fallback_expansions": 500000,
 }
 
 
@@ -298,6 +305,8 @@ def robot_from_parameters(params) -> tuple[RobotGeometry, V5RobotSettings]:
         direct_seed_steering_deg=tuple(float(v) for v in p["direct_seed_steering_deg"]),
         direct_three_gear_s=float(p["direct_three_gear_s"]),
         direct_evaluations=int(p["direct_evaluations"]),
+        fallback_time_budget_s=float(p["fallback_time_budget_s"]),
+        fallback_expansions=p["fallback_expansions"],
     )
     return robot, settings
 
@@ -339,6 +348,8 @@ def robot_v5_config(settings: V5RobotSettings, scale: float, base: V5Config | No
     articulation = min(float(settings.maximum_articulation_rad), base.replay.maximum_articulation)
     replay = replace(base.replay, maximum_steering=steer, maximum_articulation=articulation)
     search = replace(base.fallback.search, maximum_steering=steer, maximum_articulation=articulation,
+                     time_limit_seconds=settings.fallback_time_budget_s,
+                     maximum_expansions=settings.fallback_expansions,
                      steering_targets=_clip_radians(base.fallback.search.steering_targets, steer))
     approach = replace(
         base.approach,

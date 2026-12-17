@@ -102,6 +102,16 @@ message definitions; AgileX adds no Autoware or ROS 1 dependencies. See
 [lab setup and status protocol](../../../docs/sensor_node_integration.md#node-3-http-helper-agilex-connection)
 for installation, optional crossing bounds and tests.
 
+For a marked bay with **Face left** and **Face right**, choose the final
+heading on the map. The arrow previews the heading. The app rotates the
+trailer axle goal around the bay centre so the rig occupies the same space
+in either orientation. V5 can use either gear on the final leg.
+
+For these bays, set `facing_yaw_rad` on the named parking space and omit
+`entry_yaw_rad` and `arrival_direction`. Keep the planner's arrival setting
+at `any`. A bay with an explicit `entry_yaw_rad` still uses **Forward in**
+and **Reverse in** to specify which end enters first.
+
 **Map stop** and **LiDAR stop** currently work with the Python V5 and C++ V5
 planners. With another planner, including Truck parking (Hybrid A*), the app
 hides these switches and explains that those collision stops are not

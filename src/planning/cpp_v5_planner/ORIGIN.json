@@ -65,6 +65,7 @@
     "Signed hitch validation and AgileX robot adaptation",
     "Lane-off direct policy with primary and delayed three-gear tiers",
     "Single-gear F/R pass before FR/RF, shared primary budget and residual-ranked arrival families",
+    "Optional pull-past and reverse-entry search with ramped steering",
     "Configurable coarse residual rollout, clearance samples, seed steering and section steering",
     "Cooperative cancellation and generation-safe ROS worker",
     "Private native ROS compatibility namespaces",

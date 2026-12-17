@@ -137,6 +137,7 @@ def node_type(monkeypatch):
 
 def test_adapter_final_publish_clamps_subclass_commands_and_stops_with_measured_angle(node_type):
     node = node_type.__new__(node_type)
+    node.follower = PathFollower(config())
     node.pedestrian_safety_enabled = True
     node._pedestrian_decision = PedestrianDecisionInput()
     node.max_speed_mps, node.max_steer_rad = .5, .4
@@ -148,6 +149,7 @@ def test_adapter_final_publish_clamps_subclass_commands_and_stops_with_measured_
     node._on_pedestrian_decision(SimpleNamespace(data=payload(speed_limit_mps=.1)))
     node._publish((-.9, -.9))
     assert published[-1].longitudinal.velocity == -.1
+    assert node.follower.previous_speed == -.1
     node._on_pedestrian_decision(SimpleNamespace(data=payload(stop_requested=True)))
     node._publish((.4, -.3))
     assert published[-1].longitudinal.velocity == 0
@@ -162,6 +164,7 @@ def test_adapter_final_publish_clamps_subclass_commands_and_stops_with_measured_
 
 def test_adapter_compute_passes_stale_stop_without_resetting_route(node_type):
     node = node_type.__new__(node_type)
+    node._now_s = lambda: 1.0
     node.pedestrian_safety_enabled = True
     node._pedestrian_decision = PedestrianDecisionInput()
     node._localization_jumped = False
@@ -179,6 +182,8 @@ def test_adapter_compute_passes_stale_stop_without_resetting_route(node_type):
 @pytest.mark.parametrize("direction", [1, -1])
 def test_supervisor_loss_during_compute_forces_final_applied_command_to_zero(node_type, direction):
     node = node_type.__new__(node_type)
+    node.follower = PathFollower(config())
+    node.follower.previous_speed = direction*.4
     clock = [10.]
     node.pedestrian_safety_enabled = True
     node._pedestrian_decision = PedestrianDecisionInput(clock=lambda: clock[0])
@@ -192,5 +197,6 @@ def test_supervisor_loss_during_compute_forces_final_applied_command_to_zero(nod
     node._control_pub = SimpleNamespace(publish=published.append)
     clock[0] += .31  # heartbeat expires after compute, before command publication
     node._publish((direction*.4, -.3))
+    assert node.follower.previous_speed == 0.
     assert published[-1].longitudinal.velocity == 0.
     assert published[-1].lateral.steering_tire_angle == .17

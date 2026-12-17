@@ -153,12 +153,25 @@ def test_v5_replans_from_high_articulation_without_relaxing_the_next_plan():
 def test_v5_search_settings_reach_the_v5_config():
     scale = 2.75 / 8.0
     config = robot_v5_config(V5RobotSettings(), scale)
+    assert config.stages.total_seconds == 180.0
+    assert config.fallback.search.time_limit_seconds == 150.0
+    assert config.fallback.search.maximum_expansions == 500_000
     assert not config.stages.enable_lane_stage
     assert config.direct.samples_per_section == 12
     assert config.direct.residual_step_m * scale == pytest.approx(0.35)
     assert config.direct.exit_rs_steering_deg == (21.0, 15.0)
     assert config.direct.longer_families == ("RFR", "FRF") and config.direct.longer_families_seconds == 60.0
     assert robot_v5_config(V5RobotSettings(direct_three_gear_s=0.0), scale).direct.longer_families == ()
+
+
+def test_fallback_search_limits_from_parameters():
+    _, settings = robot_from_parameters({"fallback_time_budget_s": 7.5, "fallback_expansions": 12345})
+    search = robot_v5_config(settings, 2.82 / 8.0).fallback.search
+    assert search.time_limit_seconds == 7.5 and search.maximum_expansions == 12345
+    for key, value in (("fallback_time_budget_s", float("nan")), ("fallback_time_budget_s", 0.),
+                       ("fallback_expansions", -1), ("fallback_expansions", 1.5)):
+        with pytest.raises(ValueError, match=key):
+            robot_from_parameters({key: value})
 
 
 def test_lab_t_map_turn_right_then_reverse_into_the_left_arm():

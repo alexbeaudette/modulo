@@ -43,9 +43,9 @@ class GoalControls:
         row.addWidget(self.send_spot)
         self.spot_row.hide()
         goal.addWidget(self.spot_row)
-        self.entry_row, (self.forward_in, self.reverse_in) = self._segmented("Forward in", "Reverse in")
+        directions, (self.forward_in, self.reverse_in) = self._segmented("Forward in", "Reverse in")
+        self.entry_row = self._row("Finish", directions)
         self.reverse_in.setChecked(True)
-        self.entry_row.setToolTip("Choose the final parking direction. The approach may include gear changes.")
         for button in (self.forward_in, self.reverse_in):
             button.clicked.connect(lambda: self._show_spots(self.bridge.status.value))
         self.entry_row.hide()
@@ -104,6 +104,7 @@ class GoalControls:
                   and bool(self.view.spots))
         self.spot_row.setVisible(active)
         self._displayed_spot = None
+        self.view.spot_preview = None
         if not active:
             self.entry_row.hide()
             self.spot_info.hide()
@@ -116,10 +117,20 @@ class GoalControls:
         name = self.spot_box.currentData()
         spot = spots.get(name)
         bay = self.view.bays.get(name)
-        self.entry_row.setVisible(bool(bay and spot))
+        # Before selection, show the same disabled controls as the first bay.
+        example = bay or next(iter(self.view.bays.values()), None)
+        if example:
+            first, second = example.finish_labels
+            self.forward_in.setText(first)
+            self.reverse_in.setText(second)
+            self.entry_row.setToolTip(
+                "Choose which way the rig faces on the map. The planner can finish in either gear."
+                if example.heading_only else
+                "Choose the final parking direction. The approach may include gear changes.")
+        self.entry_row.setVisible(bool(bay and spot) or (not name and bool(self.view.bays)))
         self.mark_spot.setVisible(not spot)
         supported = not bay or status.planner in ("cpp_v5_planner", "v5_planner")
-        self.entry_row.setEnabled(supported)
+        self.entry_row.setEnabled(bool(bay and spot and supported))
         busy = self._capture.state() != QtCore.QProcess.NotRunning
         self.spot_box.setEnabled(not busy)
         self.mark_spot.setEnabled(bool(name and not spot and not busy and status.mode == "robot"
@@ -131,9 +142,11 @@ class GoalControls:
             text = "Choose a V5 trailer planner to use parking bays."
         elif spot:
             forward = self.forward_in.isChecked()
-            self._displayed_spot = (name, spot, forward)
+            self._displayed_spot = (name, spot, bay, forward)
             x, y, yaw = bay.goal(spot, forward) if bay else (spot["x"], spot["y"], spot["yaw"])
-            text = f"Trailer axle ({x:.3f}, {y:.3f}) m, {math.degrees(yaw):.2f}°"
+            if bay:
+                self.view.spot_preview = (name, yaw)
+            text = f"Final heading {math.degrees(yaw):.2f}°\nTrailer axle ({x:.3f}, {y:.3f}) m"
         elif name:
             text = "Unmarked. Stop in Robot mode while Observing."
         else:
@@ -158,12 +171,13 @@ class GoalControls:
         if (not self.bridge.connected() or not status.trailer or status.state != ENGAGED
                 or status.map != self._spot_map or status.map != self.view._lanelet_name):
             return
-        self.view.refresh_spots()
+        if not self.view.refresh_spots():
+            return
         name = self.spot_box.currentData()
         spot = self.view.spots.get(name)
         forward = self.forward_in.isChecked()
-        if spot and (name, spot, forward) == self._displayed_spot:
-            bay = self.view.bays.get(name)
+        bay = self.view.bays.get(name)
+        if spot and (name, spot, bay, forward) == self._displayed_spot:
             if bay and status.planner not in ("cpp_v5_planner", "v5_planner"):
                 return
             goal = bay.goal(spot, forward) if bay else (spot["x"], spot["y"], spot["yaw"])

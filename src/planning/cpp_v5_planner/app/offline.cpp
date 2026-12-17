@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -59,8 +60,9 @@ int main(int argc,char** argv) {
       if(arg=="--help"||arg=="-h") {
         std::cout<<"C++ V5 AgileX offline planner (angles in degrees)\n"
           <<"--map lanelet2_map.osm --start X Y YAW --goal X Y YAW [--output PREFIX]\n"
-          <<"--hitch-deg A --steering-deg A --arrived-in-reverse --arrival any|forward|reverse\n"
-          <<"--seconds 90 --direct-seconds 80 --three-gear-seconds 60 --list-spaces --dump-map FILE\n";
+          <<"--hitch-deg A --steering-deg A --arrived-in-reverse --arrival any|forward|reverse [--prefer-reverse-entry]\n"
+          <<"--seconds 180 --direct-seconds 80 --three-gear-seconds 60\n"
+          <<"--fallback-seconds 150 --fallback-expansions 500000 --list-spaces --dump-map FILE\n";
         return 0;
       } else if(arg=="--map")map=take(i);
       else if(arg=="--output")output=take(i);
@@ -72,8 +74,16 @@ int main(int argc,char** argv) {
       else if(arg=="--steering-deg")start.steering=v5::radians(number(take(i)));
       else if(arg=="--arrived-in-reverse")start.arrived_in_reverse=true;
       else if(arg=="--seconds")settings.total_seconds=number(take(i));
+      else if(arg=="--fallback-seconds")settings.fallback_time_budget_s=number(take(i));
+      else if(arg=="--fallback-expansions"){
+        const double value=number(take(i));
+        if(value<1||value>std::numeric_limits<int>::max()||value!=std::floor(value))
+          throw std::invalid_argument("--fallback-expansions must be a positive integer");
+        settings.fallback_expansions=static_cast<int>(value);
+      }
       else if(arg=="--direct-seconds")settings.direct_time_budget_s=number(take(i));
       else if(arg=="--three-gear-seconds")settings.direct_three_gear_s=number(take(i));
+      else if(arg=="--prefer-reverse-entry")settings.prefer_reverse_entry=true;
       else if(arg=="--arrival"){const auto value=take(i);if(value=="any")settings.arrival_direction=0;else if(value=="forward")settings.arrival_direction=1;else if(value=="reverse")settings.arrival_direction=-1;else throw std::invalid_argument("arrival must be any, forward or reverse");}
       else if(arg=="--occupied")settings.occupied_space_ids.push_back(take(i));
       else throw std::invalid_argument("unknown argument: "+arg);

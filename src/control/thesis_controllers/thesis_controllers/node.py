@@ -81,9 +81,9 @@ class ThesisControllerNode(TruckTrailerLqrNode):
         configuration["executor"] = {
             "kind": "agilex_paired_spatial_reference",
             "maximum_command_age_s": self.maximum_command_age_s,
-            "overspeed_stop_mps": self.follower.overspeed_stop_mps,
-            "overspeed_tolerance_mps": self.follower.overspeed_tolerance_mps,
-            "overspeed_timeout_s": self.follower.overspeed_timeout_s,
+            "overspeed_stop_mps": self.follower.overspeed.stop_mps,
+            "overspeed_tolerance_mps": self.follower.overspeed.tolerance_mps,
+            "overspeed_timeout_s": self.follower.overspeed.timeout_s,
             "endpoint_position_tolerance_m": self.follower.stop_distance,
             "measured_stop_speed_mps": self.follower.stopped_speed,
             "measured_stop_hold_s": self.follower.stop_hold_s,
@@ -116,7 +116,8 @@ class ThesisControllerNode(TruckTrailerLqrNode):
                 "terminal_cost": None if str(node.p("stagewise_terminal_cost")) == "none"
                 else str(node.p("stagewise_terminal_cost")),
             } if self.selection == "thesis_new_mpc" else None,
-            minimum_moving_speed_mps=(float(node.p("stagewise_minimum_moving_speed_mps")) or None)
+            minimum_moving_speed_mps=(min(float(node.p("stagewise_minimum_moving_speed_mps")),
+                                          node.max_speed_mps) or None)
             if self.selection == "thesis_new_mpc" else None,
             steering_reference_weight=float(node.p("stagewise_steering_reference_weight"))
             if self.selection == "thesis_new_mpc" else None,
@@ -178,16 +179,8 @@ class ThesisControllerNode(TruckTrailerLqrNode):
         self._cycle_inputs = None
         self._cycle_error = None
         self._cycle_debug = {}
-        previous_status = self.follower.status
         super()._on_timer()
         reason = self._last_reason
-        if self.follower.status == "overspeed_stop" and reason is None:
-            reason = "overspeed: waiting for measured stop"
-            if previous_status != "overspeed_stop":
-                self.get_logger().warning(
-                    f"{reason} (measured {self._cycle_inputs['measured_state'][4]:.3f} m/s, "
-                    f"limit {self.max_speed_mps:.3f} m/s)"
-                )
         payload = {
             "controller": self.selection,
             "time_s": self._now_s(),

@@ -18,6 +18,20 @@ void geometry_and_contract() {
   const auto target=planner.goal_state(goal);const auto axle=v5::trailer_axle(target,g);
   close(axle.first,goal.x,"goal rear axle x");close(axle.second,goal.y,"goal rear axle y");
   const auto r=planner.request(start,goal);
+  close(r.config.total_seconds,180.,"mission budget");
+  close(r.config.fallback_seconds,150.,"parking search budget");
+  check(r.config.fallback_expansions==500000,"parking expansion limit");
+  Settings custom;
+  custom.fallback_time_budget_s=7.5;
+  custom.fallback_expansions=12345;
+  const auto tuned=RobotPlanner(floor(),{},custom).request(start,goal);
+  close(tuned.config.fallback_seconds,7.5,"configured fallback time");
+  check(tuned.config.fallback_expansions==12345,"configured expansion limit");
+  custom.fallback_expansions=0;
+  rejects([&]{custom.validate();},"zero search work");
+  custom.fallback_expansions=1;
+  custom.fallback_time_budget_s=-1.;
+  rejects([&]{custom.validate();},"negative search time");
   check(!r.config.enable_lane&&r.config.start_recovery=="off","lane and recovery disabled");
   check(r.config.agilex_direct_policy,"AgileX native policy");close(r.config.direct_longer_seconds,60.,"later tier");
   check(r.config.direct_clearance_samples==12&&r.config.direct_seed_steering_deg==std::vector<double>({21.,15.}),"sample and seed settings");
@@ -71,6 +85,10 @@ void maps() {
     </osm>)";
   const auto map=parse_lanelet2_osm(xml);check(map.drivable.size()==1&&map.parking_spaces.size()==1,"OSM primitives");
   const auto& bay=map.parking_spaces[0];check(bay.arrival_direction==1&&bay.parking_type=="parallel","bay semantics");
+  Settings preference;
+  preference.prefer_reverse_entry=true;
+  const auto tagged=RobotPlanner(map,{},preference).request({4,5,0,0,0,false},{4,11,v5::pi/2});
+  check(tagged.goal.arrival_direction==1,"reverse entry respects forward-only bay");
   close(bay.polygon[0].first,3.,"centreline width left");
   auto two_way=xml;
   const auto begin=two_way.find("<tag k='parking_type'");
@@ -144,6 +162,31 @@ void bounded_native() {
   const auto parked=planner.plan({10,10,0,0,0,false},{current.first,current.second,0});
   check(parked.success&&parked.already_at_goal&&parked.segments.empty(),"inside goal preflight");
 }
+void reverse_entry() {
+  Settings settings;
+  check(!settings.prefer_reverse_entry,"reverse entry is opt-in");
+  settings.prefer_reverse_entry=true;
+  settings.total_seconds=8;
+  settings.direct_three_gear_s=0;
+  RobotPlanner planner(floor(),{},settings);
+  const StartState start{0,0,0,0,0,false};
+  for(double lateral:{-1.4,1.4}) {
+    const GoalPose goal{4,lateral,0};
+    const auto result=planner.plan(start,goal);
+    check(result.success && result.native_result.replay.valid && result.segments.size()==4,
+          "expected replayed reverse entry: "+result.summary());
+    const auto& forward=result.segments[0];
+    const auto& reverse=result.segments[1];
+    check(forward.front().velocity_mps>0 && forward.back().trailer_x>goal.x+1.4 &&
+          std::abs(forward.back().trailer_y-lateral)>.6,"trailer passes goal outside bay");
+    check(reverse.front().velocity_mps<0 && reverse.back().trailer_x<=goal.x &&
+          std::abs(reverse.back().trailer_y-lateral)<.31,"trailer backs into bay");
+    check(result.arrival_direction==-1,"finish in reverse");
+  }
+  const auto straight=planner.plan(start,{4,0,0});
+  check(straight.success && straight.segments.size()==1 && straight.arrival_direction==1,
+        "aligned goal retains ordinary search");
+}
 void local_collision_exceptions() {
   const auto g=RobotGeometry().planner_geometry();
   RobotPlanner original(floor());
@@ -186,4 +229,4 @@ void local_collision_exceptions() {
         "out of map cannot be overridden");
 }
 }
-int main(){try{geometry_and_contract();maps();references_and_guards();bounded_native();local_collision_exceptions();std::cout<<"AgileX C++ adapter checks passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}
+int main(){try{geometry_and_contract();maps();references_and_guards();bounded_native();reverse_entry();local_collision_exceptions();std::cout<<"AgileX C++ adapter checks passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

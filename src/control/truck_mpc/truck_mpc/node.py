@@ -128,7 +128,7 @@ class TruckMpcNode(Node):
         state = (*self.current_pose(), float(self.odometry.twist.twist.linear.x))
         decision = self._pedestrian_decision.current() if self.pedestrian_safety_enabled else None
         return self.follower.step(state, float(self.steering.steering_tire_angle),
-                                  self._measured_acceleration,
+                                  self._measured_acceleration, now_s=self._now_s(),
                                   speed_limit_mps=None if decision is None else decision.speed_limit_mps,
                                   stop_requested=False if decision is None else decision.stop_requested)
 
@@ -214,6 +214,7 @@ class TruckMpcNode(Node):
         if reason is None:
             try:
                 command = self.compute()
+                reason = self.follower.overspeed.stop_reason
             except Exception as error:  # a controller bug must not leave the last command running
                 reason = f"compute() raised {type(error).__name__}: {error}"
                 command = None
@@ -274,6 +275,8 @@ class TruckMpcNode(Node):
                 np.clip(steering, -self.max_steer_rad, self.max_steer_rad)
             )
         self._control_pub.publish(msg)
+        # A pedestrian decision can change between the solve and publication.
+        self.follower.previous_speed = msg.longitudinal.velocity
 
 
 def main(args=None) -> None:

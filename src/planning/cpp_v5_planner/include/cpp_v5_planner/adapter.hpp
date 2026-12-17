@@ -49,18 +49,21 @@ struct Settings {
   double goal_front_margin_m{.15}, goal_rear_margin_m{.15};
   double goal_left_margin_m{.10}, goal_right_margin_m{.10};
   double goal_maximum_trailer_yaw_error_rad{v5::radians(3)};
-  double goal_maximum_articulation_rad{v5::radians(8)}, total_seconds{90};
+  double goal_maximum_articulation_rad{v5::radians(8)}, total_seconds{180};
   int random_seed{0};
   std::string direct_section_steering{"stop"};
   double reference_trailer_wheelbase_m{8.0};
   std::vector<std::string> occupied_space_ids;
   bool lane_stage{false};
+  bool prefer_reverse_entry{false};
   double direct_time_budget_s{80.0};
   int direct_clearance_samples{12};
   double direct_rollout_step_m{.35};
   std::vector<double> direct_seed_steering_deg{21., 15.};
   double direct_three_gear_s{60.0};
   int direct_evaluations{20000};
+  double fallback_time_budget_s{150.0};
+  int fallback_expansions{500000};
   void validate() const;
 };
 struct StartState {

@@ -92,6 +92,7 @@ struct Config {
   // AgileX's robot-scale direct-first policy is opt-in. Standalone defaults
   // retain the qualified yard treatment unchanged.
   bool agilex_direct_policy{false};
+  bool prefer_reverse_entry{false};
   double direct_longer_seconds{0}, direct_residual_step{0.1};
   int direct_clearance_samples{4};
   std::vector<double> direct_seed_steering_deg{25.0};

@@ -66,7 +66,7 @@
     goal_maximum_articulation_deg: 8.0
 
     # --- V5 -------------------------------------------------------------------
-    total_seconds: 90.0          # V5 planning budget
+    total_seconds: 180.0          # V5 planning budget
     random_seed: 0
     # "stop" (V5 default: steer in place between connector sections) or "ramp".
     direct_section_steering: "stop"
@@ -89,6 +89,10 @@
     direct_three_gear_s: 60.0
     # Optimiser evaluations per stage; the times above normally stop it first.
     direct_evaluations: 20000
+    # Tight parallel parking can take over 200,000 Hybrid A* expansions.
+    # Stop at the first solution, either limit below, or the overall deadline.
+    fallback_time_budget_s: 150.0
+    fallback_expansions: 500000
     # Wall-clearance samples per manoeuvre section. With V5's 4 the optimiser
     # cut corners between samples and its plans failed the collision check.
     direct_clearance_samples: 12

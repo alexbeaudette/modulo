@@ -291,13 +291,17 @@ private:
       throw std::invalid_argument("arrival_direction must be any, forward or reverse");
     }
     settings_.arrival_direction = arrival == "forward" ? 1 : arrival == "reverse" ? -1 : 0;
+    settings_.prefer_reverse_entry = declare_parameter<bool>("prefer_reverse_entry", false);
     settings_.goal_front_margin_m = declare_parameter<double>("goal_front_margin_m", 0.15);
     settings_.goal_rear_margin_m = declare_parameter<double>("goal_rear_margin_m", 0.15);
     settings_.goal_left_margin_m = declare_parameter<double>("goal_left_margin_m", 0.10);
     settings_.goal_right_margin_m = declare_parameter<double>("goal_right_margin_m", 0.10);
     settings_.goal_maximum_trailer_yaw_error_rad = v5::radians(declare_parameter<double>("goal_maximum_trailer_yaw_error_deg", 3.0));
     settings_.goal_maximum_articulation_rad = v5::radians(declare_parameter<double>("goal_maximum_articulation_deg", 8.0));
-    settings_.total_seconds = declare_parameter<double>("total_seconds", 90.0);
+    settings_.total_seconds = declare_parameter<double>("total_seconds", settings_.total_seconds);
+    settings_.fallback_time_budget_s = declare_parameter<double>(
+      "fallback_time_budget_s", settings_.fallback_time_budget_s);
+    settings_.fallback_expansions = declare_parameter<int>("fallback_expansions", settings_.fallback_expansions);
     const int seed = declare_parameter<int>("random_seed", 0);
     if (seed < 0) {throw std::invalid_argument("random_seed must be nonnegative");}
     settings_.random_seed = seed;

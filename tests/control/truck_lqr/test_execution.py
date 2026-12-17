@@ -165,8 +165,20 @@ def test_virtual_reference_at_endpoint_still_allows_lagging_vehicle_to_close():
 
 @pytest.mark.parametrize(
     "state,steering",
-    [([0, 0, 0, 0, 0.6], 0), ([0, float("nan"), 0, 0, 0], 0), ([0, 0, 0, 0, 0], 0.6)],
+    [([0, 0, 0, 0, float("nan")], 0), ([0, float("nan"), 0, 0, 0], 0), ([0, 0, 0, 0, 0], 0.6)],
 )
 def test_invalid_measurements_rejected(state, steering):
     with pytest.raises(ValueError):
         PathFollower(TruckLQR()).step(state, steering)
+
+
+def test_excessive_measured_speed_holds_zero_across_reset_until_rest():
+    follower = PathFollower(TruckLQR())
+    follower.set_path(truck_rows(path(), follower.config))
+    assert follower.step([0, 0, 0, 0, 0], 0)[0] > 0
+    assert follower.step([0, 0, 0, 0, 0.6], 0.1) == (0.0, 0.1)
+    assert follower.status == "overspeed_stop"
+    follower.reset()
+    assert follower.step([0, 0, 0, 0, 0.1], 0)[0] == 0
+    assert follower.status == "overspeed_stop"
+    assert follower.step([0, 0, 0, 0, 0], 0)[0] > 0
