@@ -275,10 +275,12 @@ OPENBLAS_NUM_THREADS=1 ros2 run planner v5_plan_offline --map ~/Alex/maps/<map> 
 - **Size.** V5's metre-valued tuning is for an 8 m trailer, so V5 plans in a
   copy of the world scaled by `l2 / 8.0`; kinematics and collision checks are
   scale-free, and the result is re-checked in real units before publishing.
-- **Limits that are this robot's:** steering 25° (MPC `umax`), speed 0.3 m/s
+- **Robot limits** include steering of 21° (MPC `umax`), speed of 0.3 m/s
   (MPC `V1` bound 0.5), body dimensions as in the lidar hitch estimator config.
-  All other V5 settings are V5's defaults (articulation limit 68.75°), except
-  one stage: V5's coupled V4 parallel-bay search is off, because its native
+  V5 normally plans within 68.75° of articulation. If the starting angle is
+  larger, search and replay allow up to that starting magnitude for that
+  plan, capped at 80° by `maximum_articulation_deg`.
+  V5's coupled V4 parallel-bay search is off because its native
   search only accepts a 30° steering limit. `parking_type=parallel` bays use
   V5's staged lane/direct/fallback path with the flexible (either facing,
   either gear) parallel goal instead.

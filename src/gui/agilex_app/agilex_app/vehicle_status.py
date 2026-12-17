@@ -26,7 +26,7 @@ class VehicleStatus:
         self.steering.setToolTip("Measured tire angle; the white tick is the command")
         vehicle.addWidget(self._row("Steering", self.steering))
         self.hitch = Gauge("°", 80.0, 50.0, 68.75)
-        self.hitch.setToolTip("Hitch angle: V5 plans within 68.75°; 80° is a jackknife")
+        self.hitch.setToolTip("V5 can replan above 68.75° up to the trailer's 80° physical limit.")
         self.hitch_row = self._row("Hitch", self.hitch)
         vehicle.addWidget(self.hitch_row)
         self.planner_status = QtWidgets.QLabel("—")

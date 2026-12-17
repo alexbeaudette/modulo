@@ -1,0 +1,118 @@
+localization_mode: 2d
+status: draft_unreviewed
+backend: kiss-icp
+backend_version: 1.3.0
+source_bag: /home/electrans_robot/agileX/agilex_stack/rosbags/lab_T_map_dec_15
+lidar_topic: /rslidar_points
+recorded_frame: lidar
+scans: 766
+points: 119664
+full_cloud_points: 515332
+duration_s: 76.499594211
+estimated_distance_m: 42.56727860621932
+origin: first truck rear axle, assuming configured sensor mounting
+trailer_filter: false
+deskew: false
+loop_closure: false
+mapping_config:
+  topic: /rslidar_points
+  imu_topics:
+  - /sensing/imu/imu_data
+  - /imu
+  wheel_topics:
+  - /vehicle/status/velocity_status
+  - /CAN/can0/receive
+  timestamp_source: auto
+  imu_rpy_rad:
+  - 0.0
+  - 0.0
+  - 0.0
+  lidar_xyz_m:
+  - 0.82
+  - 0.0
+  - 0.305
+  lidar_rpy_rad:
+  - 0.0
+  - 0.0
+  - -0.026179938779914945
+  min_range_m: 1.0
+  max_range_m: 40.0
+  registration_voxel_m: 0.25
+  map_voxel_m: 0.1
+  truck_box_m:
+  - -0.25
+  - 1.1
+  - -0.47
+  - 0.47
+  - -0.5
+  - 1.5
+  trailer_exclusion_radius_m: 3.8
+  operator_exclusion_radius_m: 1.5
+  operator_window_s: 5.0
+  max_scan_gap_s: 0.5
+  max_pose_step_m: 1.0
+  max_pose_step_rad: 0.6
+  fusion: &id001
+    flat_ground: true
+    max_sensor_gap_s: 0.25
+    gyro_bias_radps: 0.0
+    estimate_stationary_gyro_bias: true
+    lidar_translation_std_m: 0.03
+    lidar_yaw_std_rad: 0.015
+    wheel_speed_std_mps: 0.05
+    wheel_slip_fraction: 0.15
+    wheel_lateral_std_m: 0.03
+    gyro_rate_std_radps: 0.03
+  parking:
+    grid_resolution_m: 0.1
+    wall_clearance_m: 0.2
+    vehicle_width_m: 0.74
+    vehicle_margin_m: 0.1
+    display_wall_margin_m: 0.5
+    ground_z_m: null
+    wall_min_height_m: 0.25
+    wall_max_height_m: 1.5
+    min_wall_points_per_cell: 1
+    min_wall_observations: 3
+    hit_to_free_ratio: 0.5
+    wall_evidence_limit: 10.0
+    ray_bins: 360
+    max_observed_range_m: 20.0
+fusion:
+  gyro_bias_radps: 0.0
+  wheel_samples: 3826
+  imu_samples: 769
+  wheel_distance_m: 42.0133859587458
+  method: robust planar relative-motion fusion
+  sensors:
+  - lidar
+  - wheel_speed
+  - imu_gyro
+  fused_distance_m: 42.56727860621932
+  lidar_wheel_disagreement_rmse_m: 0.004436624501721821
+  lidar_gyro_disagreement_rmse_rad: 0.0012915263542123687
+  optimization_cost: 12.637852454749174
+  uncertainty_config: *id001
+  imu_topic: /sensing/imu/imu_data
+  wheel_topic: /vehicle/status/velocity_status
+  timestamp_source: header
+  wheel_source: VelocityReport encoder speed
+parking:
+  free_area_m2: 99.33
+  ground_z_m: -0.32499999999999896
+  wall_band_m:
+  - -0.07499999999999896
+  - 1.1750000000000012
+  obstacle_regions: 0
+  vehicle_width_m: 0.74
+  vehicle_margin_m: 0.1
+  display_wall_margin_m: 0.5
+  drivable_source: Manual test boundary inside the recorded free floor
+  unobserved_is_drivable: false
+  review_required: true
+recording_start:
+  frame: map
+  x: 0.0
+  y: 0.0
+  yaw: 0.0
+source_map: generated/lab_T_map_dec_15

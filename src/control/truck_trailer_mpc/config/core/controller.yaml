@@ -69,7 +69,7 @@ P: [29.0, 50.0]
 # the longitudinal PID and its steering was solved independently.
 V1_min_mps: -0.5
 V1_max_mps: 0.5
-max_V1_rate_mps2: 0.5
+max_V1_rate_mps2: 0.20
 
 # Keep the speed in the gear of the path being tracked (forward samples:
 # V1 >= 0, reverse: V1 <= 0) within the last speed_direction_lock_distance_m of

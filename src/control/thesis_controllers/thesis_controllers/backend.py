@@ -89,7 +89,8 @@ class ThesisBackend:
         *,
         hitch_offset=0.28,
         trailer_length=2.75,
-        max_articulation_rad=1.1999138607461013,
+        max_articulation_rad=np.deg2rad(80.0),
+        baseline_use_planned_references=False,
         stagewise_options=None,
         minimum_moving_speed_mps=None,
         steering_reference_weight=None,
@@ -99,6 +100,9 @@ class ThesisBackend:
         if name not in NAMES:
             raise ValueError(f"Unknown thesis controller: {name}")
         self.name = name
+        if baseline_use_planned_references and name != "thesis_baseline_mpc":
+            raise ValueError("Planned baseline references require the baseline MPC")
+        self.baseline_use_planned_references = baseline_use_planned_references
         self.config = limits or Limits(
             max_steering_rate=float(np.deg2rad(20)), gain_floor=0.1
         )
@@ -125,7 +129,8 @@ class ThesisBackend:
             raise ValueError("Steering weight overrides require the stagewise MPC")
         self.stagewise_options = dict(stagewise_options or {})
         if set(self.stagewise_options) - {
-            "fast_assembly", "qp_formulation", "solver_reuse_workspace", "terminal_cost", "solver_backend"
+            "fast_assembly", "qp_formulation", "solver_reuse_workspace", "terminal_cost",
+            "solver_backend", "longitudinal_weight",
         }:
             raise ValueError("Unknown robot stagewise option")
         if not np.isfinite(
@@ -182,6 +187,8 @@ class ThesisBackend:
             Geometry(self.config.wheelbase, -self.hitch_offset, self.trailer_length),
             self.directory,
         )
+        if self.baseline_use_planned_references:
+            config = replace(config, gamma_reference_source="rolling_plan")
         if self.name == "thesis_new_mpc" and self.minimum_moving_speed_mps is not None:
             config = replace(config, V1_min_abs_mps=float(self.minimum_moving_speed_mps))
         if self.steering_reference_weight is not None:
@@ -303,8 +310,11 @@ class ThesisBackend:
                 V1_min_abs_mps=min(saved_config.V1_min_abs_mps, cap))
         try:
             if self.name == "thesis_baseline_mpc":
+                if self.baseline_use_planned_references and (path is None or path.gamma is None):
+                    raise ValueError("Planned baseline references require path articulation")
                 output = self.controller.step(
-                    q, previous, row[6], path, 0, measured_V1=state[4]
+                    q, previous, row[6], path, 0, measured_V1=state[4],
+                    planned_steering_rad=float(row[7]) if self.baseline_use_planned_references else None,
                 )
             else:
                 output = self.controller.step(q, previous, preview, measured_V1=state[4])
@@ -328,6 +338,7 @@ class ThesisBackend:
         solver_backend = getattr(solver, "backend", "osqp") if solver is not None else None
         return {
             "controller": self.name,
+            "baseline_use_planned_references": self.baseline_use_planned_references,
             "robot_limits": asdict(self.config),
             "geometry": {
                 "L1": self.config.wheelbase,

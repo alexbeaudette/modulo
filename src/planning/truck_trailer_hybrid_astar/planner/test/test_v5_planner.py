@@ -138,6 +138,18 @@ def test_v5_config_uses_robot_limits_in_scaled_units():
     assert config.replay.maximum_articulation == pytest.approx(math.radians(68.75))
 
 
+def test_v5_replans_from_high_articulation_without_relaxing_the_next_plan():
+    planner = RobotV5Planner(_map(aisle_width=20., bay_count=0))
+    start = StartState(10., 10., 0., math.radians(74.5))
+    plan = planner.plan(start, GoalPose(18., 10., 0.))
+    assert plan.success, plan.failure_reason
+    assert max(abs(state.gamma) for state in plan.states) <= start.hitch_angle + 1e-9
+    assert planner.verify_real_world(plan.states) == ""
+    assert planner.configuration.replay.maximum_articulation == pytest.approx(math.radians(68.75))
+    over = planner.start_state(replace(start, hitch_angle=math.radians(81)))
+    assert planner.verify_real_world([over]) == "articulation_exceeded_at_0"
+
+
 def test_v5_search_settings_reach_the_v5_config():
     scale = 2.75 / 8.0
     config = robot_v5_config(V5RobotSettings(), scale)
@@ -362,3 +374,16 @@ def test_replan_from_inside_the_goal_region_reports_goal_reached():
     assert plan.success and plan.already_at_goal, plan.summary()
     assert plan.segments == ()
     assert "already inside the goal region" in plan.summary()
+
+
+def test_entry_yaw_constrains_final_gear_in_both_directions():
+    root = ElementTree.fromstring(lab_yard_osm())
+    bay = root.find("./way[@id='1001']")
+    ElementTree.SubElement(bay, "tag", k="entry_yaw_rad", v=str(math.pi / 2))
+    space = parse_lanelet2_osm(root).space("1001")
+    assert space.arrival_for_heading(math.pi / 2, 0) == 1
+    assert space.arrival_for_heading(-math.pi / 2, 0) == -1
+    assert _map().space("1001").arrival_for_heading(0., 0) == 0
+    ElementTree.SubElement(bay, "tag", k="arrival_direction", v="forward")
+    with pytest.raises(ValueError, match="conflicting"):
+        parse_lanelet2_osm(root)

@@ -24,6 +24,18 @@ def path(direction=1, curved=False):
 
 
 @pytest.mark.parametrize("direction", [1, -1])
+def test_planned_braking_starts_before_the_stop_gate(config, direction):
+    from dataclasses import replace
+
+    config = replace(config, max_acceleration=.20, min_acceleration=-.20)
+    segment = split_path(path(direction), config.max_speed, .20)[0]
+    approach = timed_reference(segment, 2.70, direction*.30, config, stop_distance=.05)
+    assert 0. < direction*approach[1, 3] < .30
+    assert np.all(np.diff(direction*approach[:, 3]) <= 1.e-9)
+    assert abs(approach[-1, 3]) <= .04
+
+
+@pytest.mark.parametrize("direction", [1, -1])
 @pytest.mark.parametrize("curved", [False, True])
 def test_velocity_interface_tracks_and_holds_end_with_actuator_delays(config, direction, curved):
     model = TruckTrailerModel(ModelParams(trailer_enabled=False))

@@ -19,8 +19,8 @@
     max_speed_mps: 0.5
     # Two seconds at 20 Hz (the original standalone core used 20 steps at 10 Hz).
     horizon: 40
-    min_acceleration_mps2: -0.5
-    max_acceleration_mps2: 0.5
+    min_acceleration_mps2: -0.20
+    max_acceleration_mps2: 0.20
     max_steer_rate_rad_s: 1.18
     stop_distance_m: 0.05
     stopped_speed_mps: 0.03

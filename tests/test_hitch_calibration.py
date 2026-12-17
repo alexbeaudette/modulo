@@ -144,6 +144,34 @@ def test_full_front_direction_tolerates_surface_offset_from_hinge_prior(estimato
     assert measured == pytest.approx(angle, abs=0.3)
 
 
+@pytest.mark.parametrize('sign', [-1., 1.])
+def test_recorded_recessed_front_keeps_publishing_through_face_flip(estimator, sign):
+    import json
+    from sensor_msgs_py import point_cloud2
+    from std_msgs.msg import Header
+
+    # L_B_f_SWMPC_2 selected clouds 528..534, one return per 1 cm XY
+    # cell as in the estimator. Scans 529..533 used to fit -66..-64 deg
+    # and reset the filter on the fifth scan. Also check the mirrored bend.
+    states, statuses = [], []
+    estimator.trailer_state_pub = SimpleNamespace(publish=states.append)
+    estimator.calibration_pub = SimpleNamespace(publish=statuses.append)
+    with np.load(ROOT / 'tests/fixtures/hitch_front_swmpc_2.npz') as scans:
+        for i in range(7):
+            points = scans[f'scan_{528 + i}']
+            points[:, 1] *= sign
+            header = Header(frame_id='lidar')
+            header.stamp.sec, header.stamp.nanosec = 1, i * 100_000_000
+            estimator.pointcloud_callback(point_cloud2.create_cloud_xyz32(header, points))
+            status = json.loads(statuses[-1].data)
+            assert status['fit_source'] == 'visible_front'
+            assert status['raw_deg'] == pytest.approx(sign * 12., abs=1.)
+            assert status['rejection_reason'] is None
+            assert len(states) == i + 1
+            assert states[-1].stamp == header.stamp
+            assert np.degrees(states[-1].hitch_angle) == pytest.approx(-sign * 12., abs=1.)
+
+
 def test_measured_curve_is_persistent_monotonic_and_shared_by_status_and_feedback(estimator, monkeypatch):
     from rclpy.parameter import Parameter
     from std_msgs.msg import String
@@ -233,11 +261,104 @@ def test_partial_face_width_prior_cannot_flip_heading_by_ninety_degrees(estimato
     assert not np.isfinite(angle) or abs(angle) < 10.
 
 
-def test_repeated_kalman_rejects_cannot_extrapolate_or_admit_wrong_axis(estimator):
+def visible_side(angle, *, offset=0., end=.36):
+    """Tall trailer panel in the LiDAR frame, with no visible front face."""
+    u, z = np.meshgrid(np.linspace(-.48, end, 96), np.linspace(-.05, .24, 6))
+    theta = np.radians(angle)
+    c, s = np.cos(theta), np.sin(theta)
+    v = -np.sign(angle) * (.31 + offset)
+    xy = np.column_stack([u.ravel() * c - v * s - 1.10, u.ravel() * s + v * c])
+    xy += np.random.default_rng(42).normal(0., .003, xy.shape)
+    return np.column_stack([xy, z.ravel()])
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+def test_high_angle_clutter_recovers_from_current_side_measurements(estimator, sign):
+    import json
+    from sensor_msgs_py import point_cloud2
+    from std_msgs.msg import Header
+
+    states, statuses = [], []
+    estimator.trailer_state_pub = SimpleNamespace(publish=states.append)
+    estimator.calibration_pub = SimpleNamespace(publish=statuses.append)
+    header = Header(frame_id='lidar')
+    header.stamp.sec = 1
+    # Establish tracking with a clean scan before the front ROI fills with clutter.
+    initial = visible_side(sign * 65.)
+    estimator.pointcloud_callback(point_cloud2.create_cloud_xyz32(header, initial.astype(np.float32)))
+    assert len(states) == 1
+    clutter = np.random.default_rng(15).uniform(
+        [-.66, .55, .05], [-.41, .81, .25], size=(260, 3))
+    clutter[:, 1] *= sign
+    angles = sign * np.arange(65.5, 85.5, .5)
+    for i, angle in enumerate(angles, 1):
+        points = np.vstack([visible_side(angle), clutter])
+        header.stamp.sec, header.stamp.nanosec = divmod(1_000_000_000 + i * 100_000_000, 1_000_000_000)
+        estimator.pointcloud_callback(point_cloud2.create_cloud_xyz32(header, points.astype(np.float32)))
+        status = json.loads(statuses[-1].data)
+        assert status['fit_source'] == 'visible_side'
+        assert status['rejection_reason'] is None
+        assert status['raw_deg'] == pytest.approx(angle, abs=.3)
+        assert len(states) == i + 1
+        assert states[-1].stamp == header.stamp
+        assert np.degrees(states[-1].hitch_angle) == pytest.approx(-angle, abs=1.0)
+    # Once the panel disappears, the previous estimate must not refresh feedback.
+    header.stamp.nanosec += 100_000_000
+    estimator.pointcloud_callback(point_cloud2.create_cloud_xyz32(header, clutter.astype(np.float32)))
+    assert len(states) == 1 + len(angles)
+    assert json.loads(statuses[-1].data)['rejection_reason'] == 'unsupported_geometry'
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+def test_side_only_start_and_wrong_face_recovery(estimator, sign, monkeypatch):
+    import json
+    from sensor_msgs_py import point_cloud2
+    from std_msgs.msg import Header
+
+    states, statuses = [], []
+    estimator.trailer_state_pub = SimpleNamespace(publish=states.append)
+    estimator.calibration_pub = SimpleNamespace(publish=statuses.append)
+    header = Header(frame_id='lidar')
+    header.stamp.sec = 1
+    clutter = np.random.default_rng(15).uniform(
+        [-.66, .55, .05], [-.41, .81, .25], size=(260, 3))
+    clutter[:, 1] *= sign
+    for index, angle in enumerate(sign * np.array([79., 80., 81., 82.])):
+        if index == 1:
+            # A finite wrong-face result used to prevent the side retry.
+            monkeypatch.setattr(estimator, '_compute_hitch_angle_lshape', lambda pts: -sign * 90.)
+        header.stamp.nanosec = [0, 100_000_000, 200_000_000, 700_000_000][index]
+        points = np.vstack([visible_side(angle), clutter])
+        estimator.pointcloud_callback(point_cloud2.create_cloud_xyz32(header, points.astype(np.float32)))
+        assert len(states) == index + 1
+        assert states[-1].stamp == header.stamp
+        status = json.loads(statuses[-1].data)
+        assert status['fit_source'] == 'visible_side'
+        assert status['raw_deg'] == pytest.approx(angle, abs=.3)
+        assert np.degrees(states[-1].hitch_angle) == pytest.approx(-angle, abs=2.)
+
+
+def test_side_recovery_rejects_walls_sparse_and_diffuse_returns(estimator):
+    panel = visible_side(67.)
+    flat = panel.copy()
+    flat[:, 2] = .1
+    clutter = np.random.default_rng(1).uniform(
+        [-1.2, -.65, -.09], [-.35, .65, .3], size=(20000, 3))
+    for points in (flat, panel[:12], visible_side(67., offset=.06),
+                   visible_side(67., end=.78), visible_side(55.), clutter):
+        assert not np.isfinite(estimator._fit_visible_side(points, 67.))
+    for points in (flat, panel[:12], visible_side(67., offset=.06),
+                   visible_side(67., end=.78), clutter):
+        assert not np.isfinite(estimator._acquire_visible_side(points))
+
+
+@pytest.mark.parametrize('wrong_axis', [-102., 65.7])
+def test_repeated_kalman_rejects_cannot_extrapolate_or_admit_wrong_axis(estimator, wrong_axis):
     estimator.kf_x[:] = [[-12.], [-11.]]
     estimator.kf_P = np.diag([1., 1.])
+    estimator._supported_angle = wrong_axis
     for _ in range(100):
-        assert estimator._kalman_update(-102., 0.1) is None
+        assert estimator._kalman_update(wrong_axis, 0.1) is None
     assert estimator.kf_x[:, 0] == pytest.approx([-12., 0.])
     assert estimator._kalman_update(-13., 0.1) == pytest.approx(-12.2740, abs=0.01)
 

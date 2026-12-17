@@ -132,8 +132,8 @@ def main():
             try:
                 wait_for(lambda: any(text.startswith('ready:') for text in statuses), 8.)
                 wait_for(lambda: goal_pub.get_subscription_count() > 0, 4.)
-                # Truck rear axle x=8; trailer rear axle x=8-.28-2.75=4.97.
-                goal(4.97 + direction * 2.)
+                # Truck rear axle x=8, trailer rear axle x=8-.28-2.82=4.90.
+                goal(4.90 + direction * 2.)
                 wait_for(lambda: matching_pair() is not None, 12.)
                 trajectory, path = matching_pair()
                 assert len(trajectory.points) == len(path.poses) >= 2
@@ -217,7 +217,7 @@ def main():
                 previous_stamp = signature(trajectories[-1].header)
                 goal(12., 12., math.pi / 2)
                 wait_for(lambda: any(text.startswith('planning:') for text in statuses[status_index:]), 3.)
-                replacement_x = truck_x - .28 * math.cos(yaw) - 2.75 * math.cos(yaw - hitch) + direction * .8
+                replacement_x = truck_x - .28 * math.cos(yaw) - 2.82 * math.cos(yaw - hitch) + direction * .8
                 goal(replacement_x)
                 wait_for(lambda: matching_pair() is not None and
                          signature(matching_pair()[0].header) != previous_stamp, 12.,

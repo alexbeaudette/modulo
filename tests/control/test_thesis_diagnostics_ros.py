@@ -71,6 +71,18 @@ def test_solver_failure_is_timed_and_publishes_stop_with_current_inputs(node, mo
     assert len(report["debug"]["preview"]["positions"]) == 41
 
 
+def test_overspeed_hold_reports_reason_and_survives_coasting(node):
+    commands, diagnostics = capture(node)
+    for velocity in (.52, .25):
+        node.odometry.twist.twist.linear.x = velocity
+        node._on_timer()
+        assert commands[-1].longitudinal.velocity == 0.
+        assert diagnostics[-1]["status"] == "overspeed_stop"
+        assert "overspeed" in diagnostics[-1]["stop_reason"]
+        assert diagnostics[-1]["cycle_error"] is None
+        assert diagnostics[-1]["debug"]["overspeed_ceiling_mps"] == 0.
+
+
 def test_new_feedback_during_solve_cannot_refresh_the_inputs_used(node, monkeypatch):
     commands, diagnostics = capture(node)
     clock = [0.25]

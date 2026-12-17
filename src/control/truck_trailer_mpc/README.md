@@ -70,6 +70,10 @@ Steering command-rate constraints start at the last published steering command;
 measured wheel angle is supplied separately. Anchoring the command rate to
 lagged feedback instead would repeatedly delay a steering reversal.
 
+The robot profile limits normal changes in signed speed to 0.20 m/s².
+The adapter lowers the optimizer's speed ceiling as the trailer approaches
+the end of each segment. Safety stops still command zero immediately.
+
 Over each whole segment, `lock_speed_to_path_direction` constrains speed to the
 segment's direction: the MPC never changes gear, the planner does. The
 adapter's `stop_at_path_end` holds zero speed once the trailer reaches the

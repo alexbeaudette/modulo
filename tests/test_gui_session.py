@@ -195,6 +195,7 @@ def test_recording_is_saved_under_bag_root_and_flushed_before_components_stop(tm
     assert commands[0][:6] == ["ros2", "bag", "record", "-s", "mcap", "-o"]
     assert Path(commands[0][6]).parent == tmp_path / "bags" and commands[0][7] == "--topics"
     assert "/control/predicted_path" in commands[0] and "/rslidar_points" not in commands[0]
+    assert "/hitch/selected_points" in commands[0]
     session.events.clear()
     session.stop()
     assert session.events[0] == ("stop", "recorder") and session.recorder is None

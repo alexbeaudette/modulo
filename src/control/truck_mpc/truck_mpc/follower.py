@@ -18,6 +18,7 @@ class PathFollower:
         self.stopped_speed = stopped_speed
         if not np.isfinite(speed_time_constant) or speed_time_constant < 0:
             raise ValueError("speed time constant must be finite and nonnegative")
+        self.speed_time_constant = speed_time_constant
         self.speed_response = (-np.expm1(-config.dt / speed_time_constant)
                                if speed_time_constant > 0 else 1.0)
         self.path = None
@@ -100,7 +101,8 @@ class PathFollower:
             if abs(measured_steering - target) > self.presteer_tolerance:
                 return 0.0, target
             self._presteer = False
-        reference = timed_reference(segment, self.station, state[3], self.config, speed_limit_mps)
+        reference = timed_reference(segment, self.station, state[3], self.config, speed_limit_mps,
+                                    self.stop_distance, self.speed_time_constant)
         previous = [np.clip(measured_steering, -self.config.max_steering, self.config.max_steering),
                     np.clip(measured_acceleration, self.config.min_acceleration, self.config.max_acceleration)]
         # A newly reduced cap must include the measured initial speed: reducing

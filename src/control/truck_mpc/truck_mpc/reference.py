@@ -6,6 +6,7 @@ segments: each segment must stop before the next one can be selected.
 from dataclasses import dataclass
 
 import numpy as np
+from agilex_safety.speed_profile import approach_speed
 
 
 @dataclass
@@ -91,7 +92,8 @@ def split_path(points, max_speed, braking):
     return segments
 
 
-def timed_reference(segment, station, measured_speed, config, speed_limit_mps=None):
+def timed_reference(segment, station, measured_speed, config, speed_limit_mps=None,
+                    stop_distance=0.0, response_time=0.1):
     """Roll a speed ramp along the path at config.dt, ending in a fixed stop."""
     result = []
     speed = max(0.0, measured_speed * segment.direction)
@@ -100,11 +102,11 @@ def timed_reference(segment, station, measured_speed, config, speed_limit_mps=No
     for k in range(config.horizon + 1):
         result.append(np.r_[segment.sample(station), speed * segment.direction])
         remaining = max(0.0, segment.station[-1] - station)
-        desired = min(float(np.interp(station, segment.station, segment.speeds)),
-                      np.sqrt(2 * braking * remaining))
+        desired = float(np.interp(station, segment.station, segment.speeds))
         # Keep an endpoint zero from tapering an entire two-point path to zero.
         if len(segment.points) == 2:
-            desired = min(segment.speeds[0], np.sqrt(2 * braking * remaining))
+            desired = segment.speeds[0]
+        desired = min(desired, approach_speed(remaining, stop_distance, braking, config.dt, response_time))
         if speed_limit_mps is not None:
             desired = min(desired, speed_limit_mps)
         next_speed = float(np.clip(desired, max(0.0, speed - braking * config.dt),

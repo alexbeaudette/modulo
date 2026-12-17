@@ -213,6 +213,46 @@ def test_view_maps_pixels_to_metres_and_the_goal_tool_sends_a_pose(app):
     assert view.tool == ""  # one pose per click, like RViz's tools
 
 
+def test_sidebar_fits_viewport_with_exact_pose_and_larger_fonts(app):
+    from agilex_app import theme
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    bridge = FakeBridge()
+    status = SessionStatus(mode="robot", trailer=True, planner="cpp_v5_planner",
+                           maps=["lab_T_map_dec_15_tests"], sensors=["LiDAR", "IMU", "CAN"],
+                           sensor_states=[0, 0, 0], feedback=["Pose", "Steering", "Hitch angle"],
+                           feedback_fresh=[False, False, False])
+    bridge.status.set(status)
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    splitter = QtWidgets.QSplitter()
+    splitter.setStyleSheet(theme.STYLESHEET)
+    splitter.addWidget(panel)
+    splitter.addWidget(view)
+    splitter.setStretchFactor(1, 1)
+    splitter.resize(1200, 720)
+    splitter.show()
+    try:
+        for mode, size, exact in (("robot", 11, False), ("robot", 15, True), ("simulation", 11, True)):
+            status.mode = mode
+            bridge.status.set(status)
+            panel.setFont(qt.QtGui.QFont("Sans", size))
+            panel.exact_toggle.setChecked(exact)
+            panel.refresh()
+            splitter.setSizes([330, 870])
+            for _ in range(5):
+                app.processEvents()
+            assert panel.verticalScrollBar().maximum() > 0
+            assert panel.horizontalScrollBar().maximum() == 0
+            assert panel.widget().width() == panel.viewport().width()
+            assert panel.widget().x() == 0
+            assert panel.widget().minimumSizeHint().width() <= panel.viewport().width()
+    finally:
+        panel.close()
+        splitter.close()
+
+
 def test_panel_without_a_session_manager_shows_the_dashboard_only(app):
     from agilex_app.panel import Panel
 
@@ -1456,4 +1496,126 @@ def test_vehicle_and_goal_keep_original_model_material_colors(app, mode, role, a
     actual = image.pixelColor(60, 60).getRgbF()
     assert actual[:3] == pytest.approx(source[:3], abs=.01)
     assert actual[3] == pytest.approx(source[3] * alpha, abs=.01)
+    view.close()
+
+
+def test_marked_trailer_goal_roundtrip(app, monkeypatch, tmp_path):
+    from agilex_app.panel import Panel
+    from agilex_app.parking_spots import estimate, store_spot
+    from agilex_msgs.msg import SessionStatus
+
+    monkeypatch.setenv("AGILEX_MAPS", str(tmp_path))
+    folder = tmp_path / "test_lab"
+    folder.mkdir()
+    path = folder / "parking_spots.json"
+    path.write_text('{"map":"test_lab","frame":"map","spots":{"Left":null}}')
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    status = SessionStatus(map="test_lab", maps=["test_lab"], mode="robot", trailer=True,
+                           ready=True, state=SessionStatus.OBSERVING)
+    bridge.status.set(status)
+    view.refresh(status.map)
+    panel.refresh()
+    panel.spot_box.setCurrentIndex(1)
+    panel.refresh()
+    assert panel.mark_spot.isEnabled() and not panel.send_spot.isEnabled()
+    geometry = dict(l1c=.28, l2=2.82, trailer_width=.62, trailer_rear_overhang=.46,
+                    trailer_front_overhang=.395)
+    sample = (3.12345, 0., math.pi / 2, math.pi / 2)
+    spot = estimate([sample] * 20, geometry)
+    assert (spot["x"], spot["y"], spot["yaw"]) == pytest.approx((.30345, -.28, 0.))
+    store_spot(path, status.map, "Left", spot)
+    with pytest.raises(ValueError):
+        store_spot(path, status.map, "Left", spot)
+    view.refresh_spots()
+    panel.refresh()
+    assert not panel.mark_spot.isEnabled() and not panel.send_spot.isEnabled()
+    assert not view.grab().isNull()
+    status.state = SessionStatus.ENGAGED
+    panel.refresh()
+    assert bridge.poses == [] and panel.send_spot.isEnabled()
+    panel.send_spot.click()
+    assert bridge.poses == [(True, spot["x"], spot["y"], spot["yaw"])]
+    status.map = "other"
+    panel.send_spot.click()
+    assert len(bridge.poses) == 1
+    view.refresh("other")
+    panel.refresh()
+    assert not view.spots and panel.spot_row.isHidden()
+    panel.close()
+
+
+def test_marking_rejects_drift_wrong_session_and_motion():
+    from agilex_app.parking_spots import check_odometry, check_session, estimate, mean_pose
+    from agilex_msgs.msg import SessionStatus
+    from nav_msgs.msg import Odometry
+
+    status = SessionStatus(map="test_lab", mode="robot", trailer=True,
+                           ready=True, state=SessionStatus.OBSERVING)
+    check_session(status, "test_lab")
+    for field, value in (("map", "other"), ("mode", "simulation"), ("ready", False),
+                         ("trailer", False), ("state", SessionStatus.ENGAGED)):
+        old = getattr(status, field)
+        setattr(status, field, value)
+        with pytest.raises(ValueError):
+            check_session(status, "test_lab")
+        setattr(status, field, old)
+    odom = Odometry()
+    odom.header.frame_id, odom.child_frame_id = "map", "base_link"
+    odom.pose.pose.orientation.w = 1.
+    odom.pose.covariance[0] = .03**2
+    assert check_odometry(odom) == (0., 0., 0.)
+    odom.twist.twist.linear.x = -.1
+    with pytest.raises(ValueError):
+        check_odometry(odom)
+    odom.twist.twist.linear.x = 0.
+    odom.pose.covariance[0] = .53**2
+    with pytest.raises(ValueError):
+        check_odometry(odom)
+    with pytest.raises(ValueError):
+        estimate([(0., 0., 0., 0.), (.2, 0., 0., 0.)], {})
+    with pytest.raises(ValueError):
+        estimate([(0., 0., 0., math.nan)], {})
+    assert abs(mean_pose(np.zeros(2), np.zeros(2), np.radians([179.9, -179.9]))[2]) == pytest.approx(math.pi)
+
+
+@pytest.mark.parametrize("name", ["Left", "Right", "Bottom"])
+def test_parking_box_selects_one_of_two_opposite_axle_goals(app, monkeypatch, name):
+    from agilex_app.panel import Panel
+    from agilex_msgs.msg import SessionStatus
+
+    monkeypatch.setenv("AGILEX_MAPS", str(ROOT / "maps"))
+    map_name = "lab_T_map_dec_15_tests"
+    bridge = FakeBridge()
+    view = MapView(bridge)
+    panel = Panel(bridge, view)
+    status = SessionStatus(map=map_name, maps=[map_name], mode="robot", trailer=True,
+                           planner="cpp_v5_planner", ready=True, state=SessionStatus.OBSERVING)
+    bridge.status.set(status)
+    view.refresh(map_name)
+    panel.refresh()
+    panel.spot_box.setCurrentIndex(panel.spot_box.findData(name))
+    panel.refresh()
+    assert not panel.entry_row.isHidden() and not panel.send_spot.isEnabled()
+    assert panel.reverse_in.isChecked()
+    bay, spot = view.bays[name], view.spots[name]
+    corners = np.array(bay.corners)
+    assert np.linalg.norm(np.roll(corners, 1, axis=0)-corners, axis=1) == pytest.approx([.94, 4.71]*2)
+    status.state = SessionStatus.ENGAGED
+    panel.refresh()
+    panel.forward_in.click()
+    assert not bridge.poses
+    panel.send_spot.click()
+    panel.reverse_in.click()
+    assert len(bridge.poses) == 1
+    panel.send_spot.click()
+    forward, reverse = bridge.poses
+    assert forward[0] and reverse[0]
+    assert reverse[1:] == pytest.approx((spot["x"], spot["y"], spot["yaw"]))
+    assert math.cos(forward[3] - reverse[3]) == pytest.approx(-1)
+    for _, x, y, yaw in bridge.poses:
+        assert (x + 1.795*math.cos(yaw), y + 1.795*math.sin(yaw)) == pytest.approx(bay.center)
+    assert not view.grab().isNull()
+    panel.close()
     view.close()

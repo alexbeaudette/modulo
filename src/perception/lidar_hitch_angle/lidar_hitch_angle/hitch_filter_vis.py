@@ -51,6 +51,7 @@ from collections import deque
 
 # Marker lifetime: stale markers disappear after this many seconds
 _MARKER_LIFETIME = Duration(seconds=0.5)
+_SIDE_OFFSET_TOLERANCE_M = .035
 
 
 class HitchAngleEstimatorFiltered(Node):
@@ -181,8 +182,10 @@ class HitchAngleEstimatorFiltered(Node):
         self._recovery_time = 0.0
 
         self.last_stamp_ns: int | None = None
+        self._last_accepted_ns: int | None = None
         self._supported_angle = None
         self._kf_initialized = False
+        self._fit_source = 'none'
 
     # ══════════════════════════════════════════════════════════════════════════
     #  ROS callback
@@ -201,37 +204,67 @@ class HitchAngleEstimatorFiltered(Node):
         dt = float(np.clip(dt, 1e-3, 1.0))
         self.last_stamp_ns = stamp_ns
 
+        self._fit_source = 'none'
+        self._supported_angle = None
         points = self._cloud_to_numpy(msg)
         if points.shape[0] == 0:
             self._reset_recovery()
+            self._latest_bounds = None
+            self.calibration.samples.clear()
+            self._publish_calibration(0, None, None, 'empty_cloud')
             self.get_logger().warning("Empty point cloud")
             return
 
         roi_points, roi_bounds = self._filter_roi(points)
+        hinged = bool(self.get_parameter('use_dimension_prior').value)
+        self._fit_source = 'hinged_faces' if hinged else 'rectangle'
+        raw_angle = (self._compute_hitch_angle_lshape(roi_points)
+                     if len(roi_points) >= 10 else float('nan'))
+        # At a sharp bend the front becomes edge-on. A fit to the wrong face
+        # can return a finite angle, including one with the opposite sign.
+        prior = float(self.kf_x[0, 0])
+        tracking = (self._last_accepted_ns is not None
+                    and 0 <= stamp_ns - self._last_accepted_ns <= 300_000_000)
+        if tracking:
+            check_side = abs(prior) >= 55. and (
+                not np.isfinite(raw_angle) or abs(raw_angle - prior) > 6.)
+        else:
+            check_side = not np.isfinite(raw_angle) or abs(raw_angle) >= 55.
+        if hinged and check_side:
+            roi_points, roi_bounds = self._filter_roi(points, include_side=True)
+            side_angle = (self._fit_visible_side(roi_points, prior) if tracking
+                          else self._acquire_visible_side(roi_points))
+            if np.isfinite(side_angle) or not np.isfinite(raw_angle):
+                self._fit_source = 'visible_side'
+            if np.isfinite(side_angle):
+                raw_angle = side_angle
+                self._supported_angle = side_angle
+
         self._latest_bounds = roi_bounds
         n_roi = roi_points.shape[0]
         self.selected_pub.publish(point_cloud2.create_cloud_xyz32(msg.header, roi_points.astype(np.float32)))
         if n_roi < 10:
             self._reset_recovery()
             self.calibration.samples.clear()
-            self._publish_calibration(n_roi, None, None)
+            self._publish_calibration(n_roi, None, None, 'too_few_points')
             self.get_logger().warning(
                 f"Only {n_roi} points in ROI – check roi_x/y/z parameters")
             return
 
-        self._supported_angle = None
-        raw_angle = self._compute_hitch_angle_lshape(roi_points)
         if not np.isfinite(raw_angle):
             self._reset_recovery()
             self.calibration.samples.clear()
-            self._publish_calibration(n_roi, None, None)
+            self._publish_calibration(n_roi, None, None, 'unsupported_geometry')
+            self.get_logger().warning(
+                f'No supported hitch fit ({self._fit_source}, {n_roi} points, '
+                f'last filtered angle {self.kf_x[0, 0]:+.1f} deg)', throttle_duration_sec=1.)
             return
         self._pub_float(self.angle_raw_pub, raw_angle)
         limit = float(self.get_parameter('max_abs_hitch_angle_deg').value)
         if limit > 0 and abs(self._calibrated_angle(raw_angle)) > limit:
             self._reset_recovery()
             self.calibration.samples.clear()
-            self._publish_calibration(n_roi, raw_angle, None)
+            self._publish_calibration(n_roi, raw_angle, None, 'raw_angle_limit')
             return
         if not self._kf_initialized and self._supported_angle is not None:
             # Absolute hinged geometry supports starting with an already bent
@@ -243,7 +276,7 @@ class HitchAngleEstimatorFiltered(Node):
         kalman_angle = self._kalman_update(raw_angle, dt)
         if kalman_angle is None:
             self.calibration.samples.clear()
-            self._publish_calibration(n_roi, raw_angle, None)
+            self._publish_calibration(n_roi, raw_angle, None, 'innovation_gate')
             return
         if limit > 0 and abs(self._calibrated_angle(kalman_angle)) > limit:
             # Overshoot must not move the tracking reference outside its range.
@@ -251,11 +284,12 @@ class HitchAngleEstimatorFiltered(Node):
             self.kf_x[1, 0] = 0.0
             self._reset_recovery()
             self.calibration.samples.clear()
-            self._publish_calibration(n_roi, raw_angle, None)
+            self._publish_calibration(n_roi, raw_angle, None, 'filtered_angle_limit')
             self.get_logger().warning('Hitch estimate outside physical angle limit; withholding trailer state')
             return
         self.hitch_angle = raw_angle
         self._kf_initialized = True
+        self._last_accepted_ns = stamp_ns
 
         # ── filters ──────────────────────────────────────────────────────────
         self.angle_buffer.append(raw_angle)
@@ -278,7 +312,7 @@ class HitchAngleEstimatorFiltered(Node):
             f"pts={n_roi:3d}  "
             f"Raw:{raw_angle:+6.1f}°  "
             f"MA:{moving_avg:+6.1f}°  "
-            f"KF:{kalman_angle:+6.1f}°")
+            f"KF:{kalman_angle:+6.1f}°  fit={self._fit_source}")
 
     # ══════════════════════════════════════════════════════════════════════════
     #  Point-cloud helper
@@ -370,10 +404,11 @@ class HitchAngleEstimatorFiltered(Node):
         response.message = f'Straight zero saved ({offset:+.2f}° offset). Verify measured angles on both sides.' if result.successful else result.reason
         return response
 
-    def _publish_calibration(self, count, raw, filtered):
+    def _publish_calibration(self, count, raw, filtered, rejection_reason=None):
         status = self.calibration.summary(time.monotonic())
         status.update(self._values())
         status.update(points=count, raw_deg=raw, filtered_deg=filtered,
+                      fit_source=self._fit_source, rejection_reason=rejection_reason,
                       roi_bounds=list(self._latest_bounds) if self._latest_bounds is not None else None,
                       angle_deg=self._calibrated_angle(filtered)
                       if filtered is not None else None)
@@ -387,7 +422,7 @@ class HitchAngleEstimatorFiltered(Node):
     #  ROI filter  (uses ROS2 parameters + trig-based Y tracking)
     # ══════════════════════════════════════════════════════════════════════════
 
-    def _filter_roi(self, points: np.ndarray):
+    def _filter_roi(self, points: np.ndarray, *, include_side=False):
         """
         Return (roi_points, bounds) where bounds = (x_min, x_max, y_min, y_max, z_min, z_max).
 
@@ -411,6 +446,9 @@ class HitchAngleEstimatorFiltered(Node):
 
         y_min = -y_half + y_shift
         y_max =  y_half + y_shift
+        if include_side:
+            # Include the unshifted window as well as the tracked front.
+            y_min, y_max = min(y_min, -y_half), max(y_max, y_half)
 
         mask = (
             (points[:, 0] > x_min) & (points[:, 0] < x_max) &
@@ -496,6 +534,69 @@ class HitchAngleEstimatorFiltered(Node):
         det = float(truck_fwd[0] * h_vec[1] - truck_fwd[1] * h_vec[0])
         return float(np.degrees(np.arctan2(det, dot)))
 
+    def _acquire_visible_side(self, points: np.ndarray) -> float:
+        """Find a high-angle panel without relying on a stale or zero heading."""
+        if len(points) < 40:
+            return float('nan')
+        # Overlapping searches must agree on the same measured line. Near
+        # +/-90 degrees the two sides can be indistinguishable without history.
+        angles = []
+        for sign in (-1., 1.):
+            for seed in range(55, 91, 5):
+                angle = self._fit_visible_side(points, sign * seed)
+                if np.isfinite(angle) and abs(angle) >= 55.:
+                    angles.append(angle)
+        if len(angles) < 2 or np.ptp(angles) > 2.:
+            return float('nan')
+        return float(np.median(angles))
+
+    def _fit_visible_side(self, points: np.ndarray, prior: float) -> float:
+        """Measure a long side panel straddling the hinge at high articulation."""
+        c, s = np.cos(np.radians(prior)), np.sin(np.radians(prior))
+        x = (points[:, 0] + self.get_parameter('lidar_x').value
+             + self.get_parameter('tractor_base2hinge').value)
+        y = points[:, 1] + self.get_parameter('lidar_y').value
+        u, v = x * c + y * s, -x * s + y * c
+        # In the trailer frame the LiDAR sees the side facing the truck.
+        side = -np.sign(prior) * self.get_parameter('trailer_width').value / 2
+        front = self.get_parameter('trailer_front_oh').value
+        mask = (u > -.5) & (u < front - .05) & (np.abs(v - side) < .075)
+        if np.count_nonzero(mask) < 40:
+            return float('nan')
+        panel_u, panel_v, z = u[mask], v[mask], points[mask, 2]
+        # Equal-length slices prevent dense rings or a single bright corner
+        # from dominating the line. Require vertical support in each slice.
+        bins = np.floor(panel_u / .04).astype(int)
+        centers = []
+        for index in np.unique(bins):
+            selected = bins == index
+            if np.count_nonzero(selected) >= 4 and np.ptp(z[selected]) >= .10:
+                centers.append((np.median(panel_u[selected]), np.median(panel_v[selected])))
+        if len(centers) < 10:
+            return float('nan')
+        along, across = np.asarray(centers).T
+        if along.min() > -.12 or along.max() < .18 or np.ptp(along) < .45:
+            return float('nan')
+        # The prior only selects the panel. Its measured slope determines
+        # the angle, and its perpendicular distance must match the half-width.
+        slope, intercept = np.polyfit(along, across, 1)
+        residual = across - (slope * along + intercept)
+        correction = float(np.degrees(np.arctan(slope)))
+        angle = prior + correction
+        if (np.sqrt(np.mean(residual ** 2)) > .012
+                or abs(intercept / np.hypot(1., slope) - side) > _SIDE_OFFSET_TOLERANCE_M
+                or abs(correction) > 6. or abs(angle) > 90.):
+            return float('nan')
+        # Reject diffuse clutter whose bin medians happen to form a line,
+        # and walls that continue past the expected front corner.
+        distance = np.abs(v - (slope * u + intercept))
+        distance_along = (u + slope * v) / np.hypot(1., slope)
+        beyond = (distance_along > front + .08) & (distance < .075)
+        if (np.mean(distance[mask] < .025) < .75
+                or (np.count_nonzero(beyond) >= 10 and np.mean(distance[beyond] < .025) >= .75)):
+            return float('nan')
+        return angle
+
     def _fit_hinged_faces(self, points: np.ndarray) -> float:
         """Fit finite trailer faces about the physical hinge, including corners.
 
@@ -513,13 +614,27 @@ class HitchAngleEstimatorFiltered(Node):
         if len(xy) < 6 or np.linalg.norm(np.ptp(xy, axis=0)) < 0.08:
             return float('nan')
         xy = xy[::max(1, len(xy) // 800)]
-        relative = xy + [float(self.get_parameter('lidar_x').value)
-                         + float(self.get_parameter('tractor_base2hinge').value),
-                         float(self.get_parameter('lidar_y').value)]
+        lidar = np.array([float(self.get_parameter('lidar_x').value)
+                          + float(self.get_parameter('tractor_base2hinge').value),
+                          float(self.get_parameter('lidar_y').value)])
+        relative = xy + lidar
         front = float(self.get_parameter('trailer_front_oh').value)
         back = -(float(self.get_parameter('trailer_wheel_base').value)
                  + float(self.get_parameter('trailer_rear_oh').value))
         half_width = 0.5 * float(self.get_parameter('trailer_width').value)
+
+        # The reflecting front panel can sit several cm inside the nominal
+        # overhang. Scoring only fixed offsets can then label it as a side.
+        heading = self._dominant_front(relative, lidar, front, half_width)
+        if heading is not None:
+            # Use the same interior surface as calibration when visible.
+            # Edge returns can bias the full-width normal by about a degree.
+            refined = self._refine_visible_front(relative, heading, front, half_width)
+            if refined is not None and abs(refined - heading) <= 2.:
+                heading = refined
+            self._fit_source = 'visible_front'
+            self._supported_angle = heading
+            return heading
 
         def residuals(angle):
             c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
@@ -550,18 +665,15 @@ class HitchAngleEstimatorFiltered(Node):
         # A complete front face supplies its own direction. Small mounting or
         # surface-offset errors must not rotate that face to satisfy the hinge
         # prior, particularly when no side face is visible near straight ahead.
-        refined = self._refine_visible_front(xy, relative, best, front, half_width)
+        refined = self._refine_visible_front(relative, best, front, half_width)
         if refined is not None and score(refined) <= 0.04 ** 2:
             best = refined
         self._supported_angle = best
         return best
 
     @staticmethod
-    def _refine_visible_front(xy, relative, angle, front, half_width):
-        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
-        u = relative[:, 0] * c + relative[:, 1] * s
-        v = -relative[:, 0] * s + relative[:, 1] * c
-        points = xy[(np.abs(u - front) < 0.08) & (np.abs(v) < half_width - 0.04)]
+    def _panel_normal(points, half_width):
+        """Robust line fit shared by the full scan and selected front cells."""
         if len(points) < 20:
             return None
         for _ in range(3):
@@ -574,8 +686,41 @@ class HitchAngleEstimatorFiltered(Node):
             points = points[distances <= max(0.006, np.quantile(distances, 0.85))]
         span = np.ptp(points @ axes[0])
         rms = np.sqrt(np.mean(((points - center) @ normal) ** 2))
+        if span < 1.29 * half_width or rms > 0.012:
+            return None
+        return normal
+
+    def _dominant_front(self, relative, lidar, front, half_width):
+        """Recognize a broad front independently of the fixed-face search."""
+        normal = self._panel_normal(relative, half_width)
+        if normal is None:
+            return None
+        u = relative @ normal
+        offset = np.median(u)
+        # Exclude the side panel's tolerance band and back-facing planes.
+        if (abs(offset - front) > .05 or offset <= half_width + _SIDE_OFFSET_TOLERANCE_M
+                or lidar @ normal <= offset):
+            return None
+        v = relative @ np.array([-normal[1], normal[0]])
+        support = (np.abs(u - offset) < .025) & (np.abs(v) < half_width + .04)
+        if np.mean(support) < .8:
+            return None
+        # A short corner or a panel entirely on one side is ambiguous.
+        left, right = np.percentile(v[support], [5, 95])
+        if left > -.5 * half_width or right < .5 * half_width:
+            return None
+        return float(np.degrees(np.arctan2(normal[1], normal[0])))
+
+    def _refine_visible_front(self, relative, angle, front, half_width):
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        u = relative[:, 0] * c + relative[:, 1] * s
+        v = -relative[:, 0] * s + relative[:, 1] * c
+        points = relative[(np.abs(u - front) < 0.08) & (np.abs(v) < half_width - 0.04)]
+        normal = self._panel_normal(points, half_width)
+        if normal is None:
+            return None
         refined = float(np.degrees(np.arctan2(normal[1], normal[0])))
-        if span < 1.29 * half_width or rms > 0.012 or abs(refined - angle) > 12.0:
+        if abs(refined - angle) > 12.0:
             return None
         return refined
 
@@ -694,9 +839,8 @@ class HitchAngleEstimatorFiltered(Node):
             # Withhold feedback until consecutive nearby fits establish a new
             # heading. Isolated outliers and alternate rectangle axes remain
             # rejected indefinitely, without extrapolating stale velocity.
-            supported = (self._supported_angle is not None
-                         and abs(measurement - self._supported_angle) < 0.1)
-            nearby = abs(measurement - float(self.kf_x[0, 0])) <= 40.0 or supported
+            # Even a repeatable hinged fit can be the wrong face.
+            nearby = abs(measurement - float(self.kf_x[0, 0])) <= 40.0
             if not nearby:
                 self._reset_recovery()
             else:

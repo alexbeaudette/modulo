@@ -132,6 +132,36 @@ def test_baseline_preserves_controller_generated_articulation_and_tuning():
     assert b.mpc_config.umax == pytest.approx(np.deg2rad(21))
 
 
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_planned_baseline_matches_both_references_after_reset(direction):
+    b = ThesisBackend(
+        "thesis_baseline_mpc", Limits(dt=.05, max_steering_rate=np.deg2rad(20)),
+        baseline_use_planned_references=True, directory=CONFIG,
+    )
+    steering = -.09
+    rows = straight_rows(direction, length=6., steering=steering)
+    segment = split_path(rows, b)[0]
+    path = path_reference(segment)
+    row = segment.sample(1.)
+    state = np.array([row[0], row[1], row[2], row[5], row[6]])
+    previous = np.array([0., row[6]])
+    for _ in range(2):
+        b.reset()
+        result = b.evaluate(state, row, previous, path=path, speed_limit=.3)
+        debug = result.debug
+        assert debug["ref"].gamma_reference_source_used == "rolling_plan"
+        np.testing.assert_allclose(debug["ref"].gamma_ref_horizon, row[2] - row[5])
+        assert debug["gamma_source_isolation"]["non_gamma_references_identical"]
+        assert debug["steering_reference_source"] == "rolling_plan"
+        assert debug["delta_ref_target"] == pytest.approx(steering)
+        ramp = np.maximum(steering, -np.arange(1, 41) * np.deg2rad(1))
+        np.testing.assert_allclose(debug["U_ref"][0], ramp)
+        assert abs(result.delta) <= np.deg2rad(1) + 2e-6
+        assert 0 < direction * result.speed <= .3 + 2e-6
+    with pytest.raises(ValueError, match="path articulation"):
+        b.evaluate(state, row, previous, path=replace(path, gamma=None))
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_stationary_robot_cannot_advance_reference(name):
     b = backend(name)
@@ -179,12 +209,31 @@ def test_provenance_records_repository_local_numerical_sources(name):
         assert sha256((root/filename).read_bytes()).hexdigest() == expected
 
 
+@pytest.mark.parametrize("angle", [-74.5, 74.5])
+def test_baseline_tracks_forward_from_high_articulation(angle):
+    b = ThesisBackend("thesis_baseline_mpc", baseline_use_planned_references=True, directory=CONFIG)
+    follower = ThesisFollower(b)
+    # Straight truck motion unwinds a bent trailer.
+    x = np.linspace(0, 10, 201)
+    gamma = 2 * np.arctan(np.tan(np.deg2rad(angle) / 2) * np.exp(-x / b.trailer_length))
+    rows = np.zeros((len(x), 9))
+    rows[:, 0] = x
+    rows[:, 3] = x - b.hitch_offset - b.trailer_length * np.cos(gamma)
+    rows[:, 4] = b.trailer_length * np.sin(gamma)
+    rows[:, 5] = -gamma
+    rows[:-1, 6] = 0.3
+    rows[:, 8] = 1
+    follower.set_path(rows)
+    speed, _ = follower.step([0., 0., 0., -gamma[0], 0.], 0.)
+    assert speed > 0
+
+
 def test_articulation_guard_and_explicit_zero_speed_cusp():
     b = backend("thesis_lqr")
     follower = ThesisFollower(b)
     follower.set_path(straight_rows())
     with pytest.raises(ValueError, match="articulation"):
-        follower.step([3.03, 0.0, 1.3, 0.0, 0.0], 0.0)
+        follower.step([3.03, 0.0, np.deg2rad(81), 0.0, 0.0], 0.0)
     rows = straight_rows()
     rows[40:, 6], rows[40:, 8] = -0.3, -1.0
     with pytest.raises(ValueError, match="explicit zero-speed cusp"):

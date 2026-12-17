@@ -58,9 +58,9 @@
       "local_path": "mpc/error_state_v1_mpc.py",
       "source_workspace_path": "FourStateMPC_Experimental_20261111/src/four_state_mpc/error_state_v1_mpc.py",
       "source_sha256": "abf5c941c650f0be4d02c1c135ccf2da1248734ebc2f5591d4a4bd64e47429da",
-      "local_sha256": "abf5c941c650f0be4d02c1c135ccf2da1248734ebc2f5591d4a4bd64e47429da",
-      "changes": "none",
-      "local_lf_sha256": "880237ba79d5743796498edd0b475ca23502bda2e3d8657f984d59907ff9f295",
+      "local_sha256": "9e0eda76f7462c8fabae2025031b15bc98a2415052960e24161b44492efb6196",
+      "changes": "Optional planned steering target for the robot baseline, applied to both branches of the gamma isolation check. Standalone default retains generated steering.",
+      "local_lf_sha256": "9e0eda76f7462c8fabae2025031b15bc98a2415052960e24161b44492efb6196",
       "source_lf_sha256": "880237ba79d5743796498edd0b475ca23502bda2e3d8657f984d59907ff9f295"
     },
     {

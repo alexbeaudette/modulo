@@ -17,9 +17,10 @@
     trailer_length_m: 2.82
     max_speed_mps: 0.5
     max_steer_rad: 0.3665191429188092
-    max_acceleration_mps2: 0.5
+    max_acceleration_mps2: 0.20
     max_steer_rate_rad_s: 0.3490658503988659
-    max_articulation_rad: 1.1999138607461013
+    # Match the trailer's 80 degree physical bound, including V5 recovery paths.
+    max_articulation_rad: 1.3962634015954636
     gain_floor_mps: 0.1
     stop_distance_m: 0.05
     stopped_speed_mps: 0.03
@@ -28,6 +29,11 @@
     presteer_timeout_s: 5.0
     localization_jump_m: 1.0
     localization_jump_rad: 0.7
+
+# Set false to reproduce the original generated articulation and steering.
+/**/thesis_baseline_mpc:
+  ros__parameters:
+    baseline_use_planned_references: true
 
 # The earlier sparse solver took about 70 ms. Retain the consistent 100 ms
 # model/timer and four-second preview with the faster condensed robot profile.
@@ -40,6 +46,8 @@
     stagewise_reuse_solver: false
     stagewise_terminal_cost: dare_steering_increment
     stagewise_minimum_moving_speed_mps: 0.1
+    # Penalize falling behind the preview along the trailer path.
+    stagewise_longitudinal_weight: 400.0
     # Penalize departures from the planned tire angle and rapid command
     # changes. Both costs also enter the Riccati terminal value.
     stagewise_steering_reference_weight: 120.0

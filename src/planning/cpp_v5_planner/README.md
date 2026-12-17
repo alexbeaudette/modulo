@@ -37,8 +37,10 @@ Defaults are copied from `planner/config/v5_planner.param.yaml`:
   body geometry and 0.10 m collision padding. Scaling remains L2/8.
 - Lane driving and its start recovery are bypassed by default. Direct search
   starts at the measured truck pose, trailer articulation, steering and gear.
-- Steering is limited to 25 degrees, planning articulation to 68.75 degrees,
-  and reference forward/reverse speed to 0.3 m/s.
+- Steering is limited to 21 degrees and reference forward/reverse speed to 0.3 m/s.
+  V5 normally plans within 68.75 degrees of articulation. If the measured
+  start is bent farther, search and replay use the starting magnitude for
+  that plan, capped at 80 degrees by `maximum_articulation_deg`.
 - Normal goals preserve trailer heading and accept either arrival gear;
   bay-specific gear tags remain authoritative. Parallel targets retain the
   existing either-facing policy without enabling the yard's coupled search.

@@ -268,16 +268,16 @@ private:
   {
     robot_.truck_wheelbase = declare_parameter<double>("l1", 0.65);
     robot_.hitch_behind_rear_axle = declare_parameter<double>("l1c", 0.28);
-    robot_.trailer_wheelbase = declare_parameter<double>("l2", 2.75);
+    robot_.trailer_wheelbase = declare_parameter<double>("l2", robot_.trailer_wheelbase);
     robot_.truck_width = declare_parameter<double>("truck_width", 0.74);
     robot_.truck_front_overhang = declare_parameter<double>("truck_front_overhang", 0.30);
     robot_.truck_rear_overhang = declare_parameter<double>("truck_rear_overhang", 0.15);
     robot_.trailer_width = declare_parameter<double>("trailer_width", 0.62);
     robot_.trailer_front_overhang = declare_parameter<double>("trailer_front_overhang", 0.395);
-    robot_.trailer_rear_overhang = declare_parameter<double>("trailer_rear_overhang", 0.51);
+    robot_.trailer_rear_overhang = declare_parameter<double>("trailer_rear_overhang", robot_.trailer_rear_overhang);
     robot_.collision_margin = declare_parameter<double>("collision_margin", 0.10);
     settings_.maximum_steering_rad = v5::radians(declare_parameter<double>("maximum_steering_deg", 21.0));
-    settings_.maximum_articulation_rad = v5::radians(declare_parameter<double>("maximum_articulation_deg", 68.75));
+    settings_.maximum_articulation_rad = v5::radians(declare_parameter<double>("maximum_articulation_deg", 80.0));
     settings_.maximum_forward_speed_mps = declare_parameter<double>("maximum_forward_speed_mps", 0.3);
     settings_.maximum_reverse_speed_mps = declare_parameter<double>("maximum_reverse_speed_mps", 0.3);
     settings_.maximum_acceleration_mps2 = declare_parameter<double>("maximum_acceleration_mps2", 0.25);

@@ -23,16 +23,27 @@ def test_deployed_controller_timer_and_prediction_model_use_same_period(selectio
         assert node.max_steer_rad == pytest.approx(math.radians(21))
         assert node.follower.backend.config.max_steering == pytest.approx(math.radians(21))
         assert node.follower.backend.trailer_length == pytest.approx(2.82)
+        assert node.follower.backend.max_articulation_rad == pytest.approx(math.radians(80))
+        from agilex_msgs.msg import TrailerState
+        node._on_trailer_state(TrailerState(hitch_angle=math.radians(74.5)))
+        assert node.extra_missing_input(node._now_s()) is None
+        node._on_trailer_state(TrailerState(hitch_angle=math.radians(81)))
+        assert "articulation" in node.extra_missing_input(node._now_s())
         if selection != "thesis_lqr":
             assert node.follower.backend.mpc_config.Ts == expected
             assert node.follower.backend.mpc_config.umax == pytest.approx(math.radians(21))
             assert node.follower.backend.mpc_config.geom.L2 == pytest.approx(2.82)
+        if selection == "thesis_baseline_mpc":
+            backend = node.follower.backend
+            assert backend.provenance()["baseline_use_planned_references"] is True
+            assert backend.mpc_config.gamma_reference_source == "rolling_plan"
         if selection == "thesis_new_mpc":
             controller = node.follower.backend.controller
             assert controller.fast_assembly
             assert controller.qp_formulation == "condensed"
             assert controller.solver.backend == "quadprog"
             assert controller.terminal_cost == "dare_steering_increment"
+            assert controller.longitudinal_weight == 400.
             assert controller.config.V1_min_abs_mps == .1
             assert controller.config.R_v1[0, 0] == 120.
             assert controller.config.P_v1[0, 0] == 12800.
@@ -42,6 +53,7 @@ def test_deployed_controller_timer_and_prediction_model_use_same_period(selectio
             provenance = node.follower.backend.provenance()
             assert provenance["solver_backend"] == "quadprog"
             assert provenance["effective_constructor"]["terminal_cost"] == controller.terminal_cost
+            assert provenance["effective_constructor"]["longitudinal_weight"] == 400.
             assert provenance["effective_controller_config"]["R_v1"][0, 0] == 120.
             assert provenance["effective_controller_config"]["P_v1"][0, 0] == 12800.
         assert any(timer.timer_period_ns == round(expected*1e9) for timer in node.timers)

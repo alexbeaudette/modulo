@@ -3,6 +3,7 @@
 #include <v5/planner.hpp>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +17,7 @@ struct ParkingSpace {
   bool occupied{false};
   std::string parking_type;
   int arrival_direction{0};
+  std::optional<double> entry_yaw_rad{};  // from the aisle toward the back of the bay
 };
 struct YardMap {
   std::vector<Polygon> drivable;
@@ -30,14 +32,14 @@ v5::Grid rasterize(const YardMap&, double resolution, double padding = 1.0,
                    const std::vector<std::string>& occupied_space_ids = {});
 
 struct RobotGeometry {
-  double truck_wheelbase{.65}, hitch_behind_rear_axle{.28}, trailer_wheelbase{2.75};
+  double truck_wheelbase{.65}, hitch_behind_rear_axle{.28}, trailer_wheelbase{2.82};
   double truck_width{.74}, truck_front_overhang{.30}, truck_rear_overhang{.15};
-  double trailer_width{.62}, trailer_front_overhang{.395}, trailer_rear_overhang{.51};
+  double trailer_width{.62}, trailer_front_overhang{.395}, trailer_rear_overhang{.46};
   double collision_margin{.10};
   v5::Geometry planner_geometry(double scale = 1.0) const;
 };
 struct Settings {
-  double maximum_steering_rad{v5::radians(21)}, maximum_articulation_rad{v5::radians(68.75)};
+  double maximum_steering_rad{v5::radians(21)}, maximum_articulation_rad{v5::radians(80)};
   double maximum_forward_speed_mps{.3}, maximum_reverse_speed_mps{.3};
   double maximum_acceleration_mps2{.25}, maximum_deceleration_mps2{.25};
   // <=0 disables the lateral acceleration limit (same public parameter convention).

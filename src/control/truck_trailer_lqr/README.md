@@ -77,8 +77,8 @@ stop. No optimized predicted path is published; the shared adapter clears the
 previous controller's visualization.
 
 Defaults are 20 Hz, speed +/-0.5 m/s, steering +/-21 degrees and steering rate
-1.18 rad/s, matching the stack's control envelope. The additional explicit
-development acceleration bound is 0.5 m/s2. All resolved settings are visible
+1.18 rad/s, matching the stack's control envelope. Normal speed commands
+ramp at 0.20 m/s² and taper before a planned stop. Settings are visible
 in `config/truck_trailer_lqr.param.yaml`.
 
 ## Build and test on the ROS machine

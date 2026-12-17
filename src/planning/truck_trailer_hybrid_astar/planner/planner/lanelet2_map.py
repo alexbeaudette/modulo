@@ -20,10 +20,14 @@ lots.
 Optional tags on a ``parking_space`` way (ignored by AgileX itself):
 
 * ``occupied=yes``: a parked trailer fills the bay; it becomes a hard obstacle.
+* ``parking_type=test``: a taped box on open floor. Empty boxes can be crossed
+  when manoeuvring to another destination. Occupancy still applies.
 * ``parking_type=parallel``: V5's parallel-bay policy (either facing, either
   arrival gear) is used when this bay is the target.
 * ``arrival_direction=forward|reverse``: fixes the final gear for this bay
   (overrides the planner's ``arrival_direction``, by default either gear).
+* ``entry_yaw_rad``: direction of travel into a bay from the aisle. The
+  requested parked heading determines whether the rig drives or backs in.
 
 Node coordinates come from the ``local_x``/``local_y`` tags, which AgileX's
 Local projector uses and Vector Map Builder writes for MGRS maps as well.
@@ -55,6 +59,12 @@ class MapParkingSpace:
     occupied: bool = False
     parking_type: str = ""
     arrival_direction: int | None = None
+    entry_yaw_rad: float | None = None
+
+    def arrival_for_heading(self, yaw, default):
+        if self.entry_yaw_rad is not None:
+            return 1 if math.cos(yaw - self.entry_yaw_rad) > 0 else -1
+        return self.arrival_direction if self.arrival_direction is not None else default
 
     def contains(self, x: float, y: float) -> bool:
         return point_in_polygon(x, y, self.polygon)
@@ -183,11 +193,16 @@ def _parking_space(way_id: str, points, tags) -> MapParkingSpace:
     arrival = tags.get("arrival_direction", "").strip().lower()
     if arrival not in {"", "forward", "reverse"}:
         raise ValueError(f"parking_space {way_id}: arrival_direction must be forward or reverse")
+    kind = tags.get("parking_type", "").strip().lower()
+    entry = float(tags["entry_yaw_rad"]) if tags.get("entry_yaw_rad") else None
+    if entry is not None and (arrival or kind == "parallel" or not math.isfinite(entry)):
+        raise ValueError(f"parking_space {way_id}: invalid or conflicting entry direction")
     return MapParkingSpace(
         space_id=str(way_id),
         polygon=polygon,
         occupied=tags.get("occupied", "no").strip().lower() in {"yes", "true", "1"},
-        parking_type=tags.get("parking_type", "").strip().lower(),
+        parking_type=kind,
+        entry_yaw_rad=entry,
         arrival_direction={"": None, "forward": 1, "reverse": -1}[arrival],
     )
 

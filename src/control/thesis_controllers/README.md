@@ -5,11 +5,11 @@ thesis controllers under `thesis_controllers/core/`. It follows the existing
 truck-trailer MPC structure, with controller mathematics in a local `core`
 subpackage and stack integration in `node.py`.
 
-| Selection/executable | Local implementation | Study configuration |
+| Selection/executable | Local implementation | Robot configuration |
 |---|---|---|
 | `thesis_lqr` | `core.lqr.ArticulatedLQRController` | Two-input moving-frame ZOH/DARE LQR, planned articulation and physical steering, tracking-dependent reference governor |
-| `thesis_baseline_mpc` | `core.mpc.ErrorStateV1MpcController` | Original weights, controller-generated articulation reference, adaptive speed |
-| `thesis_new_mpc` | `core.mpc.ExperimentalKinematicMpc` | Stagewise RK4 MPC with bounded nonlinear feasibility correction, planned articulation, lateral multiplier 2, adaptive speed disabled |
+| `thesis_baseline_mpc` | `core.mpc.ErrorStateV1MpcController` | Original weights, planned articulation and steering, adaptive speed |
+| `thesis_new_mpc` | `core.mpc.ExperimentalKinematicMpc` | Stagewise RK4 MPC with bounded nonlinear feasibility correction, planned articulation, lateral multiplier 2, longitudinal weight 400, adaptive speed disabled |
 
 The local cores use NumPy, SciPy and OSQP; the robot stagewise profile also
 uses quadprog. They can be imported and
@@ -63,7 +63,39 @@ Robot operation uses the existing Start/Engage/Disengage/Stop workflow.
   for the selected period and geometry with `Q=diag(1,1.4,0.18,2.2)`,
   `R=diag(1,4)` and a 0.1 m/s moving-gain floor.
 * The robot speed cap is 0.5 m/s, steering limit 21 degrees, steering rate
-  20 degrees/s, acceleration limit 0.5 m/s2 and articulation guard 68.75 degrees.
+  20 degrees/s and articulation guard 80 degrees. Crossing V5's normal
+  planning bound of 68.75 degrees during tracking no longer triggers a stop.
+* The deployed profiles use 0.20 m/s² for normal starts and braking in either
+  gear. A full ramp from rest to 0.30 m/s takes at least 1.5 s. The follower
+  slows before each stop using measured path progress and allows for the
+  speed actuator's estimated 0.1 s response time. The last few centimetres
+  use a low approach speed until the position check commands zero.
+  Safety holds and stale inputs still command zero immediately.
+
+### Measured overspeed
+
+The GUI speed limit caps commands in both directions. For all three controllers,
+as soon as measured speed exceeds the limit during tracking, the follower
+reduces the speed target by the measured excess
+and prevents an increase above the previous command. It retains the current
+segment and reference progress. The usual acceleration and pedestrian limits
+still apply. The numerical controllers receive the original measured speed.
+
+LQR, baseline MPC and stagewise MPC all allow 0.02 m/s of measured overshoot
+before starting the 0.20 s stop timer. Returning within that tolerance
+resets the timer. If the timer expires, the follower commands zero.
+
+All three controllers command zero immediately for an excursion beyond the
+smaller of 0.04 m/s or 15% above the selected limit, above 0.50 m/s, or for
+an overshoot when the previous command was zero or unavailable. At a 0.30 m/s
+setting, all three correct above 0.30 m/s, continue tracking through 0.32 m/s,
+time excursions above 0.32 m/s and stop immediately above 0.34 m/s.
+
+During `overspeed_stop` the follower holds zero until the measured speed is at
+or below the stopped threshold (0.03 m/s by default). It then checks steering
+alignment and resumes from the measured position along the active segment.
+Recordings include the tolerance and thresholds in the executor configuration and the
+elapsed time and corrective speed target in the controller diagnostics.
 
 December 2 recordings (`straight_line_2_swmpc`, `straight_line_lqr`) showed
 stagewise median pipeline time of 71 ms versus 3.6 ms for LQR, with all 1,738
@@ -105,9 +137,12 @@ The current stagewise objective uses `Q_forward=diag(400,50,90)` and
 `Q_reverse=diag(200,50,150)` for trailer lateral, trailer heading and articulation
 errors. `R_v1=diag(120,80)` penalizes steering/speed reference errors;
 `P_v1=diag(12800,50)` penalizes steering/speed command increments. All off-diagonal
-entries are zero. The explicit longitudinal-position weight is zero. The
-steering Riccati terminal matrix is calculated from these costs and the local
-reference dynamics; it is not a separately fixed weight. Stagewise uses hard
+entries are zero. The December 15 robot profile sets
+`stagewise_longitudinal_weight: 400.0` in both gears. This adds a penalty on
+the squared trailer position error along the reference tangent at each
+predicted stage, including the final stage. The preview still begins at
+measured progress. The steering Riccati terminal matrix remains unchanged.
+Set the weight to `0.0` to restore the earlier objective. Stagewise uses hard
 articulation constraints and no slack-cost terms. Other controller profiles
 retain their own costs.
 
@@ -186,10 +221,30 @@ The conversion uses `2*sin(dyaw/2)/signed_chord` for circular-arc curvature.
 Using `dyaw/signed_chord` made valid 25-degree sampled turns appear slightly
 over the steering limit and caused recorded replans to be rejected.
 
-MPC previews follow planned poses and articulation from monotone measured
-progress within the active gear. The new MPC linearizes RK4 stage maps at
-planned states and uses the measured initial state. The baseline generates
-its articulation reference internally. LQR uses its governor and independent
+Stagewise MPC starts its preview at measured progress within the active gear,
+linearizes RK4 stage maps at planned states and uses the measured initial state.
+The December 15 baseline profile sets `baseline_use_planned_references: true`.
+It interpolates planned articulation at the baseline's projected horizon
+stations and uses the planned tire angle at current progress as the target
+of its existing steering rate ramp. The target updates every solve. Set this
+option to `false` to restore the original internally generated references.
+The standalone defaults and frozen simulation profiles are unchanged.
+
+After restarting the controller, check `/control/thesis/configuration` for
+`baseline_use_planned_references` or `effective_constructor.longitudinal_weight`.
+Baseline diagnostics report `shared_core.steering_reference_source` and
+`shared_core.ref.gamma_reference_source_used` as `rolling_plan` in planned mode.
+
+In offline simulations from the recorded starts of `L_B_f_MPC_1` and
+`L_B_f_SWMPC_1`, both updated profiles completed their respective forward
+paths with the nominal Hunter model. With simulated yaw response increased
+by a factor of 1.72, both triggered the 5 cm endpoint hold (18.4 cm and
+5.17 cm final distances respectively). This perturbation approximates the
+first bend only. The measured heading change relative to the prediction
+from speed and steering varied across bends. Steering calibration remains
+unchanged pending independent measurements.
+
+LQR uses its governor and independent
 station clock to retain longitudinal feedback. Reference advancement is
 bounded by twice observed trailer displacement. Motion speed follows measured
 progress even when the virtual pose clock has reached the endpoint.

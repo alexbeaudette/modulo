@@ -87,6 +87,8 @@ class ErrorStateV1MpcController:
         path_reference: PathReference,
         search_start_idx: int = 0,
         measured_V1: float | None = None,
+        *,
+        planned_steering_rad: float | None = None,
     ) -> ControllerOutput:
         return _run_error_state_v1_step(
             self.config,
@@ -99,6 +101,7 @@ class ErrorStateV1MpcController:
             slack_settings=None,
             supervisor_decision=None,
             measured_V1=measured_V1,
+            planned_steering_rad=planned_steering_rad,
         )
 
 
@@ -165,6 +168,20 @@ class SupervisedErrorStateSlackV1MpcController:
         )
 
 
+def _steering_reference(ref, planned_steering_rad, config):
+    """Use the current planned tire angle as the target of the existing rate ramp."""
+    if planned_steering_rad is None:
+        return ref
+    angle = float(planned_steering_rad)
+    if not np.isfinite(angle) or not config.umin - 1e-6 <= angle <= config.umax + 1e-6:
+        raise ValueError("Invalid planned baseline steering angle")
+    # Direct steering has no curvature inversion. Express tan(angle) over unity.
+    return replace(
+        ref, delta_ref=clamp(angle, config.umin, config.umax), delta_ref_raw=angle,
+        delta_ref_tan_raw=float(np.tan(angle)), delta_ref_denominator=1.0, delta_ref_valid=True,
+    )
+
+
 def _run_error_state_v1_step(
     config: FourStateMpcConfig,
     solver: QpSolver,
@@ -176,6 +193,7 @@ def _run_error_state_v1_step(
     slack_settings: ErrorStateSlackSettings | None,
     supervisor_decision,
     measured_V1: float | None = None,
+    planned_steering_rad: float | None = None,
 ) -> ControllerOutput:
     X = _normalize_state(state)
     V1_reference = float(V1_reference)
@@ -190,6 +208,7 @@ def _run_error_state_v1_step(
     measurement = measurement_from_state(X, V1_linearization, config.geom)
     model = build_affine_v1_input_model(X, u_prev[0], V1_linearization, config)
     ref = generate_reference(X, model.Ad, model.Bd, model.Wd, u_prev, V1_effective, active_label, path_reference, config)
+    ref = _steering_reference(ref, planned_steering_rad, config)
     v1_ref = build_v1_reference_plan(X, u_prev, V1_reference, V1_effective, adaptive, ref, path_reference, config)
     gamma_source_isolation = verify_gamma_source_isolation(
         X,
@@ -203,6 +222,7 @@ def _run_error_state_v1_step(
         config,
         ref,
         v1_ref,
+        planned_steering_rad=planned_steering_rad,
     )
     motion_sign = float(np.sign(V1_effective) or np.sign(V1_reference) or 1.0)
     Q, weight_mode = config.weights_for_mode(motion_sign)
@@ -300,6 +320,7 @@ def _run_error_state_v1_step(
         "station_preview_speed_mps": v1_ref.station_preview_speed_mps,
         "delta_ref": float(v1_ref.delta_ref[0]),
         "delta_ref_target": ref.delta_ref,
+        "steering_reference_source": "rolling_plan" if planned_steering_rad is not None else "controller_generated",
         "delta_ref_raw": ref.delta_ref_raw,
         "delta_ref_tan_raw": ref.delta_ref_tan_raw,
         "delta_ref_denominator": ref.delta_ref_denominator,
@@ -353,6 +374,7 @@ def verify_gamma_source_isolation(
     config: FourStateMpcConfig,
     selected_ref: ReferenceHorizon,
     selected_v1_ref: V1ReferencePlan,
+    planned_steering_rad: float | None = None,
 ) -> dict:
     """Assert before solving that changing source changes gamma references only."""
     alternate_source = (
@@ -370,6 +392,7 @@ def verify_gamma_source_isolation(
         path,
         alternate_config,
     )
+    alternate_ref = _steering_reference(alternate_ref, planned_steering_rad, alternate_config)
     alternate_v1_ref = build_v1_reference_plan(
         X,
         u_prev,

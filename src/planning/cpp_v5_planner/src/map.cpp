@@ -162,8 +162,13 @@ ParkingSpace parking_space(const std::string& id,const Polygon& points,const std
   const auto arrival=lower_trim(get(values,"arrival_direction"));
   if(!arrival.empty()&&arrival!="forward"&&arrival!="reverse")throw std::invalid_argument("parking_space "+id+": arrival_direction must be forward or reverse");
   const auto occupied=lower_trim(get(values,"occupied","no"));
+  const auto entry=get(values,"entry_yaw_rad");
+  const auto kind=lower_trim(get(values,"parking_type"));
+  if(!entry.empty()&&(!arrival.empty()||kind=="parallel"))
+    throw std::invalid_argument("parking_space "+id+": conflicting entry and arrival settings");
   return {id,convex_hull(polygon),occupied=="yes"||occupied=="true"||occupied=="1",
-          lower_trim(get(values,"parking_type")),arrival=="forward"?1:arrival=="reverse"?-1:0};
+          kind,arrival=="forward"?1:arrival=="reverse"?-1:0,
+          entry.empty()?std::nullopt:std::optional<double>{number(entry)}};
 }
 } // namespace
 

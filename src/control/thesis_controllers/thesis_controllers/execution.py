@@ -7,6 +7,7 @@ builds explicit time previews without mixing gears.
 """
 
 import numpy as np
+from agilex_safety.speed_profile import approach_speed
 from truck_lqr.core import wrap
 from truck_lqr.reference import split_path
 
@@ -29,7 +30,7 @@ def path_reference(segment):
     )
 
 
-def moving_speed(segment, station, backend):
+def moving_speed(segment, station, backend, stop_distance=0.0):
     """Same departure/interior preview and braking cap as the saved-path suite."""
     row = segment.sample(station)
     ahead = segment.sample(min(station + 0.35, 0.5 * (station + segment.station[-1])))
@@ -37,21 +38,21 @@ def moving_speed(segment, station, backend):
     magnitude = min(
         backend.config.max_speed,
         max(abs(row[6]), abs(ahead[6])),
-        np.sqrt(2 * backend.config.max_acceleration * remaining),
+        approach_speed(remaining, stop_distance, backend.config.max_acceleration, backend.config.dt),
     )
     if remaining < 0.02:
         magnitude = 0.0
     return segment.direction * magnitude
 
 
-def stage_reference(segment, station, backend, previous, speed_limit_mps=None):
+def stage_reference(segment, station, backend, previous, speed_limit_mps=None, stop_distance=0.0):
     config = backend.mpc_config
     states, controls, cursor = [], [], float(station)
     old_speed = float(previous[1])
     for k in range(config.N + 1):
         row = segment.sample(cursor)
         states.append([row[3], row[4], row[5], wrap(row[2] - row[5])])
-        speed = moving_speed(segment, cursor, backend)
+        speed = moving_speed(segment, cursor, backend, stop_distance)
         if speed_limit_mps is not None:
             speed = float(np.clip(speed, -speed_limit_mps, speed_limit_mps))
         increment = config.V1_rate_max_mps2 * config.Ts
@@ -77,6 +78,12 @@ def stage_reference(segment, station, backend, previous, speed_limit_mps=None):
 class ThesisFollower:
     """Common robot supervisor around three unchanged shared formulations."""
 
+    # The tolerance delays the sustained overspeed timer only. Corrective
+    # braking starts at the selected limit in either gear.
+    robot_speed_limit_mps = 0.50
+    overspeed_tolerance_mps = 0.02
+    overspeed_timeout_s = 0.20
+
     def __init__(
         self,
         backend,
@@ -96,6 +103,13 @@ class ThesisFollower:
         # An unreachable actuator target must not be retried by every planner
         # replan (or cleared by a feedback/solver reset). Restart to clear it.
         self._presteer_fault = None
+        self.overspeed_stop_mps = min(
+            self.robot_speed_limit_mps,
+            self.config.max_speed + min(0.04, 0.15 * self.config.max_speed),
+        )
+        # A new reference or a transport reset cannot release a moving vehicle.
+        self._overspeed_hold = False
+        self._overspeed_since = None
         self.path, self.segments, self.index, self.finished = None, [], 0, False
         self.prediction = None
         self.reset()
@@ -126,6 +140,46 @@ class ThesisFollower:
         )
         self.reset()
 
+    def _speed_ceiling(self, measured):
+        """Return a command magnitude, with zero requesting a measured stop."""
+        speed = abs(measured)
+        cap = self.config.max_speed
+        if self._overspeed_hold and speed <= self.stopped_speed:
+            self._overspeed_hold = False
+            self._overspeed_since = None
+            # Reacquire progress after coasting, retaining the local projection
+            # window and active gear. Start from the published zero command.
+            self.reference_station = None
+            self._presteer = True
+            self._presteer_started_s = None
+        if not self._overspeed_hold and speed <= min(cap, self.robot_speed_limit_mps) + 1e-6:
+            self._overspeed_since = None
+            return cap
+
+        if not self._overspeed_hold and speed <= cap + self.overspeed_tolerance_mps + 1e-6:
+            self._overspeed_since = None
+        elif self._overspeed_since is None:
+            self._overspeed_since = self._time
+        elapsed = 0.0 if self._overspeed_since is None else self._time - self._overspeed_since
+        if (
+            speed > self.overspeed_stop_mps + 1e-6
+            or elapsed < 0
+            or elapsed >= self.overspeed_timeout_s - 1e-6
+            or self.previous is None
+            or self.previous[1] == 0
+        ):
+            self._overspeed_hold = True
+        # Back off by the measured excess. Never increase the command while
+        # above the limit, and never substitute clipped feedback for odometry.
+        ceiling = 0.0 if self._overspeed_hold else min(
+            abs(self.previous[1]), cap - (speed - cap)
+        )
+        self.last_debug.update(
+            overspeed_elapsed_s=elapsed, overspeed_ceiling_mps=ceiling,
+            overspeed_stop_mps=self.overspeed_stop_mps,
+        )
+        return ceiling
+
     def step(self, state, measured_steering, *, now_s=None, speed_limit_mps=None, stop_requested=False):
         if self._presteer_fault is not None:
             self.status = "presteer_timeout"
@@ -143,23 +197,23 @@ class ThesisFollower:
             raise ValueError("Invalid measured state or steering")
         if abs(wrap(state[2] - state[3])) > self.backend.max_articulation_rad:
             raise ValueError("Measured articulation exceeds physical limit")
-        if (
-            abs(measured_steering) > c.max_steering + 1e-6
-            or abs(state[4]) > c.max_speed + 1e-6
-        ):
-            raise ValueError("Measured steering or speed exceeds robot limits")
+        if abs(measured_steering) > c.max_steering + 1e-6:
+            raise ValueError("Measured steering exceeds robot limit")
         previous_time = self._time
         self._time = self._time + c.dt if now_s is None else float(now_s)
         if speed_limit_mps is not None and (not np.isfinite(speed_limit_mps) or speed_limit_mps < 0):
             raise ValueError('invalid pedestrian speed limit')
-        if stop_requested or speed_limit_mps == 0:
-            if self._stopped_since is not None:
+        ceiling = self._speed_ceiling(state[4])
+        if ceiling == 0 or stop_requested or speed_limit_mps == 0:
+            if ceiling == 0:
+                self._stopped_since = None
+            elif self._stopped_since is not None:
                 self._stopped_since += self._time-previous_time
             if self._presteer_started_s is not None:
                 self._presteer_started_s += self._time-previous_time
             self.prediction = None
             self.backend.reset()
-            self.status = 'pedestrian_hold'
+            self.status = 'overspeed_stop' if ceiling == 0 else 'pedestrian_hold'
             self.previous = np.array([measured_steering, 0.0], dtype=float)
             return 0.0, float(measured_steering)
         if self.previous is None:
@@ -184,7 +238,17 @@ class ThesisFollower:
         self.previous_point = point.copy()
         remaining = segment.station[-1] - self.station
         end_error = float(np.linalg.norm(point - segment.positions[-1]))
-        if remaining <= self.stop_distance:
+        # A slow approach coasts only a few mm. With a small lateral offset,
+        # stopping at 5 cm along the path can leave the axle outside the 5 cm
+        # position tolerance. Allow up to 2 cm more travel at approach speed
+        # only while moving toward a reachable endpoint. Never restart a stop.
+        closing = (
+            max(0.02, self.stop_distance - 0.02) < remaining <= self.stop_distance
+            and self.stop_distance < end_error <= np.hypot(remaining, self.stop_distance)
+            and self.stopped_speed < state[4] * segment.direction <= 0.06
+            and self.status == "tracking"
+        )
+        if remaining <= self.stop_distance and not closing:
             stop_delta = float(self.previous[0])
             self.status = "stopping_at_endpoint"
             self.previous[1] = 0.0
@@ -210,7 +274,7 @@ class ThesisFollower:
             self.previous[1] = 0.0
             return 0.0, float(self.previous[0])
         if self.reference_station is None:
-            self.reference_station = 0.0
+            self.reference_station = self.station
         ref_station = (
             self.reference_station
             if self.backend.name == "thesis_lqr"
@@ -221,7 +285,9 @@ class ThesisFollower:
         # progress. Keep the common measured-progress motion target until the
         # measured stop gate above latches; endpoint reference speed must not
         # strand the real vehicle short of that gate.
-        row[6] = moving_speed(segment, self.station, self.backend)
+        row[6] = segment.direction * min(
+            ceiling, abs(moving_speed(segment, self.station, self.backend, self.stop_distance))
+        )
         if speed_limit_mps is not None:
             row[6] = float(np.clip(row[6], -speed_limit_mps, speed_limit_mps))
         if abs(row[6]) < 1e-12:
@@ -247,8 +313,9 @@ class ThesisFollower:
                 segment, self.station, self.backend, self.previous,
                 min(solver_speed_limit, speed_limit_mps)
                 if speed_limit_mps is not None else solver_speed_limit,
+                stop_distance=self.stop_distance,
             )
-        self.last_debug = {
+        self.last_debug.update({
             "station_m": self.station,
             "reference_station_m": self.reference_station,
             "segment": self.index,
@@ -259,7 +326,7 @@ class ThesisFollower:
             "reference_row": row.copy(),
             "speed_limit_mps": speed_limit_mps,
             **kwargs,
-        }
+        })
         result = self.backend.evaluate(
             state, row, self.previous, speed_limit=solver_speed_limit,
             pedestrian_speed_limit=speed_limit_mps, **kwargs
@@ -315,7 +382,7 @@ class ThesisFollower:
                 self.previous[1] + c.max_acceleration * c.dt,
             )
         )
-        speed = segment.direction * max(0.0, speed * segment.direction)
+        speed = segment.direction * min(c.max_speed, max(0.0, speed * segment.direction))
         if speed_limit_mps is not None:
             speed = float(np.clip(speed, -speed_limit_mps, speed_limit_mps))
         self.previous = np.array([delta, speed])

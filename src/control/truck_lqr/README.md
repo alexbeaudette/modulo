@@ -57,12 +57,10 @@ rejects reversals without a stop. A virtual reference advances independently
 of nearest-point projection, so the longitudinal error actually affects the
 speed input. An explicit governor lowers the nominal speed target by
 `1/(1+1.4*ey^2+0.18*epsi^2)` when tracking is difficult. This is separate from
-the LQR law. Physical deceleration is bounded from measured velocity, so the
-command may temporarily exceed a newly reduced governor target. Commands
-are bounded to 0.5 m/s, 21 degrees, 0.5 m/s² per measured-velocity step and
-1.18 rad/s per measured-steering step at 20 Hz. Emergency/endpoint stopping
-commands zero velocity immediately; the chassis speed loop supplies the
-physical deceleration.
+the LQR law. The deployed follower ramps speed from the previous command at
+0.20 m/s² and tapers the target before each planned stop. Commands are bounded
+to 0.5 m/s, 21 degrees and 1.18 rad/s from measured steering at 20 Hz.
+Emergency stops and the endpoint hold command zero immediately.
 
 At leg starts it holds zero speed until feedback confirms standstill and
 presteering; steering changes remain bounded from measured steering. At a

@@ -8,6 +8,7 @@ import csv
 import math
 import os
 from pathlib import Path
+import time
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -16,6 +17,7 @@ import yaml
 from . import theme
 from .human_presence import Presence
 from .model import VehicleModel
+from .parking_spots import ParkingBay, load_spots
 from .qt import QtCore, QtGui, QtWidgets, Signal, event_position
 
 LAYERS = ("Map", "LiDAR", "Vehicle", "Goal", "Paths", "Prediction", "Debug", "People")
@@ -51,7 +53,7 @@ def load_recording_start(directory):
 
 
 
-def lanelet_ways(path):
+def lanelet_ways(path, bays=None):
     """[(Nx2 points, kind)] of a lanelet2 .osm with local_x/local_y nodes; kind: area, obstacle or line."""
     root = ET.parse(path).getroot()
     nodes = {}
@@ -63,8 +65,14 @@ def lanelet_ways(path):
     for way in root.findall("way"):
         tags = {tag.get("k"): tag.get("v") for tag in way.findall("tag")}
         points = [nodes[nd.get("ref")] for nd in way.findall("nd") if nd.get("ref") in nodes]
+        if (bays is not None and tags.get("type") == "parking_space" and tags.get("name")
+                and "entry_yaw_rad" in tags and len(points) == 5 and points[0] == points[-1]):
+            bays[tags["name"]] = ParkingBay(tuple(points[:-1]), float(tags["entry_yaw_rad"]))
+            continue
         if len(points) >= 2:
             kind = "obstacle" if tags.get("type") == "obstacle" else "area" if tags.get("area") == "yes" else "line"
+            if kind == "area" and tags.get("test_area") == "yes":
+                kind = "test_area"
             ways.append((np.array(points), kind))
     return ways
 
@@ -175,6 +183,11 @@ class MapView(QtWidgets.QWidget):
         self._map_version = -1
         self._map_image = self._map_rect = None
         self._lanelet_name = None
+        self.spots = {}
+        self.bays = {}
+        self._spots_path = None
+        self._spots_version = None
+        self._spots_check = 0.0
         self._display_mask = None
         self._recording_start = None
         self._ways = []
@@ -263,6 +276,18 @@ class MapView(QtWidgets.QWidget):
         self.scale = 0.92 * min(self.width() / max(x1 - x0, 1.0), self.height() / max(y1 - y0, 1.0))
         self.update()
 
+    def refresh_spots(self):
+        """Pick up a completed capture without restarting the robot session."""
+        self._spots_check = time.monotonic() + 0.5
+        try:
+            version = self._spots_path.stat().st_mtime_ns
+            if version != self._spots_version:
+                self.spots = load_spots(self._spots_path, self._lanelet_name)["spots"]
+                self._spots_version = version
+        except (OSError, ValueError):
+            self.spots = {}
+            self._spots_version = None
+
     def refresh(self, map_name=None):
         """Pick up new map data and models, move with the vehicle, and repaint."""
         bridge = self.bridge
@@ -270,16 +295,23 @@ class MapView(QtWidgets.QWidget):
             self._lanelet_name = map_name
             self._framed = False  # fit the newly chosen map
             self._ways = []
+            self.bays = {}
             maps = Path(os.environ.get("AGILEX_MAPS") or Path(os.environ.get("AGILEX_STACK_ROOT", ".")) / "maps")
             path = (Path(map_name) if Path(map_name).is_absolute() else maps / map_name) / "lanelet2_map.osm"
+            self._spots_path = path.parent / "parking_spots.json"
+            self._spots_version = None
+            self._spots_check = 0.0
             self._display_mask = load_display_mask(path.parent / "display_mask.npz")
             self._recording_start = load_recording_start(path.parent)
             self._map_version = -1  # re-crop even when only the selected map changed
             if path.is_file():
                 try:
-                    self._ways = lanelet_ways(path)
+                    self._ways = lanelet_ways(path, self.bays)
                 except (ET.ParseError, KeyError, ValueError):
                     self._ways = []
+                    self.bays = {}
+        if self._spots_path and time.monotonic() >= self._spots_check:
+            self.refresh_spots()
         if bridge.map_version != self._map_version and bridge.map_cloud is not None:
             self._map_version = bridge.map_version
             points = display_points(bridge.map_cloud[1], self._display_mask)
@@ -425,6 +457,10 @@ class MapView(QtWidgets.QWidget):
                 painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
                 painter.drawImage(QtCore.QRectF(x, y, w, h), self._map_image)
             self._lanelets(painter, areas=False)
+            if self.trailer:
+                for name, spot in self.spots.items():
+                    if spot is not None:
+                        self._parking_spot(painter, name, spot)
         if self.layers["Paths"] and overlays:
             self._path(painter, "trailer", theme.TRAILER, 3.0)
             self._path(painter, "planned", theme.REFERENCE, 3.0)
@@ -441,8 +477,27 @@ class MapView(QtWidgets.QWidget):
         if self.layers["Prediction"] and overlays:
             self._path(painter, "prediction", theme.PREDICTION, 4.0)
 
-        if self.layers["Map"]:
+        if self.layers["Map"] and not (self.trailer and self.bays):
             self._start_marker(painter)
+
+    def _parking_spot(self, painter, name, spot):
+        bay = self.bays.get(name)
+        painter.save()
+        painter.setPen(pen(theme.BAD, 2))
+        painter.setBrush(theme.color(theme.BAD, 22))
+        if bay:
+            painter.drawPolygon(polygon(bay.corners))
+            label = painter.transform().map(QtCore.QPointF(*bay.center))
+        else:
+            painter.translate(spot["x"], spot["y"])
+            painter.rotate(math.degrees(spot["yaw"]))
+            painter.drawRect(QtCore.QRectF(-spot["rear"], -spot["width"] / 2,
+                                          spot["rear"] + spot["front"], spot["width"]))
+            label = painter.transform().map(QtCore.QPointF((spot["front"] - spot["rear"]) / 2, 0))
+        painter.resetTransform()
+        rect = QtCore.QRectF(label.x()-38, label.y()-11, 76, 22)
+        painter.drawText(rect, QtCore.Qt.AlignCenter, name)
+        painter.restore()
 
     def _start_marker(self, painter):
         if self._recording_start is None:
@@ -477,7 +532,7 @@ class MapView(QtWidgets.QWidget):
 
     def _lanelets(self, painter, areas):
         for points, kind in self._ways:
-            if areas and kind == "area":
+            if areas and kind in ("area", "test_area"):
                 painter.setPen(pen(theme.BORDER, 1.5))
                 painter.setBrush(theme.color(theme.SURFACE))
                 painter.drawPolygon(polygon(points))
@@ -485,6 +540,9 @@ class MapView(QtWidgets.QWidget):
                 painter.setPen(pen(theme.MUTED, 1.5))
                 painter.setBrush(theme.color(theme.BORDER, 80))
                 painter.drawPolygon(polygon(points))
+            elif not areas and kind == "test_area":
+                painter.setPen(pen(theme.TEXT, 2.25))
+                painter.drawPolyline(polygon(points))
             elif not areas and kind == "line":
                 painter.setPen(pen(theme.MUTED, 1.5))
                 painter.drawPolyline(polygon(points))

@@ -72,6 +72,8 @@ v5::Grid restriction_grid(const v5::Grid& physical,const YardMap& map,const v5::
   auto grid=physical;const auto body=bodies(start,geometry);
   const auto truck=corners(body[0]),trailer=corners(body[1]);
   for(const auto& space:map.parking_spaces) {
+    // Tape on open floor adds no transit restriction. Occupancy is already in physical.
+    if(space.parking_type=="test" && &space!=target)continue;
     if(target&&space.id==target->id&&!block_target)continue;
     if(overlap(space.polygon,truck)||overlap(space.polygon,trailer))continue;
     if(radius>=0&&target&&polygon_distance(space.polygon,target->polygon)<=radius)continue;
@@ -183,12 +185,21 @@ v5::Request RobotPlanner::request(const StartState& start,const GoalPose& goal,s
   const auto real_start=start_state(start);const auto nominal=goal_state(goal);(void)nominal;
   const auto* target=target_space(goal);
   int arrival=settings_.arrival_direction;if(target&&target->arrival_direction)arrival=target->arrival_direction;
+  if(target && target->entry_yaw_rad) {
+    // Align final travel with the bay entrance for either parked orientation.
+    arrival=std::cos(goal.yaw-*target->entry_yaw_rad)>0 ? 1 : -1;
+  }
   const bool parallel=target&&target->parking_type=="parallel";
   v5::Request r;r.geometry=geometry_;r.physical_grid=scaled_grid_;r.start=scale_state(real_start,1./scale_);
   r.initial_steering=std::clamp(start.steering,-settings_.maximum_steering_rad,settings_.maximum_steering_rad);
   r.start_direction=start.arrived_in_reverse?-1:1;r.case_id="agilex:"+(target?target->id:std::string("placed_goal"));
   r.goal=scale_goal(make_goal(goal,real_geometry_,settings_,arrival,parallel),1./scale_);
-  r.limits.steering=settings_.maximum_steering_rad;r.limits.articulation=settings_.maximum_articulation_rad;
+  r.limits.steering=settings_.maximum_steering_rad;
+  // Retain V5's normal planning margin. A bent start can straighten out
+  // without giving the search permission to bend farther than it started.
+  const double bend=std::abs(v5::wrap_to_pi(r.start.psi1-r.start.psi2));
+  r.limits.articulation=std::min(settings_.maximum_articulation_rad,
+                                 std::max(v5::Limits{}.articulation,bend));
   r.limits.body_sample_resolution=settings_.body_sample_resolution_m/scale_;r.limits.obstacle_threshold=50;
   r.initial_distance_since_switch=r.limits.minimum_switch_distance;
   r.timing.forward_speed=settings_.maximum_forward_speed_mps/scale_;
@@ -213,6 +224,7 @@ v5::Request RobotPlanner::request(const StartState& start,const GoalPose& goal,s
   r.parking_grid=scale_grid(restriction_grid(raster_,map_,real_start,real_geometry_,target,false,radius),1./scale_);
   r.final_manoeuvre_radius_m=radius/scale_;r.target_space=target?target->id:"";
   for(const auto& s:map_.parking_spaces) {
+    if(s.parking_type=="test" && &s!=target)continue;
     Polygon polygon=s.polygon;for(auto& p:polygon){p.first/=scale_;p.second/=scale_;}
     const bool occupied=s.occupied||std::find(settings_.occupied_space_ids.begin(),settings_.occupied_space_ids.end(),s.id)!=settings_.occupied_space_ids.end();
     r.spaces.push_back({s.id,s.parking_type=="parallel"?"parallel":"",std::move(polygon),occupied});

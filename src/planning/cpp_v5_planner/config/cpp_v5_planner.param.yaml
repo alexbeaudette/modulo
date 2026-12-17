@@ -40,8 +40,8 @@
     # December 2 CAN test saturated at +/-21.64 deg. Use a 21 deg
     # operating cap shared by planners/controllers, with measured headroom.
     maximum_steering_deg: 21.0
-    # V5's default hard articulation limit (trailer physical limit is 80 deg).
-    maximum_articulation_deg: 68.75
+    # Physical bound. V5 plans within 68.75 deg unless already bent farther.
+    maximum_articulation_deg: 80.0
     # Reference speed. Keep within the MPC V1 bound / canbridge cap (0.5 m/s).
     maximum_forward_speed_mps: 0.3
     maximum_reverse_speed_mps: 0.3

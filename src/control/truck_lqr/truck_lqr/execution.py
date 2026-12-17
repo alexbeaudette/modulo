@@ -1,6 +1,7 @@
 """ROS-free bounded reference execution shared by the two LQR packages."""
 
 import numpy as np
+from agilex_safety.speed_profile import approach_speed
 
 from .reference import split_path
 
@@ -23,6 +24,7 @@ class PathFollower:
 
     def reset(self):
         self.station, self.reference_station = None, None
+        self.previous = None
         self._presteer = True
         self.status = "ready" if self.segments else "waiting_reference"
 
@@ -67,6 +69,7 @@ class PathFollower:
             raise ValueError('invalid pedestrian speed limit')
         if stop_requested or speed_limit_mps == 0:
             self.status = 'pedestrian_hold'
+            self.previous = np.array([measured_steering, 0.0])
             return 0.0, float(measured_steering)
         if self.finished or not self.segments:
             self.status = "complete" if self.finished else "waiting_reference"
@@ -81,6 +84,7 @@ class PathFollower:
         )
         if near_end:
             self.status = "stopping_at_endpoint"
+            self.previous = np.array([measured_steering, 0.0])
             if abs(state[4]) <= self.stopped_speed:
                 self.index += 1
                 self.finished = self.index == len(self.segments)
@@ -121,7 +125,8 @@ class PathFollower:
         station_speed = getattr(self.backend, "station_speed", lambda row, v: abs(v))
         distance_factor = max(float(station_speed(row, segment.direction)), 1e-6)
         speed_cap = min(
-            speed_cap, np.sqrt(2 * c.max_acceleration * remaining / distance_factor)
+            speed_cap, approach_speed(remaining / distance_factor, self.stop_distance / distance_factor,
+                                      c.max_acceleration, c.dt)
         )
         if speed_limit_mps is not None:
             speed_cap = min(speed_cap, speed_limit_mps)
@@ -130,12 +135,14 @@ class PathFollower:
         raw_speed, steering, cost = self.backend.feedback(state, row, nominal)
         ceiling = speed_cap / (1 + max(float(cost), 0.0))
         speed = segment.direction * np.clip(raw_speed * segment.direction, 0.0, ceiling)
-        # Limit from measured velocity: the stack exposes a velocity actuator.
+        # Ramp the published setpoint. Using lagging feedback as the origin
+        # every cycle makes the ramp depend on the actuator response time.
+        previous_speed = self.previous[1] if self.previous is not None else 0.0
         speed = float(
             np.clip(
                 speed,
-                state[4] - c.max_acceleration * c.dt,
-                state[4] + c.max_acceleration * c.dt,
+                previous_speed - c.max_acceleration * c.dt,
+                previous_speed + c.max_acceleration * c.dt,
             )
         )
         speed = segment.direction * max(0.0, speed * segment.direction)
@@ -150,4 +157,6 @@ class PathFollower:
         self.reference_station = min(
             segment.station[-1], self.reference_station + advance
         )
-        return speed, self._steering(steering, measured_steering)
+        steer = self._steering(steering, measured_steering)
+        self.previous = np.array([steer, speed])
+        return speed, steer

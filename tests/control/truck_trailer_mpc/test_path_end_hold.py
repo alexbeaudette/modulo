@@ -61,6 +61,19 @@ class StubNode:
 
     _track_reference_identity = TruckTrailerMpcNode._track_reference_identity
     _at_path_end = TruckTrailerMpcNode._at_path_end
+    _approach_limit = TruckTrailerMpcNode._approach_limit
+
+
+@pytest.mark.parametrize("direction", [-1., 1.])
+def test_approach_limit_tapers_without_an_infeasible_command_step(direction):
+    node = StubNode()
+    config = SimpleNamespace(V1_min_mps=-.30, V1_max_mps=.30, max_V1_rate_mps2=.20, Ts=.05)
+    node._controller = SimpleNamespace(config=config)
+    path = line(direction=direction)
+    assert node._approach_limit(path, [0., 0.], 0, 0.) == pytest.approx(.30)
+    near = [direction * 1.92, 0.]
+    assert node._approach_limit(path, near, path.length-3, direction*.30) == pytest.approx(.29)
+    assert .04 < node._approach_limit(path, near, path.length-3, direction*.10) < .12
 
 
 def test_hold_latches_at_the_end_until_the_reference_changes():

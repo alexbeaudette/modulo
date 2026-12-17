@@ -68,7 +68,17 @@ Managed sessions default to `0.30 m/s` and accept values in `[0.05, 0.50] m/s`. 
 The session manager retains the latest goal across Disengage and feedback stops, re-stamping and replaying it on Engage once fresh feedback is available. Feedback older than `0.5 s` stops motion. On the physical robot, a LiDAR/hitch-only interruption holds speed at zero for up to `1.0 s` while keeping planning/control alive; persistent dropouts or stale pose/steering/IMU tear down motion and require Engage again.
 
 **Hitch estimation:**
-With dimension priors enabled, the hitch estimator fits finite front and side faces around the known physical hinge using LiDAR mounting and trailer dimensions. Rejected or out-of-range fits remain visible on `/hitch_angle_raw` and calibration status, but do not refresh `/vehicle/trailer_state` or extrapolate angular velocity.
+With dimension priors enabled, the hitch estimator first checks for a broad, flat front panel spanning both sides of the trailer centerline. At least 80% of occupied XY cells must support the panel. Its measured offset must be within 5 cm of the nominal front and outside the side panel's tolerance band. This lets the estimator use the direction of a recessed reflecting surface without confusing it with a side. For mixed or partial views it fits finite front and side faces around the physical hinge.
+
+While tracking at 55° or more in either direction (before calibration), a failed fit or a jump over 6° triggers a second search for the visible side. This includes the unshifted LiDAR window. The current scan must show a panel spanning at least 45 cm across the hinge station, with sufficient height, the expected offset from the hinge and a measured heading within 6° of the previous filtered heading.
+
+At startup or after 0.3 s without an accepted estimate, the estimator checks both sides from 55° to 90° when the primary fit fails or indicates a large bend. At least two overlapping searches must agree within 2° for the side measurement to be used. The Kalman gate, calibration and physical limits still apply. Failed measurements do not refresh `/vehicle/trailer_state`.
+
+The estimator can report up to 90°. The thesis controllers and both V5 planners use the trailer's 80° physical bound. V5 normally plans within 68.75°. If the measured starting angle is larger, V5 allows up to that starting magnitude for that plan, subject to the physical bound. The controller keeps tracking across 68.75° while feedback is valid and other motion checks pass.
+
+After an innovation rejection, five consistent measurements can reset the filter only within 40° of the last filtered heading. This bounds the change during recovery. It leaves the full range available at startup and during continuous tracking.
+
+Session recordings include the cropped `/hitch/selected_points` cloud and `/hitch/calibration_status`. Check `fit_source` for the attempted method (`visible_front`, `hinged_faces`, `visible_side`, or `rectangle`) and `rejection_reason` for failed scans. A missing raw angle means the estimator could not produce a geometric measurement. Finite raw measurements appear on `/hitch_angle_raw` even when subsequent checks reject them.
 
 ## Conventions and Hunter geometry
 

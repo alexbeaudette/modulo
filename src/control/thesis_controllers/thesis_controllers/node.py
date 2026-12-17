@@ -34,8 +34,9 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             name=selection,
             extra_defaults={
                 "max_steer_rate_rad_s": float(np.deg2rad(20)),
-                "max_articulation_rad": float(np.deg2rad(68.75)),
                 "gain_floor_mps": 0.1,
+                "baseline_use_planned_references": False,
+                "stagewise_longitudinal_weight": 0.0,
                 "stagewise_fast_assembly": False,
                 "stagewise_qp_formulation": "sparse",
                 "stagewise_solver_backend": "osqp",
@@ -80,6 +81,9 @@ class ThesisControllerNode(TruckTrailerLqrNode):
         configuration["executor"] = {
             "kind": "agilex_paired_spatial_reference",
             "maximum_command_age_s": self.maximum_command_age_s,
+            "overspeed_stop_mps": self.follower.overspeed_stop_mps,
+            "overspeed_tolerance_mps": self.follower.overspeed_tolerance_mps,
+            "overspeed_timeout_s": self.follower.overspeed_timeout_s,
             "endpoint_position_tolerance_m": self.follower.stop_distance,
             "measured_stop_speed_mps": self.follower.stopped_speed,
             "measured_stop_hold_s": self.follower.stop_hold_s,
@@ -101,7 +105,10 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             hitch_offset=float(node.p("hitch_offset_m")),
             trailer_length=float(node.p("trailer_length_m")),
             max_articulation_rad=float(node.p("max_articulation_rad")),
+            baseline_use_planned_references=bool(node.p("baseline_use_planned_references"))
+            if self.selection == "thesis_baseline_mpc" else False,
             stagewise_options={
+                "longitudinal_weight": float(node.p("stagewise_longitudinal_weight")),
                 "fast_assembly": bool(node.p("stagewise_fast_assembly")),
                 "qp_formulation": str(node.p("stagewise_qp_formulation")),
                 "solver_backend": str(node.p("stagewise_solver_backend")),
@@ -171,7 +178,16 @@ class ThesisControllerNode(TruckTrailerLqrNode):
         self._cycle_inputs = None
         self._cycle_error = None
         self._cycle_debug = {}
+        previous_status = self.follower.status
         super()._on_timer()
+        reason = self._last_reason
+        if self.follower.status == "overspeed_stop" and reason is None:
+            reason = "overspeed: waiting for measured stop"
+            if previous_status != "overspeed_stop":
+                self.get_logger().warning(
+                    f"{reason} (measured {self._cycle_inputs['measured_state'][4]:.3f} m/s, "
+                    f"limit {self.max_speed_mps:.3f} m/s)"
+                )
         payload = {
             "controller": self.selection,
             "time_s": self._now_s(),
@@ -180,7 +196,7 @@ class ThesisControllerNode(TruckTrailerLqrNode):
             "deadline_missed": self._compute_ms is not None
             and self._compute_ms > self.control_period_s * 1000,
             "status": self.follower.status,
-            "stop_reason": self._last_reason,
+            "stop_reason": reason,
             "cycle_error": self._cycle_error,
             "inputs": self._cycle_inputs,
             "debug": self._cycle_debug,

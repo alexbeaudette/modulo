@@ -82,13 +82,13 @@ class RobotGeometry:
 
     truck_wheelbase: float = 0.65           # L1
     hitch_behind_rear_axle: float = 0.28    # L1c, positive REARWARD (MPC convention)
-    trailer_wheelbase: float = 2.75         # L2, hitch -> trailer rear axle
+    trailer_wheelbase: float = 2.82         # L2, hitch -> trailer rear axle
     truck_width: float = 0.74
     truck_front_overhang: float = 0.30      # front axle -> front bumper
     truck_rear_overhang: float = 0.15       # rear axle -> rear bumper
     trailer_width: float = 0.62
     trailer_front_overhang: float = 0.395    # hitch -> trailer front face
-    trailer_rear_overhang: float = 0.51     # trailer rear axle -> rear face
+    trailer_rear_overhang: float = 0.46     # trailer rear axle -> rear face
     collision_margin: float = 0.10
 
     def planner_geometry(self, scale: float = 1.0) -> SignedHitchGeometry:
@@ -113,7 +113,7 @@ class V5RobotSettings:
     """Robot limits and planner settings, in REAL units (m, m/s, rad, s)."""
 
     maximum_steering_rad: float = math.radians(21.0)        # Dec 2 measured cap with headroom
-    maximum_articulation_rad: float = math.radians(68.75)   # V5 default hard limit
+    maximum_articulation_rad: float = math.radians(80.0)    # trailer physical bound
     maximum_forward_speed_mps: float = 0.3                  # MPC V1 bound is 0.5
     maximum_reverse_speed_mps: float = 0.3
     maximum_acceleration_mps2: float = 0.25                 # MPC V1 rate bound is 0.5
@@ -231,11 +231,11 @@ class RobotPlan:
 # Robot/V5 parameters as they appear in config/v5_planner.param.yaml (angles in
 # degrees there), with their defaults. Shared by the node and the offline tool.
 PARAMETER_DEFAULTS = {
-    "l1": 0.65, "l1c": 0.28, "l2": 2.75,
+    "l1": 0.65, "l1c": 0.28, "l2": RobotGeometry.trailer_wheelbase,
     "truck_width": 0.74, "truck_front_overhang": 0.30, "truck_rear_overhang": 0.15,
-    "trailer_width": 0.62, "trailer_front_overhang": 0.395, "trailer_rear_overhang": 0.51,
+    "trailer_width": 0.62, "trailer_front_overhang": 0.395, "trailer_rear_overhang": RobotGeometry.trailer_rear_overhang,
     "collision_margin": 0.10,
-    "maximum_steering_deg": 21.0, "maximum_articulation_deg": 68.75,
+    "maximum_steering_deg": 21.0, "maximum_articulation_deg": 80.0,
     "maximum_forward_speed_mps": 0.3, "maximum_reverse_speed_mps": 0.3,
     "maximum_acceleration_mps2": 0.25, "maximum_deceleration_mps2": 0.25,
     "maximum_lateral_acceleration_mps2": 0.35, "minimum_reference_speed_mps": 0.1,
@@ -336,7 +336,7 @@ def robot_v5_config(settings: V5RobotSettings, scale: float, base: V5Config | No
     base = base or V5Config()
     steer = float(settings.maximum_steering_rad)
     steer_deg = math.degrees(steer)
-    articulation = float(settings.maximum_articulation_rad)
+    articulation = min(float(settings.maximum_articulation_rad), base.replay.maximum_articulation)
     replay = replace(base.replay, maximum_steering=steer, maximum_articulation=articulation)
     search = replace(base.fallback.search, maximum_steering=steer, maximum_articulation=articulation,
                      steering_targets=_clip_radians(base.fallback.search.steering_targets, steer))
@@ -416,11 +416,12 @@ class RobotV5Planner:
         self.checker = OccupancyGridCollisionChecker(_grid_map(self.raster, s), collision)
         self.real_checker = OccupancyGridCollisionChecker(
             _grid_map(self.raster, 1.0),
-            replace(collision, body_sample_resolution=self.settings.body_sample_resolution_m),
+            replace(collision, body_sample_resolution=self.settings.body_sample_resolution_m,
+                    max_abs_gamma=self.settings.maximum_articulation_rad),
         )
         self.spaces = tuple(
             ParkingSpace(space.space_id, _scale_polygon(space.polygon, 1.0 / s),
-                         "parallel" if space.parking_type == "parallel" else "")
+                         space.parking_type if space.parking_type in ("parallel", "test") else "")
             for space in yard_map.parking_spaces
         )
         self.seed_cache = SeedCache()
@@ -450,14 +451,19 @@ class RobotV5Planner:
 
     # ------------------------------------------------------------ planning
 
+    def _articulation_limit(self, start: PlannerState) -> float:
+        # Keep V5's planning margin unless the rig already exceeds it.
+        nominal = self.configuration.replay.maximum_articulation
+        return min(self.settings.maximum_articulation_rad, max(nominal, abs(start.gamma)))
+
     def plan(self, start: StartState, goal: GoalPose, *, cancel_requested=None,
              verify_real_world: bool = True) -> RobotPlan:
         s = self.scale
         settings = self.settings
         space = self.target_space(goal)
         arrival = settings.arrival_direction
-        if space is not None and space.arrival_direction is not None:
-            arrival = space.arrival_direction
+        if space is not None:
+            arrival = space.arrival_for_heading(goal.yaw, arrival)
         steering = max(-settings.maximum_steering_rad, min(settings.maximum_steering_rad, float(start.steering)))
         start_scaled = _scale_state(self.start_state(start), 1.0 / s)
         # Either gear: V5 searches both; the requested one only goes first.
@@ -474,12 +480,19 @@ class RobotV5Planner:
             parking_orientation_policy="nominal_polarity",
             maximum_abs_trailer_yaw_error=settings.goal_maximum_trailer_yaw_error_rad,
         )
-        circulation = CirculationMap(self.spaces, None if space is None else space.space_id)
-        planner = V5MissionPlanner(self.geometry, self.checker, configuration=self.configuration,
+        target_id = None if space is None else space.space_id
+        # Only the target tape marking matters for circulation. Occupancy stays in the raster.
+        spaces = tuple(s for s in self.spaces if s.family != "test" or s.space_id == target_id)
+        circulation = CirculationMap(spaces, target_id)
+        configuration, checker = self.configuration, self.checker
+        limit = self._articulation_limit(start_scaled)
+        if limit != configuration.replay.maximum_articulation:
+            configuration = configuration.with_articulation_limit(limit)
+            checker = OccupancyGridCollisionChecker(checker.grid, replace(checker.config, max_abs_gamma=limit))
+        planner = V5MissionPlanner(self.geometry, checker, configuration=configuration,
                                    circulation=circulation, seed_cache=self.seed_cache)
         result = planner.plan(start_scaled, region, initial_steering=steering,
                               initial_distance_since_switch=None, cancel_requested=cancel_requested)
-        target_id = None if space is None else space.space_id
         if not result.success or result.trajectory is None:
             return RobotPlan(False, result.failure_reason or "no_trajectory", result.solved_by,
                              result.runtime_seconds, target_id, arrival, (), (), (), (), result)
@@ -516,8 +529,9 @@ class RobotV5Planner:
     def verify_real_world(self, states) -> str:
         """Independent real-unit check of the mapped-back plan (empty if fine)."""
 
-        limit = self.settings.maximum_articulation_rad + 1e-9
         for index, state in enumerate(states):
+            if index == 0:
+                limit = self._articulation_limit(state) + 1e-9
             if abs(state.gamma) > limit:
                 return f"articulation_exceeded_at_{index}"
             reason = self.real_checker.state_invalid_reason(state, self.real_geometry)

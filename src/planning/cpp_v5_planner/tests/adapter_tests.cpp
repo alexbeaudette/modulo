@@ -12,7 +12,7 @@ template<class F>void rejects(F f,const std::string& name){bool threw=false;try{
 YardMap floor() {YardMap map;map.drivable={{{-15,-15},{30,-15},{30,30},{-15,30}}};return map;}
 void geometry_and_contract() {
   RobotGeometry robot;const auto g=robot.planner_geometry();close(g.hitch_offset,-.28,"rear hitch");
-  RobotPlanner planner(floor());close(planner.scale(),2.75/8.,"scale");
+  RobotPlanner planner(floor());close(planner.scale(),2.82/8.,"scale");
   const StartState start{10.,10.,.4,.2,.1,true};const GoalPose goal{12.,12.,-.5};
   const auto real=planner.start_state(start);close(real.psi2,.2,"measured trailer heading");
   const auto target=planner.goal_state(goal);const auto axle=v5::trailer_axle(target,g);
@@ -23,6 +23,16 @@ void geometry_and_contract() {
   check(r.config.direct_clearance_samples==12&&r.config.direct_seed_steering_deg==std::vector<double>({21.,15.}),"sample and seed settings");
   close(r.config.direct_residual_step,.35/planner.scale(),"coarse residual in scaled units");
   close(r.limits.steering,v5::radians(21),"21 degree cap");check(r.start_direction==-1,"measured gear");
+  close(r.limits.articulation,v5::radians(68.75),"normal planning margin");
+  for(int sign:{-1,1}) {
+    const StartState bent{10,10,-sign*3.,sign*v5::radians(74.5),0,false};
+    const auto recovery=planner.request(bent,goal);
+    close(recovery.limits.articulation,v5::radians(74.5),"replan from measured angle across yaw wrap");
+    check(v5::state_valid(recovery.start,recovery.geometry,recovery.physical_grid,recovery.limits),
+          "high articulation start allowed");
+    const auto over=planner.request({10,10,0,sign*v5::radians(81),0,false},goal);
+    check(!v5::state_valid(over.start,over.geometry,over.physical_grid,over.limits),"physical limit retained");
+  }
   check(r.goal.arrival_direction==0&&r.goal.nominal_orientation&&!r.goal.either_yaw,"any gear preserves facing");
   check(v5::goal_contains({target.x1/planner.scale(),target.y1/planner.scale(),target.psi1,target.psi2},0,1,r.geometry,r.goal),"forward goal contained");
   check(v5::goal_contains({target.x1/planner.scale(),target.y1/planner.scale(),target.psi1,target.psi2},0,-1,r.geometry,r.goal),"reverse goal contained");
@@ -62,6 +72,24 @@ void maps() {
   const auto map=parse_lanelet2_osm(xml);check(map.drivable.size()==1&&map.parking_spaces.size()==1,"OSM primitives");
   const auto& bay=map.parking_spaces[0];check(bay.arrival_direction==1&&bay.parking_type=="parallel","bay semantics");
   close(bay.polygon[0].first,3.,"centreline width left");
+  auto two_way=xml;
+  const auto begin=two_way.find("<tag k='parking_type'");
+  two_way.replace(begin,two_way.find("</way>",begin)-begin,
+                  "<tag k='parking_type' v='test'/><tag k='entry_yaw_rad' v='1.57079632679'/>");
+  RobotPlanner bays(parse_lanelet2_osm(two_way));
+  for(int direction:{-1,1}) {
+    const auto request=bays.request({4,5,0,0,0,false},{4,12.-direction, direction*v5::pi/2});
+    check(request.target_space=="101" && request.goal.arrival_direction==direction,"bay entry gear");
+    check(request.goal.nominal_orientation && !request.goal.either_yaw,"fixed parked orientation");
+  }
+  const auto other=bays.request({4,5,0,0,0,false},{2,2,0});
+  check(other.goal.arrival_direction==0,"unmarked goal unchanged");
+  check(other.parking_grid.cells==other.physical_grid.cells,"empty test box permits manoeuvring");
+  Settings occupied;occupied.occupied_space_ids={"101"};
+  RobotPlanner blocked_bays(parse_lanelet2_osm(two_way),{},occupied);
+  const auto blocked_request=blocked_bays.request({4,5,0,0,0,false},{2,2,0});
+  check(blocked_request.parking_grid.occupied(4./blocked_bays.scale(),12./blocked_bays.scale(),50),
+        "occupied test box still blocks manoeuvring");
   const auto grid=rasterize(map,.05);
   check(!grid.occupied(5.,5.,50)&&!grid.occupied(4.,12.,50)&&grid.occupied(1.,12.,50),"floor and empty bay");
   const auto blocked=rasterize(map,.05,1.,{"101"});check(blocked.occupied(4.,12.,50),"explicit occupied bay");
@@ -107,6 +135,9 @@ void bounded_native() {
     check(!result.segments.empty()&&result.native_result.replay.valid,"native accepted replay and segments");
     check(result.segments.front().front().velocity_mps*gear>0,"native gear signed reference");
   }
+  const auto recovery=planner.plan({10,10,0,v5::radians(74.5),0,false},{18,10,0});
+  check(recovery.success&&recovery.native_result.replay.valid,"high-angle recovery: "+recovery.failure_reason);
+  check(recovery.native_result.replay.peak_articulation<=v5::radians(74.5)+1e-10,"no deeper bend");
   const auto cancel=planner.plan({10,10,0,0,0,false},{15,10,0},[]{return true;});
   check(!cancel.success&&cancel.failure_reason=="planning_cancelled","cancel before search");
   const auto current=v5::trailer_axle({10,10,0,0},planner.real_geometry());

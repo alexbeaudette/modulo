@@ -7,6 +7,7 @@ from math import copysign
 from typing import Any
 
 import numpy as np
+from agilex_safety.speed_profile import approach_speed
 
 if not hasattr(np, "float"):
     np.float = float
@@ -432,6 +433,9 @@ class TruckTrailerMpcNode:
             previous_v1 = measured_v1 if decision is not None or self._previous_v1_command is None else self._previous_v1_command
             previous_delta = (current_steering if decision is not None or self._previous_steering_command is None
                               else self._previous_steering_command)
+            limit = self._approach_limit(path_reference, plant_state, active_idx, previous_v1)
+            if decision is not None:
+                limit = min(limit, decision.speed_limit_mps)
             output = self._controller.step(
                 plant_state,
                 np.array([previous_delta, previous_v1], dtype=float),
@@ -440,7 +444,7 @@ class TruckTrailerMpcNode:
                 self._search_start_idx,
                 measured_V1=measured_v1,
                 measured_delta=current_steering,
-                speed_limit_mps=None if decision is None else decision.speed_limit_mps,
+                speed_limit_mps=limit,
             )
         except Exception as exc:  # ROS boundary: publish safe command and surface the error.
             self._node.get_logger().error(f"Truck-trailer MPC step failed: {exc}")
@@ -506,6 +510,20 @@ class TruckTrailerMpcNode:
         # The search index belonged to the previous reference.
         self._search_start_idx = 0
         self._holding_path_end = False
+
+    def _approach_limit(self, path, state, index, previous_speed):
+        """Give the joint optimizer a reachable speed ceiling before the stop gate."""
+        config = self._controller.config
+        maximum = max(abs(config.V1_min_mps), config.V1_max_mps)
+        if not self._node.get_parameter("stop_at_path_end").value:
+            return maximum
+        remaining = remaining_distance_to_path_end(path, state[0], state[1], index)
+        if remaining is None:
+            remaining = path.s[-1] - path.s[index]
+        distance = float(self._node.get_parameter("path_end_stop_distance_m").value)
+        braking = config.max_V1_rate_mps2
+        target = approach_speed(remaining, distance, braking, config.Ts)
+        return min(maximum, max(target, abs(previous_speed) - braking * config.Ts))
 
     def _at_path_end(self, path_reference, plant_state, active_idx: int) -> bool:
         """Whether to hold stopped at the end of the current reference (latched)."""

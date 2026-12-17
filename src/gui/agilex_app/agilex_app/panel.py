@@ -49,12 +49,22 @@ class Panel(SessionControls, MappingControls, HitchControls, GoalControls, ViewC
         self._hitch_calibration(layout)
         note = QtWidgets.QLabel("Software stop only: the robot's e-stop stays independent.")
         note.setObjectName("note")
+        note.setWordWrap(True)
         self.hardware_note = note
         note.hide()
         layout.addWidget(note)
         layout.addStretch()
         view.followChanged.connect(self._sync_follow)
         view.toolChanged.connect(self._sync_tool)
+
+    def eventFilter(self, watched, event):
+        # QScrollArea already watches its content. Hiding the horizontal bar
+        # alone still lets a trackpad pan if a card outgrows the viewport.
+        if event.type() == QtCore.QEvent.LayoutRequest and watched is self.widget():
+            required = watched.minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width()
+            self.setMaximumWidth(max(380, required))
+            self.setMinimumWidth(max(330, required))
+        return super().eventFilter(watched, event)
 
     def _header(self, layout):
         header = QtWidgets.QHBoxLayout()
@@ -126,6 +136,7 @@ class Panel(SessionControls, MappingControls, HitchControls, GoalControls, ViewC
         status = bridge.status.value
         self.state = status.state if self.connected else 0
         self._show_session(status)
+        self._show_spots(status)
         self._show_sensors(status)
         self._show_hitch_calibration(status)
         trailer = status.trailer if self.connected else bridge.hitch.fresh(0.5)
